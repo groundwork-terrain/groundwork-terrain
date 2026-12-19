@@ -1,0 +1,221 @@
+/* Site minimal de Groundwork (docs/evolution/phases/site-minimal-etape0.md, lot M6).
+   Direction « carte topographique » choisie par Anthony le 11/12 : papier, courbes de niveau tirées d'une vraie table
+   calculée par l'appli (scripts/site_courbes.ts), cartouches, légende, échelle graphique.
+   Contrastes : sur papier, encre (15:1), brun de carte #7A4A26 (7,3:1) et accroche #5F5D3E (5,9:1) ; terre cuite et
+   olive sur papier = traits seulement. Sur encre : papier, crème et #A9AD76. Bouton terre cuite = texte encre (5,2:1). */
+/* Archivo variable (graisses 100 à 900, largeurs 62 à 125 %), jeu « latin », hébergée sur le site (aucun appel tiers).
+   Source : @fontsource-variable/archivo 5.3.1, archivo-latin-standard-normal.woff2. Licence SIL OFL 1.1 : fonts/OFL.txt. */
+@font-face {
+  font-family: "Archivo";
+  src: url("fonts/archivo.woff2") format("woff2-variations"), url("fonts/archivo.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-style: normal;
+  font-display: swap;
+}
+:root {
+  --encre: #17191D;
+  --encre-2: #23262C;
+  --papier: #F2ECDF;
+  --papier-2: #E9E1CF;
+  --creme: #EDD4B6;
+  --olive: #9A9868;
+  --terre: #C9773E;
+  --brun: #7A4A26;
+  --accroche-clair: #5F5D3E;
+  --accroche-sombre: #A9AD76;
+  --trait: rgba(23, 25, 29, 0.55);
+  --police: "Archivo", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --titre: "Archivo", "Archivo Black", "Arial Black", system-ui, sans-serif; /* titres seulement : le texte courant reste lisible */
+  --mono: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+  --large: 76rem;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+body { margin: 0; background: var(--papier); color: var(--encre); font: 400 1rem/1.55 var(--police); }
+img, video, svg { max-width: 100%; }
+a { color: inherit; text-underline-offset: 0.18em; }
+a:focus-visible, .btn:focus-visible, button:focus-visible { outline: 3px solid var(--terre); outline-offset: 3px; }
+.page { max-width: var(--large); margin: 0 auto; padding: 0 1rem; }
+@media (min-width: 48rem) { .page { padding: 0 2rem; } }
+.mono { font-family: var(--mono); letter-spacing: 0.04em; }
+
+/* ── En-tête ──────────────────────────────────────────────────────────── */
+/* Le bandeau est une carte : relief ombré et teintes d'altitude (relief.webp), courbes et cotes (courbes-fond.svg), tirés
+   d'une vraie table de l'appli par scripts/site_courbes.ts ; un voile papier derrière le texte seulement. */
+.bandeau { position: relative; background: url("courbes-fond.svg") center / cover no-repeat, var(--papier-2) url("relief.webp") center / cover no-repeat; }
+.bandeau::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, rgba(242, 236, 223, 0.96) 0%, rgba(242, 236, 223, 0.9) 34%, rgba(242, 236, 223, 0.2) 56%, rgba(242, 236, 223, 0) 70%); }
+@media (max-width: 59.99rem) { .bandeau::after { background: rgba(242, 236, 223, 0.86); } }
+.bandeau > .page { position: relative; z-index: 1; }
+/* Cadre de carte : filet double et graduations (tous les 10 px, plus longues tous les 50) */
+.cadre-carte { position: absolute; inset: 10px; z-index: 1; pointer-events: none; border: 2px solid var(--encre); box-shadow: inset 0 0 0 4px rgba(242, 236, 223, 0.7), inset 0 0 0 5px var(--encre); }
+.cadre-carte::before, .cadre-carte::after { content: ""; position: absolute; left: 5px; right: 5px; height: 9px;
+  background: repeating-linear-gradient(90deg, var(--encre) 0 1px, transparent 1px 10px), repeating-linear-gradient(90deg, var(--encre) 0 2px, transparent 2px 50px);
+  background-size: 100% 5px, 100% 9px; background-repeat: no-repeat; }
+.cadre-carte::before { top: 5px; }
+.cadre-carte::after { bottom: 5px; transform: scaleY(-1); }
+.bandeau .page { padding-left: 1.75rem; padding-right: 1.75rem; }
+@media (min-width: 48rem) { .bandeau .page { padding-left: 2.5rem; padding-right: 2.5rem; } }
+/* Flèche du nord et mentions de carte, en bas à droite du bandeau */
+.rose { position: absolute; right: 26px; bottom: 26px; z-index: 2; display: flex; align-items: flex-end; gap: 0.75rem; font-family: var(--mono); font-size: 0.85rem; line-height: 1.35; color: var(--encre); text-align: right; }
+.rose span { background: rgba(242, 236, 223, 0.88); padding: 0.2rem 0.45rem; }
+.rose svg { width: 34px; height: 54px; flex: none; }
+@media (max-width: 59.99rem) { .rose { position: static; justify-content: flex-end; padding: 0 1.75rem 1.5rem; } }
+.entete { display: flex; align-items: center; gap: 0.5rem 1.25rem; padding: 1rem 0 0.5rem; flex-wrap: wrap; border-bottom: 1px solid var(--trait); }
+.marque { display: flex; align-items: center; gap: 0.6rem; text-decoration: none; min-height: 48px; margin-right: auto; }
+.marque img { width: 36px; height: 36px; display: block; }
+.marque span { font-weight: 900; font-stretch: 115%; letter-spacing: 0.14em; font-size: 1.15rem; text-transform: uppercase; }
+.entete nav.liens { display: none; gap: 1.25rem; font-weight: 600; }
+.entete nav.liens a { display: inline-flex; align-items: center; min-height: 48px; text-decoration: none; }
+.entete nav.liens a:hover { text-decoration: underline; }
+@media (min-width: 62rem) { .entete nav.liens { display: flex; } }
+.langues { display: flex; gap: 0.1rem; font-size: 0.95rem; font-family: var(--mono); }
+.langues a, .langues span { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; min-width: 44px; }
+.langues [aria-current] { font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.3em; }
+
+/* ── Réseaux ──────────────────────────────────────────────────────────── */
+.reseaux { list-style: none; margin: 0; padding: 0; display: flex; gap: 0.15rem; flex-wrap: wrap; }
+.reseaux a { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; min-width: 44px; min-height: 44px; border-radius: 6px; text-decoration: none; }
+.reseaux a:hover { background: rgba(23, 25, 29, 0.08); }
+.reseaux a.a-remplir { outline: 2px dashed var(--terre); outline-offset: -4px; opacity: 0.75; }
+
+/* ── Premier écran ────────────────────────────────────────────────────── */
+.principal { display: grid; gap: 2rem 3.5rem; align-items: center; padding: 2.25rem 0 3rem; }
+.principal > div:first-child { position: relative; }
+@media (min-width: 60rem) { .principal { grid-template-columns: 1fr 1.15fr; padding: 3.5rem 0 6rem; } }
+.surtitre { margin: 0 0 1.1rem; font-family: var(--mono); font-size: 0.85rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--brun); }
+.surtitre::before { content: "▲ "; }
+h1 { font-family: var(--titre); font-size: clamp(2.3rem, 5vw, 4rem); line-height: 0.98; font-weight: 900; font-stretch: 112%; text-transform: uppercase; letter-spacing: 0.005em; margin: 0 0 1.25rem; }
+h1 span { font-family: var(--police); display: block; font-size: 0.5em; line-height: 1.15; font-weight: 700; text-transform: none; letter-spacing: 0; color: var(--accroche-clair); margin-top: 0.6rem; }
+.sous-titre { font-size: 1.15rem; margin: 0 0 1.75rem; max-width: 33rem; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.5rem; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.6rem; min-height: 54px; padding: 0.8rem 1.7rem;
+  border: 2px solid var(--encre); border-radius: 4px; font-weight: 800; font-size: 1.1rem; text-decoration: none; letter-spacing: 0.02em;
+  background: var(--terre); color: var(--encre); box-shadow: 4px 4px 0 var(--encre); transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+.btn:hover { transform: translate(-1px, -1px); box-shadow: 5px 5px 0 var(--encre); }
+.btn:active { transform: translate(3px, 3px); box-shadow: 1px 1px 0 var(--encre); }
+.btn::after { content: "→"; font-weight: 400; }
+.lien-fleche { display: inline-flex; align-items: center; min-height: 48px; font-weight: 700; }
+.note { margin: 1rem 0 0; color: var(--accroche-clair); font-size: 0.95rem; }
+
+/* Cartouche : un cadre de carte, double filet et repères d'angle */
+.cartouche { position: relative; margin: 0; padding: 10px; background: var(--papier); border: 2px solid var(--encre); box-shadow: 0 0 0 4px var(--papier), 0 0 0 5px var(--encre), 10px 12px 0 5px rgba(23, 25, 29, 0.12); }
+.cartouche::before, .cartouche::after { content: ""; position: absolute; width: 18px; height: 18px; border-color: var(--terre); border-style: solid; }
+.cartouche::before { top: -12px; left: -12px; border-width: 3px 0 0 3px; }
+.cartouche::after { bottom: -12px; right: -12px; border-width: 0 3px 3px 0; }
+.cartouche img, .cartouche video { display: block; width: 100%; height: auto; background: var(--papier-2); }
+.cartouche figcaption { font-family: var(--mono); font-size: 0.85rem; line-height: 1.45; color: var(--brun); margin-top: 0.6rem; display: flex; gap: 0.5rem; justify-content: space-between; flex-wrap: wrap; }
+.cartouche figcaption a { display: inline-flex; align-items: center; min-height: 44px; } /* lien vers la vidéo : cible tactile */
+.visuel img { aspect-ratio: 3 / 2; object-fit: cover; }
+
+/* ── Sections ─────────────────────────────────────────────────────────── */
+.section { padding: 4rem 0; }
+.titre-section { display: grid; gap: 0.25rem; margin-bottom: 2.75rem; }
+.titre-section .mono { font-size: 0.85rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--brun); }
+.section h2, .principe h2 { font-family: var(--titre); }
+.section h2 { font-size: clamp(1.8rem, 3.4vw, 2.7rem); line-height: 1.02; font-weight: 900; font-stretch: 110%; text-transform: uppercase; margin: 0; }
+.chapeau { margin: 0.5rem 0 0; color: var(--accroche-clair); font-size: 1.1rem; max-width: 42rem; }
+
+/* Coupe en long : le profil du relief de la même table, entre deux sections */
+.coupe { position: relative; background: var(--papier); padding: 1.6rem 0 0; }
+.coupe img { display: block; width: 100%; height: clamp(70px, 11vw, 150px); }
+.coupe.inverse img { transform: scaleX(-1); }
+
+/* Gestes : trois feuilles */
+.gestes { display: grid; gap: 3rem 2.5rem; }
+@media (min-width: 64rem) { .gestes { grid-template-columns: repeat(3, 1fr); } }
+.geste .cartouche { margin-bottom: 1.4rem; }
+.geste video { aspect-ratio: 16 / 9; object-fit: cover; }
+.geste h3 { display: flex; align-items: baseline; gap: 0.7rem; font-size: 1.45rem; font-weight: 900; text-transform: uppercase; margin: 0 0 0.4rem; }
+.geste h3 .mono { font-size: 0.9rem; font-weight: 700; color: var(--brun); }
+.geste p { margin: 0; }
+
+/* Légende de carte */
+.legende-zone { background-color: var(--papier-2); background-image: linear-gradient(rgba(122, 74, 38, 0.12) 1px, transparent 1px), linear-gradient(90deg, rgba(122, 74, 38, 0.12) 1px, transparent 1px); background-size: 64px 64px; border-top: 2px solid var(--encre); }
+.legende { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; border: 2px solid var(--encre); background: var(--papier); }
+@media (min-width: 44rem) { .legende { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 70rem) { .legende { grid-template-columns: repeat(3, 1fr); } }
+.legende li { display: grid; grid-template-columns: 52px 1fr; gap: 1rem; align-items: start; padding: 1.25rem 1.25rem 1.3rem; border-bottom: 1px solid var(--trait); }
+@media (min-width: 44rem) { .legende li { border-right: 1px solid var(--trait); } }
+.legende svg { width: 52px; height: 40px; display: block; }
+.legende strong { display: block; font-size: 1.08rem; margin-bottom: 0.2rem; }
+.legende span { color: var(--accroche-clair); }
+.estimation { margin: 1rem 0 0; font-family: var(--mono); font-size: 0.82rem; color: var(--brun); }
+
+/* Bandeau « base à finir » : encre et courbes terre cuite */
+.principe { background: #17191D url("courbes-sombre.svg") center / cover no-repeat; color: #F2ECDF; }
+.principe .page { padding-top: 4rem; padding-bottom: 4rem; display: grid; gap: 1.75rem 3rem; align-items: center; }
+@media (min-width: 56rem) { .principe .page { grid-template-columns: 1fr auto; } }
+.principe h2 { margin: 0 0 0.75rem; font-size: clamp(1.7rem, 3.2vw, 2.5rem); line-height: 1.05; font-weight: 900; text-transform: uppercase; color: var(--creme); }
+.principe p { margin: 0; max-width: 42rem; font-size: 1.1rem; background: rgba(23, 25, 29, 0.7); }
+.principe .btn { box-shadow: 4px 4px 0 #F2ECDF; border-color: #F2ECDF; }
+
+/* Suivre le projet */
+.suivre .reseaux { gap: 0.75rem; }
+.suivre .reseaux a { min-height: 56px; padding: 0 1.2rem 0 1rem; border: 2px solid var(--encre); border-radius: 4px; background: var(--papier); font-weight: 700; box-shadow: 3px 3px 0 var(--encre); }
+.suivre .reseaux a:hover { background: var(--creme); }
+
+/* ── Pied de page ─────────────────────────────────────────────────────── */
+.pied { background: #17191D; color: #F2ECDF; font-size: 0.95rem; }
+.pied .page { padding-top: 1.75rem; padding-bottom: 2.25rem; }
+.echelle { display: flex; align-items: flex-end; gap: 0.75rem; font-family: var(--mono); font-size: 0.85rem; color: var(--accroche-sombre); margin-bottom: 1rem; }
+
+/* Cartouche de titre, comme au coin d'une carte : les vraies mentions du relief de cette page */
+.pied nav { display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
+.pied nav a { display: inline-flex; align-items: center; min-height: 48px; }
+.pied p { margin: 0.4rem 0 0; color: var(--accroche-sombre); }
+
+/* ── Page légale ──────────────────────────────────────────────────────── */
+.legal { max-width: 46rem; padding: 2rem 0 3rem; }
+.legal h1 { font-size: clamp(1.8rem, 3.6vw, 2.6rem); }
+.legal h2 { font-size: 1.25rem; margin: 2rem 0 0.5rem; }
+.legal button { font: inherit; min-height: 48px; padding: 0.6rem 1rem; border: 2px solid var(--encre); border-radius: 4px; background: transparent; color: var(--encre); cursor: pointer; }
+.legal button:hover { background: var(--creme); }
+
+/* ── Thème sombre (demande d'Anthony du 11/12) ────────────────────────────
+   html[data-theme="sombre"], posé avant l'affichage par le script de l'en-tête (choix gardé, sinon réglage du système).
+   Les variables s'échangent : --encre devient la couleur du texte et des filets (papier), --papier celle du fond (encre).
+   Contrastes sur #17191D : papier 15:1, crème 11,9:1, terre cuite claire #D58A55 6,3:1, accroche #A9AD76 7,6:1. */
+html[data-theme="sombre"] {
+  color-scheme: dark;
+  --encre: #EDE6D6;
+  --encre-2: #F2ECDF;
+  --papier: #17191D;
+  --papier-2: #1F2227;
+  --brun: #D58A55;
+  --accroche-clair: #B9BD86;
+  --trait: rgba(237, 230, 214, 0.32);
+}
+html[data-theme="sombre"] .bandeau { background: url("courbes-sombre-cotes.svg") center / cover no-repeat, #15171A url("relief-sombre.webp") center / cover no-repeat; }
+html[data-theme="sombre"] .bandeau::after { background: linear-gradient(90deg, rgba(23, 25, 29, 0.95) 0%, rgba(23, 25, 29, 0.88) 34%, rgba(23, 25, 29, 0.25) 56%, rgba(23, 25, 29, 0) 70%); }
+@media (max-width: 59.99rem) { html[data-theme="sombre"] .bandeau::after { background: rgba(23, 25, 29, 0.84); } }
+html[data-theme="sombre"] .cadre-carte { box-shadow: inset 0 0 0 4px rgba(23, 25, 29, 0.7), inset 0 0 0 5px var(--encre); }
+html[data-theme="sombre"] .rose span { background: rgba(23, 25, 29, 0.85); }
+html[data-theme="sombre"] h1, html[data-theme="sombre"] .section h2 { color: var(--creme); }
+html[data-theme="sombre"] .btn { color: #17191D; border-color: #17191D; box-shadow: 4px 4px 0 var(--creme); }
+html[data-theme="sombre"] .btn:hover { box-shadow: 5px 5px 0 var(--creme); }
+html[data-theme="sombre"] .btn:active { box-shadow: 1px 1px 0 var(--creme); }
+html[data-theme="sombre"] .cartouche { box-shadow: 0 0 0 4px var(--papier), 0 0 0 5px var(--encre), 10px 12px 0 5px rgba(0, 0, 0, 0.35); }
+html[data-theme="sombre"] .reseaux a:hover { background: rgba(237, 230, 214, 0.1); }
+html[data-theme="sombre"] .legende-zone { background-image: linear-gradient(rgba(213, 138, 85, 0.1) 1px, transparent 1px), linear-gradient(90deg, rgba(213, 138, 85, 0.1) 1px, transparent 1px); }
+html[data-theme="sombre"] .principe { background-color: #101114; border-top: 1px solid var(--trait); border-bottom: 1px solid var(--trait); color: #F2ECDF; }
+html[data-theme="sombre"] .principe p { background: rgba(16, 17, 20, 0.75); }
+html[data-theme="sombre"] .suivre .reseaux a { box-shadow: 3px 3px 0 var(--brun); }
+html[data-theme="sombre"] .suivre .reseaux a:hover { background: #2A2D33; }
+html[data-theme="sombre"] .pied { background: #0F1013; color: #F2ECDF; }
+html[data-theme="sombre"] .legal button:hover { background: #2A2D33; }
+/* Images doublées (coupe) : celle du thème qui n'est pas affiché n'est jamais chargée (loading="lazy" et masquée). */
+.sombre-seul { display: none !important; }
+html[data-theme="sombre"] .clair-seul { display: none !important; }
+html[data-theme="sombre"] .sombre-seul { display: block !important; }
+/* Bouton de thème */
+.bouton-theme { display: none; }
+html[data-theme] .bouton-theme { display: inline-flex; }
+.bouton-theme { align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+.bouton-theme:hover { background: rgba(127, 127, 127, 0.15); }
+.bouton-theme svg { width: 22px; height: 22px; }
+
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .btn { transition: none; } .btn:hover, .btn:active { transform: none; } }
