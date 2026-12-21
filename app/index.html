@@ -611,7 +611,7 @@
 	function guardFor(guard, nodes) {
 		return guard && guard.length === nodes ? guard : null;
 	}
-	function boxOf$2(P) {
+	function boxOf$3(P) {
 		let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
 		for (const p of P) {
 			x0 = Math.min(x0, p[0]);
@@ -3190,7 +3190,7 @@
 		};
 	}
 	var anneauxMm = (p) => p.a.map((r) => r.map((v) => v / Q));
-	function morceaux$1(p) {
+	function morceaux$2(p) {
 		let n = 0;
 		for (const r of p.a) {
 			let s = 0;
@@ -3399,7 +3399,7 @@
 	var piedAide = (e) => {
 		if (!e.pied) return e.forme ? PIED_RECTANGLE : "";
 		if (!aplatForme(e)) return "";
-		const n = morceaux$1(e.pied);
+		const n = morceaux$2(e.pied);
 		return sinkOf$1(e) > 0 ? n > 1 ? `Le logement suit la forme de sa base : ${n} alvéoles, une par appui.` : "Le logement suit la forme de sa base." : "L’aplat suit la forme de sa base.";
 	};
 	var boiteVersArrondie = (b) => {
@@ -5859,7 +5859,7 @@
 	}
 	var maxCorner = (fp) => Math.min(fp.w, fp.d) / 2;
 	var maxBump = (fp) => Math.min(fp.w, fp.d) / 8;
-	var f1$2 = (v) => decimal((Math.round(v * 10) / 10).toString());
+	var f1$3 = (v) => decimal((Math.round(v * 10) / 10).toString());
 	var SAMPLE$3 = 1;
 	function footprintContour(fp) {
 		if (fp.shape === "contour") return contourOutline(fp.points ?? [], fp.round ?? 0, fp.smooth === true);
@@ -6156,8 +6156,8 @@
 	}
 	function sizeFault(cercle, w, d) {
 		for (const [lab, v] of [[cercle ? "diamètre" : "largeur", w], ...cercle ? [] : [["profondeur", d]]]) {
-			if (!Number.isFinite(v) || v < 20) return `${lab} de ${f1$2(v)} mm (20 mm au moins)`;
-			if (v > 1e3) return `${lab} de ${f1$2(v)} mm (${FOOTPRINT_MAX} mm au plus)`;
+			if (!Number.isFinite(v) || v < 20) return `${lab} de ${f1$3(v)} mm (20 mm au moins)`;
+			if (v > 1e3) return `${lab} de ${f1$3(v)} mm (${FOOTPRINT_MAX} mm au plus)`;
 		}
 		return null;
 	}
@@ -6174,12 +6174,12 @@
 			w: fp.w,
 			d
 		};
-		if (fp.shape === "rectangle" && !(fp.corner >= 0 && fp.corner <= maxCorner(box) + 1e-9)) return `Empreinte refusée : rayon d'angle de ${f1$2(fp.corner)} mm (${f1$2(maxCorner(box))} mm au plus pour cette taille).`;
-		if (fp.shape === "polygone" && !(Number.isInteger(fp.sides) && fp.sides >= 3 && fp.sides <= 12)) return `Empreinte refusée : ${f1$2(fp.sides)} côtés (de 3 à 12).`;
+		if (fp.shape === "rectangle" && !(fp.corner >= 0 && fp.corner <= maxCorner(box) + 1e-9)) return `Empreinte refusée : rayon d'angle de ${f1$3(fp.corner)} mm (${f1$3(maxCorner(box))} mm au plus pour cette taille).`;
+		if (fp.shape === "polygone" && !(Number.isInteger(fp.sides) && fp.sides >= 3 && fp.sides <= 12)) return `Empreinte refusée : ${f1$3(fp.sides)} côtés (de 3 à 12).`;
 		if (fp.shape === "organique") {
-			if (!(Number.isInteger(fp.lobes) && fp.lobes >= 0 && fp.lobes <= 6)) return `Empreinte refusée : ${f1$2(fp.lobes)} lobes (de 0 à 6).`;
-			for (const [lab, v] of [["irrégularité", fp.irregularity], ["asymétrie", fp.asymmetry]]) if (!(v >= 0 && v <= maxBump(box) + 1e-9)) return `Empreinte refusée : ${lab} de ${f1$2(v)} mm (${f1$2(maxBump(box))} mm au plus pour cette taille).`;
-			if (!(Number.isInteger(fp.seed) && fp.seed >= 0)) return `Empreinte refusée : variante ${f1$2(fp.seed)} (entier positif).`;
+			if (!(Number.isInteger(fp.lobes) && fp.lobes >= 0 && fp.lobes <= 6)) return `Empreinte refusée : ${f1$3(fp.lobes)} lobes (de 0 à 6).`;
+			for (const [lab, v] of [["irrégularité", fp.irregularity], ["asymétrie", fp.asymmetry]]) if (!(v >= 0 && v <= maxBump(box) + 1e-9)) return `Empreinte refusée : ${lab} de ${f1$3(v)} mm (${f1$3(maxBump(box))} mm au plus pour cette taille).`;
+			if (!(Number.isInteger(fp.seed) && fp.seed >= 0)) return `Empreinte refusée : variante ${f1$3(fp.seed)} (entier positif).`;
 		}
 		const C = footprintContour({
 			...fp,
@@ -6188,7 +6188,7 @@
 		const bad = polygonProblem(C);
 		if (bad) return `Empreinte refusée : ${bad}.`;
 		const mw = minWidth(C);
-		if (mw < 15) return `Empreinte refusée : étranglement de ${f1$2(mw)} mm (15 mm au moins).`;
+		if (mw < 15) return `Empreinte refusée : étranglement de ${f1$3(mw)} mm (15 mm au moins).`;
 		return null;
 	}
 	var CONTOUR_MAX = 4096;
@@ -6198,7 +6198,7 @@
 		return round > 0 ? roundCorners(points, round).contour : points;
 	}
 	function contourCentre(points, round = 0, smooth = false) {
-		const b = boxOf$2(derived(points, round, smooth));
+		const b = boxOf$3(derived(points, round, smooth));
 		return [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
 	}
 	function contourOutline(points, round, smooth = false) {
@@ -6247,11 +6247,11 @@
 		if (smooth) return smoothFault(P);
 		if (!(round >= 0 && round <= 30)) return {
 			kind: "arrondi",
-			text: `arrondi de ${f1$2(round)} mm (de 0 à 30 mm)`,
+			text: `arrondi de ${f1$3(round)} mm (de 0 à 30 mm)`,
 			marks: []
 		};
 		const R = roundCorners(P, round), C = R.contour;
-		const b = boxOf$2(C);
+		const b = boxOf$3(C);
 		const size = sizeFault(false, b.x1 - b.x0, b.y1 - b.y0);
 		if (size) return {
 			kind: "taille",
@@ -6275,7 +6275,7 @@
 		};
 		if (round > 0 && polygonProblem(C)) return {
 			kind: "croisement",
-			text: `arrondi de ${f1$2(round)} mm qui fait se croiser le contour`,
+			text: `arrondi de ${f1$3(round)} mm qui fait se croiser le contour`,
 			marks: []
 		};
 		const m = minWidthAt(subdivide(C));
@@ -6290,7 +6290,7 @@
 			}
 		}
 		if (tip >= 0) {
-			const why = R.radius[tip] > 0 ? `arrondi de ${f1$2(R.radius[tip])} mm, trop court` : `90° au moins, ou l'arrondir`;
+			const why = R.radius[tip] > 0 ? `arrondi de ${f1$3(R.radius[tip])} mm, trop court` : `90° au moins, ou l'arrondir`;
 			return {
 				kind: "pointe",
 				text: `pointe de ${Math.round(sharp)}° au point n° ${num(tip)} (${why})`,
@@ -6299,13 +6299,13 @@
 		}
 		return {
 			kind: "etranglement",
-			text: `étranglement de ${f1$2(m.w)} mm (15 mm au moins)`,
+			text: `étranglement de ${f1$3(m.w)} mm (15 mm au moins)`,
 			marks: [[m.from, m.to]]
 		};
 	}
 	function smoothFault(P) {
 		const C = smoothContour(P, SAMPLE$3, CONTOUR_MAX);
-		const b = boxOf$2(C);
+		const b = boxOf$3(C);
 		const size = sizeFault(false, b.x1 - b.x0, b.y1 - b.y0);
 		if (size) return {
 			kind: "taille",
@@ -6335,7 +6335,7 @@
 		if (m.w >= 15 || !m.from || !m.to) return null;
 		return {
 			kind: "etranglement",
-			text: `étranglement de ${f1$2(m.w)} mm (15 mm au moins)`,
+			text: `étranglement de ${f1$3(m.w)} mm (15 mm au moins)`,
 			marks: [[m.from, m.to]]
 		};
 	}
@@ -7860,13 +7860,13 @@
 		});
 		return out;
 	}
-	var f1$1 = (v) => decimal((Math.round(v * 10) / 10).toString());
+	var f1$2 = (v) => decimal((Math.round(v * 10) / 10).toString());
 	function gradeNote(p) {
 		const lim = optional(p.maxGrade, MAX_GRADE, ...MAX_GRADE_BOUNDS);
 		const over = pathGrades(p).filter((g) => g.angle > lim + 1e-9);
 		if (!over.length) return null;
 		const w = over.reduce((a, b) => b.angle > a.angle ? b : a);
-		const deg = (r) => f1$1(r * 180 / Math.PI);
+		const deg = (r) => f1$2(r * 180 / Math.PI);
 		return `Pente en long de ${deg(w.angle)}° entre les points ${w.from + 1} et ${w.to + 1}, au-delà de ${deg(lim)}°${over.length > 1 ? ` (${over.length} tronçons)` : ""} : écarter ces points ou rapprocher leurs altitudes.`;
 	}
 	function terrainAt(data, hf) {
@@ -14753,6 +14753,582 @@
 		}
 		return new Uint8Array(buf);
 	}
+	// src/core/pieceSplit.ts
+	var SPLIT_GAP = .2;
+	var PIN_FIT = .2;
+	var PIN_WALL = .8;
+	var PIN_EXTRA = .5;
+	var pinHoleRadius = (d) => (d + PIN_FIT) / 2;
+	var pinHoleDepth = (l) => l / 2 + PIN_EXTRA;
+	var pinMinThickness = (d) => d + 2 * PIN_WALL + PIN_FIT;
+	var defaultJoin = (thickness) => thickness < 6 ? "aronde" : "aimants";
+	var newSplit = (cuts, thickness) => ({
+		cuts,
+		join: defaultJoin(thickness),
+		pinD: 3,
+		pinL: 10
+	});
+	var f1$1 = (v) => decimal((Math.round(v * 10) / 10).toString());
+	function boxOf$2(P) {
+		let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+		for (const [x, y] of P) {
+			x0 = Math.min(x0, x);
+			x1 = Math.max(x1, x);
+			y0 = Math.min(y0, y);
+			y1 = Math.max(y1, y);
+		}
+		return [
+			x0,
+			x1,
+			y0,
+			y1
+		];
+	}
+	function clipToBox(P, b) {
+		const planes = [
+			[(p) => p[0] - b[0], 0],
+			[(p) => b[1] - p[0], 0],
+			[(p) => p[1] - b[2], 0],
+			[(p) => b[3] - p[1], 0]
+		];
+		let out = [...P];
+		for (const [f] of planes) {
+			if (!out.length) break;
+			const inp = out;
+			out = [];
+			for (let k = 0; k < inp.length; k++) {
+				const a = inp[k], c = inp[(k + 1) % inp.length], fa = f(a), fc = f(c);
+				if (fa >= 0) out.push(a);
+				if (fa >= 0 !== fc >= 0) {
+					const t = fa / (fa - fc);
+					out.push([a[0] + t * (c[0] - a[0]), a[1] + t * (c[1] - a[1])]);
+				}
+			}
+		}
+		return out;
+	}
+	function chordIntervals(P, cut) {
+		const a = cut.axis === "x" ? 0 : 1, s = 1 - a, ts = [];
+		for (let k = 0; k < P.length; k++) {
+			const p = P[k], q = P[(k + 1) % P.length];
+			if (p[a] < cut.at !== q[a] < cut.at) ts.push(p[s] + (cut.at - p[a]) / (q[a] - p[a]) * (q[s] - p[s]));
+		}
+		ts.sort((u, v) => u - v);
+		const out = [];
+		for (let k = 0; k + 1 < ts.length; k += 2) out.push([ts[k], ts[k + 1]]);
+		return out;
+	}
+	var fitsBed = (w, d, b) => w <= b.bx + 1e-6 && d <= b.by + 1e-6 || w <= b.by + 1e-6 && d <= b.bx + 1e-6;
+	var sorted = (cuts, axis) => cuts.filter((c) => c.axis === axis).map((c) => c.at).sort((a, b) => a - b);
+	var tailOut = (join) => join === "aronde" ? 6 : 0;
+	function morceaux$1(contour, cuts, join, bed) {
+		const xs = [
+			-Infinity,
+			...sorted(cuts, "x"),
+			Infinity
+		], ys = [
+			-Infinity,
+			...sorted(cuts, "y"),
+			Infinity
+		], t = tailOut(join);
+		const out = [];
+		for (let j = 0; j + 1 < ys.length; j++) for (let i = 0; i + 1 < xs.length; i++) {
+			const cell = [
+				xs[i],
+				xs[i + 1],
+				ys[j],
+				ys[j + 1]
+			];
+			const part = clipToBox(contour, cell);
+			if (part.length < 3) {
+				out.push({
+					n: out.length + 1,
+					cell,
+					box: [
+						0,
+						0,
+						0,
+						0
+					],
+					w: 0,
+					d: 0,
+					fits: true,
+					empty: true
+				});
+				continue;
+			}
+			const b = boxOf$2(part);
+			if (Number.isFinite(cell[0]) && b[0] <= cell[0] + 1e-6) b[0] -= t;
+			if (Number.isFinite(cell[1]) && b[1] >= cell[1] - 1e-6) b[1] += t;
+			if (Number.isFinite(cell[2]) && b[2] <= cell[2] + 1e-6) b[2] -= t;
+			if (Number.isFinite(cell[3]) && b[3] >= cell[3] - 1e-6) b[3] += t;
+			const w = b[1] - b[0], d = b[3] - b[2];
+			out.push({
+				n: out.length + 1,
+				cell,
+				box: b,
+				w,
+				d,
+				fits: fitsBed(w, d, bed),
+				empty: false
+			});
+		}
+		let n = 0;
+		for (const m of out) m.n = m.empty ? 0 : ++n;
+		return out.filter((m) => !m.empty);
+	}
+	var STEP$2 = 1;
+	var BALANCE = .05;
+	function bands(a0, a1, n, ok, cost) {
+		if (n === 1) return ok(a0, a1) ? [] : null;
+		const P = Math.floor((a1 - a0) / STEP$2);
+		if (P < n) return null;
+		const pos = (k) => a0 + k * STEP$2;
+		const reach = /* @__PURE__ */ new Map();
+		const far = (k) => {
+			let r = reach.get(k);
+			if (r !== void 0) return r;
+			let lo = k, hi = P;
+			if (!ok(pos(k), pos(k + 1))) r = -1;
+			else {
+				while (lo < hi) {
+					const m = lo + hi + 1 >> 1;
+					if (ok(pos(k), pos(m))) lo = m;
+					else hi = m - 1;
+				}
+				r = lo;
+			}
+			reach.set(k, r);
+			return r;
+		};
+		const even = (a1 - a0) / n;
+		const c = new Float64Array(P + 1);
+		for (let k = 1; k < P; k++) c[k] = cost(pos(k));
+		const gap = Math.ceil(30 / STEP$2);
+		let best = new Float64Array(P + 1).fill(Infinity), from = [];
+		best[0] = 0;
+		for (let s = 1; s < n; s++) {
+			const next = new Float64Array(P + 1).fill(Infinity), f = new Int32Array(P + 1).fill(-1);
+			for (let k = 0; k <= P; k++) {
+				if (!Number.isFinite(best[k])) continue;
+				const r = far(k);
+				for (let m = k + gap; m <= Math.min(r, P - gap); m++) {
+					const v = best[k] + c[m] + BALANCE * Math.abs(pos(m) - (a0 + s * even));
+					if (v < next[m]) {
+						next[m] = v;
+						f[m] = k;
+					}
+				}
+			}
+			from.push(f);
+			best = next;
+		}
+		let end = -1, bv = Infinity;
+		for (let k = 1; k < P; k++) if (Number.isFinite(best[k]) && best[k] < bv && a1 - pos(k) >= 30 && ok(pos(k), a1)) {
+			bv = best[k];
+			end = k;
+		}
+		if (end < 0) return null;
+		const out = [];
+		for (let s = n - 2, k = end; s >= 0; s--) {
+			out.unshift(pos(k));
+			k = from[s][k];
+		}
+		return out;
+	}
+	function planCuts(contour, bed, join, cost = () => 0) {
+		const [X0, X1, Y0, Y1] = boxOf$2(contour);
+		if (fitsBed(X1 - X0, Y1 - Y0, bed)) return null;
+		const tries = [];
+		for (let nx = 1; nx <= 16; nx++) for (let ny = 1; nx * ny <= 16; ny++) if (nx * ny > 1) tries.push([nx, ny]);
+		tries.sort((a, b) => a[0] * a[1] - b[0] * b[1] || Math.max(...a) - Math.max(...b));
+		const stripOk = (axis, a, b, others) => {
+			const [lo, hi] = axis === "x" ? [X0, X1] : [Y0, Y1], i = axis === "x" ? 0 : 2, mid = (a + b) / 2, cs = [...others];
+			if (a > lo + 1e-6) cs.push({
+				axis,
+				at: a
+			});
+			if (b < hi - 1e-6) cs.push({
+				axis,
+				at: b
+			});
+			return morceaux$1(contour, cs, join, bed).filter((m) => m.cell[i] <= mid && m.cell[i + 1] >= mid).every((m) => m.fits);
+		};
+		const regular = (a0, a1, n) => Array.from({ length: n - 1 }, (_, k) => a0 + (k + 1) * (a1 - a0) / n);
+		let bestCuts = null, bestN = Infinity, bestCost = Infinity;
+		for (const [nx, ny] of tries) {
+			if (nx * ny > bestN) break;
+			let ys = regular(Y0, Y1, ny), xs = null;
+			for (let pass = 0; pass < 2; pass++) {
+				const yc = ys.map((at) => ({
+					axis: "y",
+					at
+				}));
+				xs = bands(X0, X1, nx, (a, b) => stripOk("x", a, b, yc), (at) => cost({
+					axis: "x",
+					at
+				}));
+				if (!xs) break;
+				const xc = xs.map((at) => ({
+					axis: "x",
+					at
+				}));
+				const yy = bands(Y0, Y1, ny, (a, b) => stripOk("y", a, b, xc), (at) => cost({
+					axis: "y",
+					at
+				}));
+				if (!yy) {
+					xs = null;
+					break;
+				}
+				ys = yy;
+			}
+			if (!xs) continue;
+			const cuts = [...xs.map((at) => ({
+				axis: "x",
+				at
+			})), ...ys.map((at) => ({
+				axis: "y",
+				at
+			}))];
+			const parts = morceaux$1(contour, cuts, join, bed);
+			if (!parts.every((m) => m.fits)) continue;
+			const total = cuts.reduce((s, c) => s + cost(c), 0);
+			if (parts.length < bestN || parts.length === bestN && total < bestCost) {
+				bestCuts = cuts;
+				bestN = parts.length;
+				bestCost = total;
+			}
+		}
+		return bestCuts;
+	}
+	function cutRange(contour, cuts, k, join, bed) {
+		const c = cuts[k], [X0, X1, Y0, Y1] = boxOf$2(contour), lo0 = c.axis === "x" ? X0 : Y0, hi0 = c.axis === "x" ? X1 : Y1;
+		const others = sorted(cuts.filter((_, i) => i !== k), c.axis);
+		const lo = Math.max(lo0, ...others.filter((a) => a < c.at)), hi = Math.min(hi0, ...others.filter((a) => a > c.at));
+		const ok = (at) => morceaux$1(contour, cuts.map((x, i) => i === k ? {
+			...x,
+			at
+		} : x), join, bed).every((m) => m.fits);
+		let a = Math.ceil(lo + 1), b = Math.floor(hi - 1);
+		while (a <= b && !ok(a)) a++;
+		while (b >= a && !ok(b)) b--;
+		return a <= b ? [a, b] : null;
+	}
+	function sampleGrid(g, x, y) {
+		const fx = Math.min(g.nx - 1.001, Math.max(0, x / g.step)), fy = Math.min(g.ny - 1.001, Math.max(0, y / g.step));
+		const i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j, h = (a, b) => g.data[b * g.nx + a];
+		return (h(i, j) * (1 - u) + h(i + 1, j) * u) * (1 - v) + (h(i, j + 1) * (1 - u) + h(i + 1, j + 1) * u) * v;
+	}
+	var OBSTACLE_PAD = 3;
+	function crossesAvoid(o, cut) {
+		const a = cut.axis === "x" ? 0 : 1;
+		if (o.kind === "trace") {
+			for (let k = 0; k + 1 < o.pts.length; k++) {
+				const p = o.pts[k], q = o.pts[k + 1];
+				if (Math.min(p[a], q[a]) - o.r - OBSTACLE_PAD <= cut.at && Math.max(p[a], q[a]) + o.r + OBSTACLE_PAD >= cut.at) return true;
+			}
+			return o.pts.length === 1 && Math.abs(o.pts[0][a] - cut.at) <= o.r + OBSTACLE_PAD;
+		}
+		const c = Math.abs(Math.cos(o.angle)), s = Math.abs(Math.sin(o.angle));
+		const half = a === 0 ? (o.w * c + o.d * s) / 2 : (o.w * s + o.d * c) / 2;
+		return Math.abs((a === 0 ? o.x : o.y) - cut.at) <= half + OBSTACLE_PAD;
+	}
+	var AVOID_COST = 1e5;
+	function cutCost(contour, g, plainTop, avoid) {
+		const sdf = footprintSdf(contour), [X0, X1, Y0, Y1] = boxOf$2(contour);
+		return (cut) => {
+			let v = 0;
+			const [s0, s1] = cut.axis === "x" ? [Y0, Y1] : [X0, X1];
+			for (let s = s0; s <= s1; s += 1) {
+				const x = cut.axis === "x" ? cut.at : s, y = cut.axis === "x" ? s : cut.at;
+				if (sdf(x, y) >= 0) continue;
+				v += Math.max(0, sampleGrid(g, x, y) - plainTop);
+			}
+			for (const o of avoid) if (crossesAvoid(o, cut)) v += AVOID_COST;
+			return v;
+		};
+	}
+	function stations(a, b, min = 1) {
+		const len = b - a, n = Math.max(min, Math.round(len / 40));
+		return Array.from({ length: n }, (_, k) => a + (k + .5) * len / n);
+	}
+	function tailPolygon(cut, s, dir) {
+		const c = cut.at, n = 4;
+		const P = [
+			[-1, -4],
+			[0, -4],
+			[6, -6],
+			[6, 6],
+			[0, n],
+			[-1, n]
+		].map(([u, v]) => cut.axis === "x" ? [c + dir * u, s + v] : [s + v, c + dir * u]);
+		return dir * (cut.axis === "x" ? 1 : -1) > 0 ? P : P.reverse();
+	}
+	function planJoints(split, parts, ctx) {
+		const { contour, height } = ctx, sdf = footprintSdf(contour);
+		const plan = {
+			tails: [],
+			pins: [],
+			pockets: [],
+			joints: 0,
+			dropped: 0,
+			notes: [],
+			minThickness: 0
+		};
+		const at = (x, y) => parts.find((m) => x >= m.cell[0] && x < m.cell[1] && y >= m.cell[2] && y < m.cell[3])?.n ?? 0;
+		const join = split.join, half = SPLIT_GAP / 2;
+		let thin = 0, long = 0, longFree = Infinity, edge = 0;
+		if (join === "goupilles") plan.minThickness = pinMinThickness(split.pinD);
+		if ((join === "aimants" || join === "pions") && ctx.pocket) plan.minThickness = ctx.pocket.minHeight;
+		split.cuts.forEach((cut, ci) => {
+			1 - (cut.axis === "x" ? 0 : 1);
+			const cross = sorted(split.cuts, cut.axis === "x" ? "y" : "x");
+			const segs = [];
+			for (const [u0, u1] of chordIntervals(contour, cut)) {
+				const bounds = [
+					u0,
+					...cross.filter((v) => v > u0 && v < u1),
+					u1
+				];
+				for (let k = 0; k + 1 < bounds.length; k++) segs.push([bounds[k], bounds[k + 1]]);
+			}
+			const pt = (u, w) => cut.axis === "x" ? [cut.at + w, u] : [u, cut.at + w];
+			const parallel = sorted(split.cuts, cut.axis).filter((v) => v !== cut.at);
+			for (const [u0, u1] of segs) {
+				const um = (u0 + u1) / 2, lo = at(...pt(um, -.5)), hi = at(...pt(um, .5));
+				if (!lo || !hi) continue;
+				const isCross = (v) => cross.some((c) => Math.abs(c - v) < 1e-6);
+				const m0 = u0 + (isCross(u0) ? 12 : 0), m1 = u1 - (isCross(u1) ? 12 : 0);
+				if (m1 - m0 < 4) continue;
+				if (join === "aronde") {
+					stations(m0, m1).forEach((v, k) => {
+						const dir = k % 2 === 0 ? 1 : -1;
+						const poly = tailPolygon(cut, v, dir);
+						if ([
+							pt(v - 6, -6),
+							pt(v + 6, -6),
+							pt(v - 6, 6),
+							pt(v + 6, 6)
+						].some(([x, y]) => sdf(x, y) > -2)) {
+							plan.dropped++;
+							edge++;
+							return;
+						}
+						plan.tails.push({
+							cut: ci,
+							s: v,
+							owner: dir > 0 ? lo : hi,
+							other: dir > 0 ? hi : lo,
+							poly
+						});
+						plan.joints++;
+					});
+					continue;
+				}
+				if (join === "goupilles") {
+					const r = pinHoleRadius(split.pinD), depth = pinHoleDepth(split.pinL), zc = PIN_WALL + r, full = zc + r * Math.SQRT2;
+					for (const v of stations(m0, m1, m1 - m0 >= 4 * split.pinD + 8 ? 2 : 1)) {
+						let free = Infinity, top = Infinity;
+						for (const side of [-1, 1]) {
+							let f = 0;
+							for (let w = 0; w <= depth + 1e-6; w += .5) {
+								const ww = side * (half + w);
+								const cAt = cut.at + ww;
+								if ([
+									-r,
+									0,
+									r
+								].some((du) => sdf(...pt(v + du, ww)) > -(.8 + (du === 0 ? r : 0))) || parallel.some((p) => side * (p - cut.at) > 0 && Math.abs(p - cAt) < r + .8)) break;
+								f = w;
+								for (const du of [
+									-r,
+									0,
+									r
+								]) top = Math.min(top, height(...pt(v + du, ww)));
+							}
+							free = Math.min(free, f);
+						}
+						if (free + 1e-6 < depth) {
+							plan.dropped++;
+							long++;
+							longFree = Math.min(longFree, free);
+							continue;
+						}
+						const apex = Math.min(full, top - PIN_WALL);
+						if (apex < zc + r - 1e-6) {
+							plan.dropped++;
+							thin++;
+							continue;
+						}
+						for (const [n, side] of [[lo, -1], [hi, 1]]) {
+							const [x, y] = pt(v, side * half);
+							plan.pins.push({
+								morceau: n,
+								x,
+								y,
+								nx: cut.axis === "x" ? side : 0,
+								ny: cut.axis === "y" ? side : 0,
+								depth,
+								r,
+								zc,
+								apex
+							});
+						}
+						plan.joints++;
+					}
+					continue;
+				}
+				const g = ctx.pocket;
+				if (!g) continue;
+				for (const v of stations(m0, m1, m1 - m0 >= 80 ? 2 : 1)) {
+					let ok = true, top = Infinity;
+					for (const side of [-1, 1]) for (let w = 0; w <= g.depth + 1e-6; w += .5) for (const du of [
+						-g.radius,
+						0,
+						g.radius
+					]) {
+						const q = pt(v + du, side * (half + w));
+						if (sdf(...q) > -(.8 + (du === 0 ? g.radius : 0))) ok = false;
+						top = Math.min(top, height(...q));
+					}
+					if (!ok) {
+						plan.dropped++;
+						edge++;
+						continue;
+					}
+					if (top < g.minHeight - 1e-6) {
+						plan.dropped++;
+						thin++;
+						continue;
+					}
+					for (const [n, side] of [[lo, -1], [hi, 1]]) plan.pockets.push({
+						morceau: n,
+						pocket: {
+							axis: cut.axis,
+							face: cut.at + side * half,
+							dir: side > 0 ? 1 : -1,
+							along: v
+						}
+					});
+					plan.joints++;
+				}
+			}
+		});
+		const what = join === "goupilles" ? "goupille(s)" : join === "aronde" ? "queue(s) d'aronde" : "logement(s)";
+		const whatEn = join === "goupilles" ? "pin(s)" : join === "aronde" ? "dovetail(s)" : "pocket(s)";
+		const e1 = (v) => (Math.round(v * 10) / 10).toString();
+		if (thin) plan.notes.push({
+			level: "alerte",
+			fr: `${thin} ${what} non posée(s) : la pièce est trop mince à cet endroit (${f1$1(plan.minThickness)} mm au moins).`,
+			en: `${thin} ${whatEn} not placed: the piece is too thin there (${e1(plan.minThickness)} mm at least).`
+		});
+		if (long) plan.notes.push({
+			level: "alerte",
+			fr: `${long} goupille(s) de ${f1$1(split.pinL)} mm non posée(s) : trop longue(s) pour la place de chaque côté de la coupe (${f1$1(Math.max(0, longFree))} mm de trou possible, ${f1$1(pinHoleDepth(split.pinL))} mm demandés). Raccourcir la goupille ou déplacer la coupe.`,
+			en: `${long} ${e1(split.pinL)} mm pin(s) not placed: too long for the room on each side of the cut (${e1(Math.max(0, longFree))} mm of hole possible, ${e1(pinHoleDepth(split.pinL))} mm needed). Shorten the pin or move the cut.`
+		});
+		if (edge) plan.notes.push({
+			level: "info",
+			fr: `${edge} ${what} non posée(s) : trop près du contour de la pièce.`,
+			en: `${edge} ${whatEn} not placed: too close to the outline of the piece.`
+		});
+		if (plan.joints === 0) plan.notes.push({
+			level: "alerte",
+			fr: "Aucun joint posé : les morceaux se colleront bord à bord.",
+			en: "No joint placed: the parts will be glued edge to edge."
+		});
+		return plan;
+	}
+	var signedVolume$1 = (pos, idx) => {
+		let v = 0;
+		for (let k = 0; k < idx.length; k += 3) {
+			const a = idx[k] * 3, b = idx[k + 1] * 3, c = idx[k + 2] * 3;
+			v += pos[a] * (pos[b + 1] * pos[c + 2] - pos[b + 2] * pos[c + 1]) - pos[a + 1] * (pos[b] * pos[c + 2] - pos[b + 2] * pos[c]) + pos[a + 2] * (pos[b] * pos[c + 1] - pos[b + 1] * pos[c]);
+		}
+		return v / 6;
+	};
+	function teardropProfile(r, zc, apex, segments = 32) {
+		const P = [];
+		for (let k = 0; k <= segments; k++) {
+			const th = 3 * Math.PI / 4 + k / segments * (3 * Math.PI) / 2;
+			P.push([r * Math.cos(th), zc + r * Math.sin(th)]);
+		}
+		const tip = zc + r * Math.SQRT2;
+		if (apex >= tip - 1e-6) P.push([0, tip]);
+		else {
+			const t = tip - apex;
+			P.push([t, apex], [-t, apex]);
+		}
+		return P;
+	}
+	function pinHolePrism(h) {
+		const prof = teardropProfile(h.r, h.zc, h.apex), n = prof.length;
+		const ux = -h.ny, uy = h.nx;
+		const pos = new Float32Array((2 * n + 2) * 3);
+		const put = (v, u, z, w) => pos.set([
+			h.x + ux * u + h.nx * w,
+			h.y + uy * u + h.ny * w,
+			z
+		], v * 3);
+		[-1, h.depth].forEach((w, cap) => {
+			prof.forEach(([u, z], k) => put(cap * n + k, u, z, w));
+			put(2 * n + cap, 0, h.zc, w);
+		});
+		const idx = [];
+		for (let k = 0; k < n; k++) {
+			const k1 = (k + 1) % n;
+			idx.push(k, k1, n + k1, k, n + k1, n + k);
+			idx.push(2 * n, k1, k);
+			idx.push(2 * n + 1, n + k, n + k1);
+		}
+		const indices = Uint32Array.from(idx);
+		if (signedVolume$1(pos, indices) < 0) for (let k = 0; k < indices.length; k += 3) {
+			const t = indices[k + 1];
+			indices[k + 1] = indices[k + 2];
+			indices[k + 2] = t;
+		}
+		return {
+			positions: pos,
+			indices
+		};
+	}
+	function morceauRegion(m, plan, contour) {
+		const [X0, X1, Y0, Y1] = boxOf$2(contour), far = 50;
+		const c = [
+			Math.max(m.cell[0], X0 - far),
+			Math.min(m.cell[1], X1 + far),
+			Math.max(m.cell[2], Y0 - far),
+			Math.min(m.cell[3], Y1 + far)
+		];
+		return {
+			cell: [
+				[c[0], c[2]],
+				[c[1], c[2]],
+				[c[1], c[3]],
+				[c[0], c[3]]
+			],
+			add: plan.tails.filter((t) => t.owner === m.n).map((t) => t.poly),
+			sub: plan.tails.filter((t) => t.other === m.n).map((t) => t.poly)
+		};
+	}
+	function morceauHeart(m, contour, cuts) {
+		const sdf = footprintSdf(contour), b = m.box;
+		let best = [(b[0] + b[1]) / 2, (b[2] + b[3]) / 2], room = -Infinity;
+		for (let y = b[2]; y <= b[3]; y += 2) for (let x = b[0]; x <= b[1]; x += 2) {
+			if (x < m.cell[0] || x > m.cell[1] || y < m.cell[2] || y > m.cell[3]) continue;
+			let d = -sdf(x, y);
+			for (const c of cuts) d = Math.min(d, Math.abs((c.axis === "x" ? x : y) - c.at) - 6);
+			if (d > room) {
+				room = d;
+				best = [x, y];
+			}
+		}
+		return {
+			at: best,
+			room
+		};
+	}
 	// src/core/manufacture.ts
 	var tableWalls = (els) => wallsOf(els);
 	function weldedTop(hf, els, accessoires) {
@@ -14917,14 +15493,43 @@
 			indices: Uint32Array.from(out.triVerts)
 		};
 	}
+	function morceauPrism(m, r, top) {
+		const cs = (P) => new m.CrossSection([P], "NonZero");
+		let reg = cs(r.cell);
+		for (const p of r.add) {
+			const t = cs(p), u = reg.add(t);
+			reg.delete();
+			t.delete();
+			reg = u;
+		}
+		for (const p of r.sub) {
+			const t = cs(p), u = reg.subtract(t);
+			reg.delete();
+			t.delete();
+			reg = u;
+		}
+		const inset = reg.offset(-SPLIT_GAP / 2, "Miter", 2);
+		const ex = inset.extrude(top + 2), out = ex.translate([
+			0,
+			0,
+			-1
+		]);
+		for (const o of [
+			reg,
+			inset,
+			ex
+		]) o.delete();
+		return out;
+	}
 	async function buildTileSolid(hf, cfg, sites, tx, ty, holes = [], opts = {}) {
 		const raw = cfg.meshTolerance > 0 ? buildTileMeshAdaptive(hf, cfg, tx, ty, cfg.meshTolerance) : buildTileMesh(hf, cfg, tx, ty);
-		const pockets = opts.pockets ?? tilePockets(cfg, sites, tx, ty);
+		const cut = opts.morceau;
+		const pockets = cut ? cut.pockets : opts.pockets ?? tilePockets(cfg, sites, tx, ty);
 		const before = signedVolume(raw);
-		const label = labelBoxes(cfg, opts.label ?? tileMark(tx, ty));
+		const label = cut ? cut.boxes : labelBoxes(cfg, opts.label ?? tileMark(tx, ty));
 		const T = cfg.tileSize, x0 = tx * T, y0 = ty * T;
 		const mine = holes.filter((h) => h.x >= x0 && h.x < x0 + T && h.y >= y0 && h.y < y0 + T);
-		const under = (opts.under ?? []).filter((h) => h.x >= x0 && h.x < x0 + T && h.y >= y0 && h.y < y0 + T);
+		const under = ((cut ? cut.under : opts.under) ?? []).filter((h) => h.x >= x0 && h.x < x0 + T && h.y >= y0 && h.y < y0 + T);
 		const walls = (opts.walls ?? []).filter((w) => w.ctrl.length >= 2 && wallTouches(w, x0, y0, T));
 		const sockets = (opts.sockets ?? []).filter((s) => {
 			const r = socketRayon(s) + s.fit;
@@ -15065,8 +15670,23 @@
 			solid.delete();
 			solid = clean;
 		}
+		if (cut) {
+			const tool = morceauPrism(m, cut.region, 2e3);
+			const next = solid.intersect(tool);
+			tool.delete();
+			solid.delete();
+			solid = next;
+			volumeBefore = solid.volume();
+		}
+		for (const h of cut?.pins ?? []) {
+			const tool = toManifold(pinHolePrism(h));
+			const next = solid.subtract(tool);
+			solid.delete();
+			tool.delete();
+			solid = next;
+		}
 		for (const pk of pockets) {
-			const tool = toManifold(pocketPrism(cfg, pk));
+			const tool = toManifold(pocketPrism(cut?.pocketCfg ?? cfg, pk));
 			const next = solid.subtract(tool);
 			solid.delete();
 			tool.delete();
@@ -15168,6 +15788,12 @@
 		}
 		const status = solid.status();
 		if (status !== "NoError") throw new Error(`perçage des logements : ${status}`);
+		let parts;
+		if (cut) {
+			const ps = solid.decompose();
+			parts = ps.filter((p) => p.volume() > .01).length;
+			for (const p of ps) p.delete();
+		}
 		const out = solid.getMesh();
 		const mesh = {
 			positions: Float32Array.from(out.vertProperties),
@@ -15210,6 +15836,10 @@
 			repaired,
 			pinches,
 			...piece ? { chamfer } : {},
+			...cut ? {
+				parts,
+				pins: cut.pins.length
+			} : {},
 			...accs.length ? {
 				accessoires,
 				flottants,
@@ -18689,6 +19319,34 @@
 		"Finesse du maillage exporté : plus petit = plus de détail, fichiers plus lourds.": "Fineness of the exported mesh: smaller = more detail, heavier files.",
 		"Ajusté pour diviser exactement le côté de la dalle.": "Adjusted to divide the tile side exactly.",
 		"Assemblage": "Assembly",
+		"Scinder pour le plateau": "Split to fit the bed",
+		"Coupe la pièce en droite ligne, en aussi peu de morceaux que possible, chacun tenant sur le plateau avec sa marge. La ligne passe par la plaine plutôt que par les reliefs et les bâtiments. Rien ne change tant qu’on ne clique pas.": "Cuts the piece along straight lines, into as few parts as possible, each one fitting the bed with its margin. The line runs through the plain rather than through reliefs and buildings. Nothing changes until you click.",
+		"La table exacte est en cours de calcul.": "The exact table is being computed.",
+		"Coupe pour le plateau": "Split to fit the bed",
+		"Un morceau ne tient plus sur le plateau : déplacer la ligne ou recalculer la coupe.": "A part no longer fits the bed: move the line or recompute the split.",
+		"Calcul des joints…": "Computing the joints…",
+		"Glisser une ligne jaune dans la vue déplace la coupe.": "Drag a yellow line in the view to move the cut.",
+		"Comment les morceaux tiennent ensemble une fois imprimés.": "How the parts hold together once printed.",
+		"Queues d'aronde": "Dovetails",
+		"Goupilles métalliques et colle": "Metal pins and glue",
+		"Pions imprimés": "Printed pins",
+		"Queues d'aronde vues de dessus, une tous les 40 mm environ, 0,2 mm de jeu : elles s'emboîtent par le haut, sans porte-à-faux. Par défaut sous 6 mm d'épaisseur.": "Dovetails seen from above, about one every 40 mm, 0.2 mm clearance: they slot in from above, with no overhang. Default below 6 mm thick.",
+		"Tiges métalliques collées dans des trous en goutte (pointe en haut, imprimés à plat sans support), une tous les 40 mm environ. Chaque trou a la moitié de la longueur plus 0,5 mm de profondeur et le diamètre plus 0,2 mm.": "Metal rods glued into teardrop holes (point up, printed flat without supports), about one every 40 mm. Each hole is half the length plus 0.5 mm deep and the diameter plus 0.2 mm wide.",
+		"Aimants dans les faces coupées, comme les dalles d’une table : la pièce se démonte. Pour une pièce épaisse.": "Magnets in the cut faces, like the tiles of a table: the piece comes apart. For a thick piece.",
+		"Pions imprimés dans les faces coupées, comme les dalles d’une table (fichier pion.stl). Pour une pièce épaisse.": "Printed pins in the cut faces, like the tiles of a table (file pion.stl). For a thick piece.",
+		"Diamètre des goupilles": "Pin diameter",
+		"Longueur des goupilles": "Pin length",
+		"Diamètre des tiges métalliques, de 1 à 6 mm (3 mm par défaut). Le trou a 0,2 mm de plus ; la pièce doit avoir le diamètre plus 1,8 mm d'épaisseur.": "Diameter of the metal rods, 1 to 6 mm (3 mm by default). The hole is 0.2 mm wider; the piece must be the diameter plus 1.8 mm thick.",
+		"Longueur des tiges, de 4 à 60 mm (10 mm par défaut). Chaque trou a la moitié de la longueur plus 0,5 mm de profondeur.": "Length of the rods, 4 to 60 mm (10 mm by default). Each hole is half the length plus 0.5 mm deep.",
+		"Relève le sol de toute la pièce à cette épaisseur ; le relief suit.": "Raises the ground of the whole piece to this thickness; the relief follows.",
+		"Recalculer la coupe": "Recompute the split",
+		"Propose de nouveau la coupe la plus courte, par la plaine (les lignes déplacées à la main sont oubliées).": "Proposes the shortest split again, through the plain (lines moved by hand are forgotten).",
+		"Ne pas scinder": "Don't split",
+		"Retire la coupe : la pièce s’exporte entière, comme avant.": "Removes the split: the piece is exported whole, as before.",
+		"Coupe impossible : la table exacte n’est pas prête.": "Cannot split: the exact table is not ready.",
+		"Coupe impossible : la pièce tient entière, ou il faudrait plus de 16 morceaux.": "Cannot split: the piece fits whole, or it would need more than 16 parts.",
+		"Pièce scindée : un morceau dépasse le plateau utile. Déplacer la ligne ou recalculer la coupe (étape Pièce).": "Split piece: a part is larger than the usable bed. Move the line or recompute the split (Piece step).",
+		"Coupe de la pièce illisible : la pièce est exportée entière.": "Unreadable piece split: the piece is exported whole.",
 		"Jeu par côté": "Clearance per side",
 		"Retrait de chaque flanc de dalle, pour que les dalles s’emboîtent sans forcer.": "Inset of each tile side, so tiles fit together without forcing.",
 		"Chanfrein bas": "Bottom chamfer",
@@ -19995,6 +20653,14 @@
 		[/^Ajusté sans baisser(, au plus petit)? : plan à (\d+) %, hauteur gardée \(([\d,]+) mm\), rebord à (\d+)°(?:, déplacé de ([\d,]+) mm vers le cœur de la pièce)?\.( Le bord l'entame encore\.)?$/, (m) => `Fitted without lowering${m[1] ? ", smallest size" : ""}: plan at ${m[2]}%, height kept (${n(m[3])} mm), rim at ${m[4]}°${m[5] ? `, moved ${n(m[5])} mm towards the heart of the piece` : ""}.${m[6] ? " The edge still cuts into it." : ""}`],
 		[/^Sans baisser, le rebord passerait à (\d+)° \(plus de (\d+)°\) : « Ajuster à la pièce » baisse aussi la hauteur\.$/, (m) => `Without lowering, the rim would reach ${m[1]}° (more than ${m[2]}°): “Fit to the piece” lowers the height too.`],
 		[/^Sans baisser : rebord à (\d+)°, plus de (\d+)°\.$/, (m) => `Without lowering: rim at ${m[1]}°, more than ${m[2]}°.`],
+		[/^La pièce tient entière sur (.+) : la coupe n’est plus nécessaire\.$/, (m) => `The piece fits whole on ${m[1]}: the split is no longer needed.`],
+		[/^Morceau (\d+) : ([\d,]+) × ([\d,]+) mm( \(ne tient pas\))?$/, (m) => `Part ${m[1]}: ${n(m[2])} × ${n(m[3])} mm${m[4] ? " (does not fit)" : ""}`],
+		[/^(\d+) joint\(s\) posé\(s\)(?:, (\d+) non posé\(s\))?\.$/, (m) => `${m[1]} joint${m[1] === "1" ? "" : "s"} placed${m[2] ? `, ${m[2]} not placed` : ""}.`],
+		[/^Pièce trop mince pour ces goupilles : ([\d,]+) mm, il en faut ([\d,]+) \(diamètre \+ 2 × 0,8 \+ 0,2\)\.$/, (m) => `Piece too thin for these pins: ${n(m[1])} mm, it needs ${n(m[2])} (diameter + 2 × 0.8 + 0.2).`],
+		[/^Épaissir à ([\d,]+) mm$/, (m) => `Thicken to ${n(m[1])} mm`],
+		[/^Pièce scindée en (\d+) morceaux : chacun tient sur le plateau \(([\d,]+) × ([\d,]+) utiles\)\.$/, (m) => `Piece split into ${m[1]} parts: each one fits on the bed (${n(m[2])} × ${n(m[3])} usable).`],
+		[/^Fabrication de la pièce : (\d+) morceaux, un fichier par morceau, numéro gravé dessous\.$/, (m) => `Making the piece: ${m[1]} parts, one file per part, number engraved underneath.`],
+		[/^Trous de ([\d,]+) mm de profondeur de chaque côté\.$/, (m) => `Holes ${n(m[1])} mm deep on each side.`],
 		[/^Ne tient pas : ([\d,]+) × ([\d,]+) mm pour un plateau utile de ([\d,]+) × ([\d,]+) mm\.$/, (m) => `Does not fit: ${n(m[1])} × ${n(m[2])} mm for a usable bed of ${n(m[3])} × ${n(m[4])} mm.`],
 		[/^Arrondi des quatre coins ; ([\d,]+) mm au plus pour cette taille\.$/, (m) => `Rounding of the four corners; ${n(m[1])} mm at most for this size.`],
 		[/^Amplitude des bosses et des lobes du contour ; ([\d,]+) mm au plus pour cette taille\.$/, (m) => `Amplitude of the bumps and lobes of the outline; ${n(m[1])} mm at most for this size.`],
@@ -20359,6 +21025,8 @@
 		[/^(\d+) alerte\(s\)$/, (m) => `${m[1]} warning(s)`],
 		[/^Aperçu (\d+) × (\d+) points · (\d+) ms · (table|pièce) exacte (?:([\d,]+) s|en cours…)$/, (m) => `Preview ${m[1]} × ${m[2]} points · ${m[3]} ms · exact ${m[4] === "table" ? "table" : "piece"} ${m[5] ? `${n(m[5])} s` : "in progress…"}`],
 		[/^Dalle ([A-Z]+\d+)$/, (m) => `Tile ${m[1]}`],
+		[/^Morceau (\d+)$/, (m) => `Part ${m[1]}`],
+		[/^Morceau (\d+) : (strates|texture de roche)…$/, (m) => `Part ${m[1]}: ${m[2] === "strates" ? "strata" : "rock texture"}…`],
 		[/^(Dalle|Module) (.+) : (texture de roche|strates)…$/, (m) => `${m[1] === "Dalle" ? "Tile" : "Module"} ${m[2]}: ${m[3] === "strates" ? "strata" : "rock texture"}…`],
 		[/^Dalle ([A-Z]+\d+) choisie — exportable seule \(clic droit ou panneau\)$/, (m) => `Tile ${m[1]} selected — can be exported alone (right-click or panel)`],
 		[/^(.+) n° (\d+) · (?:ici|point (\d+))$/, (m) => `${EN$1[m[1]] ?? m[1]} no. ${m[2]} · ${m[3] ? `point ${m[3]}` : "here"}`],
@@ -31586,8 +32254,16 @@
 				mesure: mm(t.maxZ, p.printer.bedZ)
 			});
 			if (cfg.piece) {
-				const [w, d] = pieceExtent(cfg);
-				if (usable && (Math.max(w, d) > Math.max(...usable) || Math.min(w, d) > Math.min(...usable))) add("erreur", name, `pièce de ${f(w)} × ${f(d)} mm : dépasse le plateau utile de ${p.printer.name} (${f(usable[0], 0)} × ${f(usable[1], 0)} mm), dans les deux sens.`, `${f(w, 1, true)} × ${f(d, 1, true)} mm piece: larger than the usable bed of ${p.printer.name} (${f(usable[0], 0, true)} × ${f(usable[1], 0, true)} mm), either way round.`, {
+				const [w, d] = t.size ?? pieceExtent(cfg);
+				if (t.parts && t.parts > 1) add("erreur", name, `${t.parts} parties séparées : la coupe détache un bout de pièce. Déplacer la coupe.`, `${t.parts} separate parts: the cut detaches a bit of the piece. Move the cut.`, {
+					code: "morceau-detache",
+					lieu: zone,
+					mesure: {
+						valeur: t.parts,
+						unite: "morceaux"
+					}
+				});
+				if (usable && (Math.max(w, d) > Math.max(...usable) || Math.min(w, d) > Math.min(...usable))) add("erreur", name, `${t.size ? "morceau" : "pièce"} de ${f(w)} × ${f(d)} mm : dépasse le plateau utile de ${p.printer.name} (${f(usable[0], 0)} × ${f(usable[1], 0)} mm), dans les deux sens.`, `${f(w, 1, true)} × ${f(d, 1, true)} mm ${t.size ? "part" : "piece"}: larger than the usable bed of ${p.printer.name} (${f(usable[0], 0, true)} × ${f(usable[1], 0, true)} mm), either way round.`, {
 					code: "piece-plateau",
 					lieu: zone,
 					mesure: mm(Math.max(w, d), Math.max(...usable))
@@ -32792,7 +33468,8 @@
 			walls: src.walls,
 			sockets: src.sockets,
 			accessoires: src.accessoires,
-			...job.label !== void 0 ? { label: job.label } : {}
+			...job.label !== void 0 ? { label: job.label } : {},
+			...job.morceau ? { morceau: job.morceau } : {}
 		});
 		let rock = null, strata = null;
 		const land = src.surface ? { surface: src.surface } : null;
@@ -32835,6 +33512,15 @@
 		const P = solid.mesh.positions;
 		let topZ = -Infinity;
 		for (let k = 2; k < P.length; k += 3) if (P[k] > topZ) topZ = P[k];
+		let size;
+		if (job.morceau) {
+			const lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+			for (let k = 0; k < P.length; k += 3) for (let a = 0; a < 2; a++) {
+				lo[a] = Math.min(lo[a], P[k + a]);
+				hi[a] = Math.max(hi[a], P[k + a]);
+			}
+			size = [hi[0] - lo[0], hi[1] - lo[1]];
+		}
 		const packed = job.zip && !job.mesh ? await packEntry(stl) : void 0;
 		return {
 			stl: job.mesh ? null : stl,
@@ -32851,6 +33537,11 @@
 			degenerate,
 			rock,
 			...job.strata ? { strata } : {},
+			...job.morceau ? {
+				parts: solid.parts ?? 1,
+				pins: solid.pins ?? 0,
+				size
+			} : {},
 			...solid.accessoires !== void 0 ? {
 				accessoires: solid.accessoires,
 				flottants: solid.flottants ?? 0,
@@ -32901,8 +33592,8 @@
 			L.push(say(`- Le bord descend en pente douce jusqu'à une lèvre de ${mm(b.lip)} mm : la pièce se fond dans le tapis.`, `- The edge slopes gently down to a ${mm(b.lip)} mm lip: the piece blends into the mat.`));
 			L.push(say("  Une lèvre fine se décolle facilement : bonne adhérence du plateau, première couche lente.", "  A thin lip lifts easily: good bed adhesion, slow first layer."));
 		}
-		L.push(p.label ? say(`- Nom gravé dessous : ${p.label} (lisible pièce retournée).`, `- Name engraved underneath: ${p.label} (readable upside down).`) : say("- Pas de nom gravé (gravure coupée, nom vide ou pièce trop petite).", "- No engraved name (engraving off, empty name or piece too small)."));
-		if (p.label && labelLayout(cfg, p.label).logo === "grave") L.push(say(`- Logo ${APP_NAME} gravé à gauche du nom.`, `- ${APP_NAME} logo engraved to the left of the name.`));
+		if (p.split) {} else L.push(p.label ? say(`- Nom gravé dessous : ${p.label} (lisible pièce retournée).`, `- Name engraved underneath: ${p.label} (readable upside down).`) : say("- Pas de nom gravé (gravure coupée, nom vide ou pièce trop petite).", "- No engraved name (engraving off, empty name or piece too small)."));
+		if (!p.split && p.label && labelLayout(cfg, p.label).logo === "grave") L.push(say(`- Logo ${APP_NAME} gravé à gauche du nom.`, `- ${APP_NAME} logo engraved to the left of the name.`));
 		if (cfg.assembly.system === "aimants-dessous" && (p.under > 0 || p.underDropped.length)) {
 			const g = underGeometry(cfg);
 			L.push(say(`- ${p.under} aimant(s) dessous de ${cotesAimant(cfg.magnets.diameter, cfg.magnets.thickness, p.unite, "fr", (v) => mm(v))}, trous de ${mm(2 * g.radius, 2)} mm sur ${mm(g.depth)} mm, ouverts sous la pièce :`, `- ${p.under} underside magnet(s) of ${cotesAimant(cfg.magnets.diameter, cfg.magnets.thickness, p.unite, "en", (v) => mm(v))}, holes ${mm(2 * g.radius, 2)} mm wide and ${mm(g.depth)} mm deep, open under the piece:`));
@@ -32910,6 +33601,7 @@
 			for (const x of p.underDropped) L.push(`  ${x}`);
 		}
 		L.push(say("- Contrôles mesurés, erreurs bloquantes et avertissements : VALIDATION.txt.", "- Measured checks, blocking errors and warnings: VALIDATION.txt."), "");
+		if (p.split) L.push(...p.split);
 		const acc = !!p.accessories?.length || !!p.refusedAlone?.length;
 		if (acc) L.push(say("ACCESSOIRES", "ACCESSORIES"), "");
 		for (const a of p.accessories ?? []) {
@@ -32955,6 +33647,196 @@
 		}
 		return L.join("\r\n");
 	}
+	// src/core/pieceSplitMake.ts
+	var MORCEAU_FILE = (n) => `piece_${n}.stl`;
+	function splitPocketCfg(cfg, split) {
+		if (split.join !== "aimants" && split.join !== "pions") return void 0;
+		return {
+			...cfg,
+			assembly: {
+				...cfg.assembly,
+				system: split.join === "pions" ? "pions" : "aimants-cote"
+			}
+		};
+	}
+	function jointReach(cfg, split) {
+		if (split.join === "aronde") return 6;
+		if (split.join === "goupilles") return pinHoleDepth(split.pinL);
+		return pocketGeometry(splitPocketCfg(cfg, split)).depth;
+	}
+	function jointsOf(cfg, split, g, bed = {
+		bx: Infinity,
+		by: Infinity
+	}) {
+		const contour = pieceContour(cfg.piece.footprint).contour;
+		const parts = morceaux$1(contour, split.cuts, split.join, bed);
+		const pc = splitPocketCfg(cfg, split);
+		return {
+			parts,
+			plan: planJoints(split, parts, {
+				contour,
+				height: (x, y) => sampleGrid(g, x, y),
+				pocket: pc ? pocketGeometry(pc) : void 0
+			})
+		};
+	}
+	function morceauLabel(cfg, split, m, name) {
+		const contour = pieceContour(cfg.piece.footprint).contour, sdf = footprintSdf(contour);
+		const heart = morceauHeart(m, contour, split.cuts).at, reach = jointReach(cfg, split) + 1;
+		const free = {
+			...cfg,
+			piece: void 0
+		};
+		const fits = (b) => b.length > 0 && b.every((q) => [
+			[q.x, q.y],
+			[q.x + q.w, q.y],
+			[q.x, q.y + q.h],
+			[q.x + q.w, q.y + q.h]
+		].every(([x, y]) => sdf(x, y) <= -2 && x > m.cell[0] && x < m.cell[1] && y > m.cell[2] && y < m.cell[3] && split.cuts.every((c) => Math.abs((c.axis === "x" ? x : y) - c.at) >= reach)));
+		const tries = [];
+		if (name) tries.push({
+			input: {
+				name,
+				revision: m.n
+			},
+			text: `${name}·${m.n}`
+		});
+		tries.push({
+			input: { name: String(m.n) },
+			text: String(m.n)
+		});
+		for (const t of tries) {
+			const l = labelLayout(free, t.input);
+			if (t.input.revision !== void 0 && !l.revision) continue;
+			const dx = heart[0] - cfg.tileSize / 2, dy = heart[1] - cfg.tileSize / 2;
+			const boxes = l.boxes.map((b) => ({
+				...b,
+				x: b.x + dx,
+				y: b.y + dy
+			}));
+			if (fits(boxes)) return {
+				boxes,
+				text: t.text
+			};
+		}
+		return {
+			boxes: [],
+			text: ""
+		};
+	}
+	function splitJobs(cfg, split, g, under, name) {
+		const { parts, plan } = jointsOf(cfg, split, g);
+		const contour = pieceContour(cfg.piece.footprint).contour;
+		const pocketCfg = splitPocketCfg(cfg, split);
+		const ur = underGeometry(cfg).radius + 1 + jointReach(cfg, split);
+		const keep = under.filter((h) => split.cuts.every((c) => Math.abs((c.axis === "x" ? h.x : h.y) - c.at) >= ur));
+		return {
+			jobs: parts.map((m) => {
+				const lab = morceauLabel(cfg, split, m, name);
+				const cut = {
+					region: morceauRegion(m, plan, contour),
+					pins: plan.pins.filter((p) => p.morceau === m.n),
+					pockets: plan.pockets.filter((p) => p.morceau === m.n).map((p) => p.pocket),
+					...pocketCfg ? { pocketCfg } : {},
+					boxes: lab.boxes,
+					under: keep.filter((h) => h.x >= m.cell[0] && h.x < m.cell[1] && h.y >= m.cell[2] && h.y < m.cell[3])
+				};
+				return {
+					n: m.n,
+					cut,
+					label: lab.text
+				};
+			}),
+			parts,
+			plan,
+			underDropped: under.length - keep.length
+		};
+	}
+	function splitNoticeLines(split, plan, made, underDropped, en, mm) {
+		const say = (fr, e) => en ? e : fr;
+		const L = [say("MORCEAUX (pièce scindée pour le plateau)", "PARTS (piece split to fit the bed)"), ""];
+		L.push(say(`- ${made.length} morceaux, à imprimer chacun à plat, dessous sur le plateau, sans supports :`, `- ${made.length} parts, each printed flat, bottom on the bed, without supports:`));
+		for (const m of made) L.push(say(`    ${m.file} : ${mm(m.size[0])} × ${mm(m.size[1])} mm, ${m.closed ? "solide fermé" : "SOLIDE OUVERT"}${m.parts > 1 ? `, ${m.parts} parties séparées` : ""}, ${m.label ? `gravé « ${m.label} » dessous` : "sans gravure"}.`, `    ${m.file}: ${mm(m.size[0])} × ${mm(m.size[1])} mm, ${m.closed ? "closed solid" : "OPEN SOLID"}${m.parts > 1 ? `, ${m.parts} separate parts` : ""}, ${m.label ? `engraved “${m.label}” underneath` : "not engraved"}.`));
+		const cuts = split.cuts.map((c) => `${c.axis === "x" ? "x" : "y"} = ${mm(c.at)} mm`).join(", ");
+		L.push(say(`- Coupe(s) droite(s) : ${cuts} (repère de la grille de la pièce). Jeu de ${mm(SPLIT_GAP, 1)} mm entre deux morceaux.`, `- Straight cut(s): ${cuts} (grid of the piece). ${mm(SPLIT_GAP, 1)} mm gap between two parts.`));
+		const n = plan.joints;
+		if (split.join === "aronde") L.push(say(`- ${n} queue(s) d'aronde vue(s) de dessus, imprimées avec les morceaux : emboîter les morceaux par le dessus, un point de colle si besoin.`, `- ${n} dovetail(s) seen from above, printed with the parts: slot the parts together from above, a drop of glue if needed.`));
+		else if (split.join === "goupilles") {
+			L.push(say(`- ${n} goupille(s) métal de ${mm(split.pinD)} mm × ${mm(split.pinL)} mm à prévoir (tige ou clou coupé), plus de la colle (cyanoacrylate ou époxy).`, `- ${n} metal pin(s) of ${mm(split.pinD)} mm × ${mm(split.pinL)} mm needed (rod or cut nail), plus glue (cyanoacrylate or epoxy).`));
+			L.push(say(`  Trous en goutte (pointe en haut, imprimés sans support) de ${mm(split.pinD + .2, 1)} mm sur ${mm(split.pinL / 2 + .5, 1)} mm de chaque côté.`, `  Teardrop holes (point up, printed without supports), ${mm(split.pinD + .2, 1)} mm wide and ${mm(split.pinL / 2 + .5, 1)} mm deep on each side.`));
+		} else {
+			const what = split.join === "pions" ? say("pion(s) imprimé(s)", "printed pin(s)") : say("paire(s) d'aimants", "magnet pair(s)");
+			L.push(say(`- ${n} ${what} dans des logements en goutte de part et d'autre des coupes, comme les dalles d'une table.`, `- ${n} ${what} in teardrop pockets on both sides of the cuts, like the tiles of a table.`));
+			if (split.join === "aimants") L.push(say("  Poser chaque paire pour qu'elle s'attire (tester avant de coller).", "  Fit each pair so that it attracts (test before gluing)."));
+		}
+		if (underDropped) L.push(say(`- ${underDropped} aimant(s) dessous retiré(s) : trop près d'une coupe.`, `- ${underDropped} underside magnet(s) removed: too close to a cut.`));
+		for (const x of plan.notes) L.push(`- ${en ? x.en : x.fr}`);
+		const loose = made.filter((m) => m.parts > 1);
+		if (loose.length) L.push(say(`- ATTENTION : ${loose.map((m) => m.file).join(", ")} : la coupe détache un bout de pièce (plusieurs parties). Déplacer la coupe.`, `- WARNING: ${loose.map((m) => m.file).join(", ")}: the cut detaches a bit of the piece (several parts). Move the cut.`));
+		L.push("");
+		return L;
+	}
+	function splitAvoid(elements) {
+		const out = [];
+		for (const e of elements) if (e.kind === "decor") {
+			const d = e;
+			out.push({
+				kind: "boite",
+				x: d.x,
+				y: d.y,
+				w: d.w,
+				d: d.d,
+				angle: d.angle
+			});
+		}
+		for (const w of wallsOf(elements)) out.push({
+			kind: "trace",
+			pts: w.ctrl,
+			r: w.thickness / 2
+		});
+		return out;
+	}
+	function proposeCuts(cfg, elements, g, bed, join) {
+		const contour = pieceContour(cfg.piece.footprint).contour;
+		const L = cfg.landscape;
+		return planCuts(contour, bed, join, cutCost(contour, g, L.ground + L.undulation + L.grain + .3, splitAvoid(elements)));
+	}
+	function splitReport(cfg, elements, g, bed, split, join) {
+		let s = split;
+		if (!s) {
+			const ground = cfg.landscape.ground, j = join ?? defaultJoin(ground);
+			const cuts = proposeCuts(cfg, elements, g, bed, j);
+			s = cuts ? {
+				...newSplit(cuts, ground),
+				join: j
+			} : null;
+		}
+		if (!s) return {
+			split: null,
+			parts: [],
+			joints: 0,
+			dropped: 0,
+			notes: [],
+			minThickness: 0,
+			ranges: []
+		};
+		const contour = pieceContour(cfg.piece.footprint).contour;
+		const { parts, plan } = jointsOf(cfg, s, g, bed);
+		return {
+			split: s,
+			parts: parts.map((m) => ({
+				n: m.n,
+				w: m.w,
+				d: m.d,
+				fits: m.fits
+			})),
+			joints: plan.joints,
+			dropped: plan.dropped,
+			notes: plan.notes,
+			minThickness: plan.minThickness,
+			ranges: s.cuts.map((_, k) => cutRange(contour, s.cuts, k, s.join, bed))
+		};
+	}
 	// src/core/package.ts
 	var VALIDATION_FILE = "VALIDATION.txt";
 	function pieceCheck(file, mesh, stl) {
@@ -32988,7 +33870,7 @@
 	async function packageTable(t, p, progress = () => {}, makeTiles = runTilesInline) {
 		const apart = [];
 		const checked = [];
-		const total = t.cfg.tilesX * t.cfg.tilesY + 1;
+		let total = t.cfg.tilesX * t.cfg.tilesY + 1;
 		const entries = [], tiles = [];
 		cellsPerTile(t.cfg);
 		const pack = p.format === "3mf", parts = [], T = t.cfg.tileSize;
@@ -33010,7 +33892,24 @@
 			strata: !!p.strata
 		});
 		const work = [];
-		for (let ty = 0; ty < t.cfg.tilesY; ty++) for (let tx = 0; tx < t.cfg.tilesX; tx++) {
+		const faits = [];
+		const split = piece && p.split?.cuts.length ? splitJobs(t.cfg, p.split, t.height, t.under.holes, label ?? "") : null;
+		if (split) for (const j of split.jobs) work.push({
+			src,
+			job: {
+				tx: 0,
+				ty: 0,
+				title: `Morceau ${j.n}`,
+				stlName: `piece ${j.n}`,
+				rock: p.rock ?? null,
+				...p.strata ? { strata: p.strata } : {},
+				mesh: pack,
+				zip: true,
+				morceau: j.cut
+			}
+		});
+		if (split) total = work.length + 1;
+		for (let ty = 0; ty < (split ? 0 : t.cfg.tilesY); ty++) for (let tx = 0; tx < t.cfg.tilesX; tx++) {
 			const name = tileName(tx, ty);
 			work.push({
 				src,
@@ -33051,8 +33950,12 @@
 				capped: o.strata.capped
 			});
 			const maxZ = o.topZ;
-			let file = piece ? PIECE_FILE : N(stlName(tx, ty));
-			if (piece) pieceInfo = {
+			const mn = split ? split.jobs[k].n : 0;
+			let file = piece ? split ? MORCEAU_FILE(mn) : PIECE_FILE : N(stlName(tx, ty));
+			if (piece) pieceInfo = split ? {
+				volume: pieceInfo.volume + o.volume,
+				chamfer: o.chamfer
+			} : {
 				volume: o.volume,
 				chamfer: o.chamfer
 			};
@@ -33063,7 +33966,7 @@
 					name: objName(file),
 					mesh: o.mesh,
 					at: [
-						tx * (T + PACK_GAP),
+						(tx + (split ? k : 0)) * (T + PACK_GAP),
 						ty * (T + PACK_GAP),
 						0
 					],
@@ -33088,8 +33991,49 @@
 				repaired: o.repaired,
 				maxZ,
 				...o.flottants ? { flottants: o.flottants } : {},
-				...o.accessoiresRefuses ? { accessoiresRefuses: o.accessoiresRefuses } : {}
+				...o.accessoiresRefuses ? { accessoiresRefuses: o.accessoiresRefuses } : {},
+				...split ? {
+					morceau: mn,
+					size: o.size,
+					parts: o.parts
+				} : {}
 			});
+			if (split) faits.push({
+				n: mn,
+				file,
+				size: o.size ?? [0, 0],
+				closed: o.closed,
+				parts: o.parts ?? 1,
+				label: split.jobs[k].label,
+				pins: o.pins ?? 0,
+				pockets: o.pockets
+			});
+		}
+		if (split && p.split.join === "pions" && split.plan.joints > 0) {
+			const mesh = await pinMesh(splitPocketCfg(t.cfg, p.split));
+			let file = N(PIN_FILE);
+			if (pack) {
+				parts.push({
+					name: N("pion"),
+					mesh,
+					at: [
+						0,
+						-20,
+						0
+					]
+				});
+				file = `${packName} › ${N("pion")}`;
+			} else entries.push({
+				name: file,
+				data: toBinaryStl(mesh, N("pion"))
+			});
+			apart.push({
+				what: "pion",
+				file,
+				label: "pion",
+				count: split.plan.joints
+			});
+			checked.push(pieceCheck(file, mesh));
 		}
 		const reports = measureWater(t.height, t.landscape?.waters ?? []);
 		const sealed = (t.landscape?.waters ?? []).filter((_, k) => !reports[k].leak);
@@ -33240,7 +34184,7 @@
 			maxZ: pt.maxZ,
 			chamfer: pieceInfo.chamfer,
 			label: label && labelBoxes(t.cfg, label).length ? label : "",
-			under: pt.under ?? 0,
+			under: tiles.reduce((s, x) => s + (x.under ?? 0), 0),
 			underDropped: t.under.dropped.map((d) => describeUnderDrop(d, t.cfg)),
 			water: reports,
 			waterPieces,
@@ -33248,6 +34192,13 @@
 			accessories,
 			refusedAlone,
 			rails,
+			...split ? {
+				split: splitNoticeLines(p.split, split.plan, faits, split.underDropped, lang === "en", (v, d = 1) => decimal(v.toFixed(d), lang === "en" ? "en" : "fr")),
+				file: faits.map((m) => m.file).join(", "),
+				closed: faits.every((m) => m.closed),
+				triangles: tiles.reduce((s, x) => s + x.triangles, 0),
+				maxZ: Math.max(...tiles.map((x) => x.maxZ))
+			} : {},
 			estimate: estimates[0],
 			otherEstimate: otherEstimates[0],
 			finishPlan
@@ -33308,7 +34259,7 @@
 			hf: t.height,
 			tiles: piece ? tiles.map((x) => ({
 				...x,
-				name: lang === "en" ? "piece" : "pièce"
+				name: x.morceau ? lang === "en" ? `part ${x.morceau}` : `morceau ${x.morceau}` : lang === "en" ? "piece" : "pièce"
 			})) : tiles,
 			sites: t.sites,
 			holes: t.holes,
@@ -44366,6 +45317,15 @@ ${tete}${m.feuilles.map((f) => `<div class="p">${f.svg}</div>`).join("\n")}
 					footprint: await standaloneFootprint(req.element, req.extra)
 				};
 				scope.postMessage(res);
+			} else if (req.type === "splitPlan") {
+				if (!full || !full.cfg.piece || fullComp) throw new Error("coupe : la table exacte d’une pièce n’est pas encore calculée");
+				const report = splitReport(full.cfg, full.landscape?.elements ?? [], full.height, req.bed, req.split, req.join);
+				scope.postMessage({
+					type: "splitPlanned",
+					id: req.id,
+					report,
+					fingerprint: full.height.fingerprint()
+				});
 			} else if (req.type === "exportAll") {
 				if (!full) throw new Error("table exacte pas encore calculée");
 				const report = (done, total, label) => scope.postMessage({
@@ -58010,6 +58970,34 @@ var EN$1 = {
 	"Finesse du maillage exporté : plus petit = plus de détail, fichiers plus lourds.": "Fineness of the exported mesh: smaller = more detail, heavier files.",
 	"Ajusté pour diviser exactement le côté de la dalle.": "Adjusted to divide the tile side exactly.",
 	"Assemblage": "Assembly",
+	"Scinder pour le plateau": "Split to fit the bed",
+	"Coupe la pièce en droite ligne, en aussi peu de morceaux que possible, chacun tenant sur le plateau avec sa marge. La ligne passe par la plaine plutôt que par les reliefs et les bâtiments. Rien ne change tant qu’on ne clique pas.": "Cuts the piece along straight lines, into as few parts as possible, each one fitting the bed with its margin. The line runs through the plain rather than through reliefs and buildings. Nothing changes until you click.",
+	"La table exacte est en cours de calcul.": "The exact table is being computed.",
+	"Coupe pour le plateau": "Split to fit the bed",
+	"Un morceau ne tient plus sur le plateau : déplacer la ligne ou recalculer la coupe.": "A part no longer fits the bed: move the line or recompute the split.",
+	"Calcul des joints…": "Computing the joints…",
+	"Glisser une ligne jaune dans la vue déplace la coupe.": "Drag a yellow line in the view to move the cut.",
+	"Comment les morceaux tiennent ensemble une fois imprimés.": "How the parts hold together once printed.",
+	"Queues d'aronde": "Dovetails",
+	"Goupilles métalliques et colle": "Metal pins and glue",
+	"Pions imprimés": "Printed pins",
+	"Queues d'aronde vues de dessus, une tous les 40 mm environ, 0,2 mm de jeu : elles s'emboîtent par le haut, sans porte-à-faux. Par défaut sous 6 mm d'épaisseur.": "Dovetails seen from above, about one every 40 mm, 0.2 mm clearance: they slot in from above, with no overhang. Default below 6 mm thick.",
+	"Tiges métalliques collées dans des trous en goutte (pointe en haut, imprimés à plat sans support), une tous les 40 mm environ. Chaque trou a la moitié de la longueur plus 0,5 mm de profondeur et le diamètre plus 0,2 mm.": "Metal rods glued into teardrop holes (point up, printed flat without supports), about one every 40 mm. Each hole is half the length plus 0.5 mm deep and the diameter plus 0.2 mm wide.",
+	"Aimants dans les faces coupées, comme les dalles d’une table : la pièce se démonte. Pour une pièce épaisse.": "Magnets in the cut faces, like the tiles of a table: the piece comes apart. For a thick piece.",
+	"Pions imprimés dans les faces coupées, comme les dalles d’une table (fichier pion.stl). Pour une pièce épaisse.": "Printed pins in the cut faces, like the tiles of a table (file pion.stl). For a thick piece.",
+	"Diamètre des goupilles": "Pin diameter",
+	"Longueur des goupilles": "Pin length",
+	"Diamètre des tiges métalliques, de 1 à 6 mm (3 mm par défaut). Le trou a 0,2 mm de plus ; la pièce doit avoir le diamètre plus 1,8 mm d'épaisseur.": "Diameter of the metal rods, 1 to 6 mm (3 mm by default). The hole is 0.2 mm wider; the piece must be the diameter plus 1.8 mm thick.",
+	"Longueur des tiges, de 4 à 60 mm (10 mm par défaut). Chaque trou a la moitié de la longueur plus 0,5 mm de profondeur.": "Length of the rods, 4 to 60 mm (10 mm by default). Each hole is half the length plus 0.5 mm deep.",
+	"Relève le sol de toute la pièce à cette épaisseur ; le relief suit.": "Raises the ground of the whole piece to this thickness; the relief follows.",
+	"Recalculer la coupe": "Recompute the split",
+	"Propose de nouveau la coupe la plus courte, par la plaine (les lignes déplacées à la main sont oubliées).": "Proposes the shortest split again, through the plain (lines moved by hand are forgotten).",
+	"Ne pas scinder": "Don't split",
+	"Retire la coupe : la pièce s’exporte entière, comme avant.": "Removes the split: the piece is exported whole, as before.",
+	"Coupe impossible : la table exacte n’est pas prête.": "Cannot split: the exact table is not ready.",
+	"Coupe impossible : la pièce tient entière, ou il faudrait plus de 16 morceaux.": "Cannot split: the piece fits whole, or it would need more than 16 parts.",
+	"Pièce scindée : un morceau dépasse le plateau utile. Déplacer la ligne ou recalculer la coupe (étape Pièce).": "Split piece: a part is larger than the usable bed. Move the line or recompute the split (Piece step).",
+	"Coupe de la pièce illisible : la pièce est exportée entière.": "Unreadable piece split: the piece is exported whole.",
 	"Jeu par côté": "Clearance per side",
 	"Retrait de chaque flanc de dalle, pour que les dalles s’emboîtent sans forcer.": "Inset of each tile side, so tiles fit together without forcing.",
 	"Chanfrein bas": "Bottom chamfer",
@@ -59316,6 +60304,14 @@ var EN_PATTERNS = [
 	[/^Ajusté sans baisser(, au plus petit)? : plan à (\d+) %, hauteur gardée \(([\d,]+) mm\), rebord à (\d+)°(?:, déplacé de ([\d,]+) mm vers le cœur de la pièce)?\.( Le bord l'entame encore\.)?$/, (m) => `Fitted without lowering${m[1] ? ", smallest size" : ""}: plan at ${m[2]}%, height kept (${n(m[3])} mm), rim at ${m[4]}°${m[5] ? `, moved ${n(m[5])} mm towards the heart of the piece` : ""}.${m[6] ? " The edge still cuts into it." : ""}`],
 	[/^Sans baisser, le rebord passerait à (\d+)° \(plus de (\d+)°\) : « Ajuster à la pièce » baisse aussi la hauteur\.$/, (m) => `Without lowering, the rim would reach ${m[1]}° (more than ${m[2]}°): “Fit to the piece” lowers the height too.`],
 	[/^Sans baisser : rebord à (\d+)°, plus de (\d+)°\.$/, (m) => `Without lowering: rim at ${m[1]}°, more than ${m[2]}°.`],
+	[/^La pièce tient entière sur (.+) : la coupe n’est plus nécessaire\.$/, (m) => `The piece fits whole on ${m[1]}: the split is no longer needed.`],
+	[/^Morceau (\d+) : ([\d,]+) × ([\d,]+) mm( \(ne tient pas\))?$/, (m) => `Part ${m[1]}: ${n(m[2])} × ${n(m[3])} mm${m[4] ? " (does not fit)" : ""}`],
+	[/^(\d+) joint\(s\) posé\(s\)(?:, (\d+) non posé\(s\))?\.$/, (m) => `${m[1]} joint${m[1] === "1" ? "" : "s"} placed${m[2] ? `, ${m[2]} not placed` : ""}.`],
+	[/^Pièce trop mince pour ces goupilles : ([\d,]+) mm, il en faut ([\d,]+) \(diamètre \+ 2 × 0,8 \+ 0,2\)\.$/, (m) => `Piece too thin for these pins: ${n(m[1])} mm, it needs ${n(m[2])} (diameter + 2 × 0.8 + 0.2).`],
+	[/^Épaissir à ([\d,]+) mm$/, (m) => `Thicken to ${n(m[1])} mm`],
+	[/^Pièce scindée en (\d+) morceaux : chacun tient sur le plateau \(([\d,]+) × ([\d,]+) utiles\)\.$/, (m) => `Piece split into ${m[1]} parts: each one fits on the bed (${n(m[2])} × ${n(m[3])} usable).`],
+	[/^Fabrication de la pièce : (\d+) morceaux, un fichier par morceau, numéro gravé dessous\.$/, (m) => `Making the piece: ${m[1]} parts, one file per part, number engraved underneath.`],
+	[/^Trous de ([\d,]+) mm de profondeur de chaque côté\.$/, (m) => `Holes ${n(m[1])} mm deep on each side.`],
 	[/^Ne tient pas : ([\d,]+) × ([\d,]+) mm pour un plateau utile de ([\d,]+) × ([\d,]+) mm\.$/, (m) => `Does not fit: ${n(m[1])} × ${n(m[2])} mm for a usable bed of ${n(m[3])} × ${n(m[4])} mm.`],
 	[/^Arrondi des quatre coins ; ([\d,]+) mm au plus pour cette taille\.$/, (m) => `Rounding of the four corners; ${n(m[1])} mm at most for this size.`],
 	[/^Amplitude des bosses et des lobes du contour ; ([\d,]+) mm au plus pour cette taille\.$/, (m) => `Amplitude of the bumps and lobes of the outline; ${n(m[1])} mm at most for this size.`],
@@ -59680,6 +60676,8 @@ var EN_PATTERNS = [
 	[/^(\d+) alerte\(s\)$/, (m) => `${m[1]} warning(s)`],
 	[/^Aperçu (\d+) × (\d+) points · (\d+) ms · (table|pièce) exacte (?:([\d,]+) s|en cours…)$/, (m) => `Preview ${m[1]} × ${m[2]} points · ${m[3]} ms · exact ${m[4] === "table" ? "table" : "piece"} ${m[5] ? `${n(m[5])} s` : "in progress…"}`],
 	[/^Dalle ([A-Z]+\d+)$/, (m) => `Tile ${m[1]}`],
+	[/^Morceau (\d+)$/, (m) => `Part ${m[1]}`],
+	[/^Morceau (\d+) : (strates|texture de roche)…$/, (m) => `Part ${m[1]}: ${m[2] === "strates" ? "strata" : "rock texture"}…`],
 	[/^(Dalle|Module) (.+) : (texture de roche|strates)…$/, (m) => `${m[1] === "Dalle" ? "Tile" : "Module"} ${m[2]}: ${m[3] === "strates" ? "strata" : "rock texture"}…`],
 	[/^Dalle ([A-Z]+\d+) choisie — exportable seule \(clic droit ou panneau\)$/, (m) => `Tile ${m[1]} selected — can be exported alone (right-click or panel)`],
 	[/^(.+) n° (\d+) · (?:ici|point (\d+))$/, (m) => `${EN$1[m[1]] ?? m[1]} no. ${m[2]} · ${m[3] ? `point ${m[3]}` : "here"}`],
@@ -59990,12 +60988,44 @@ var origAttr = /* @__PURE__ */ new WeakMap();
 var lastAttr = /* @__PURE__ */ new WeakMap();
 var keep = (el) => !!el?.closest("[translate=\"no\"]");
 var rendu = (cur, el) => convertirTexte(translate(cur), getUnite(), lang, { garderEchelles: !!el?.closest("[data-echelle]") });
+var DISPUTE_MAX = 4;
+var DISPUTE_MS = 2e3;
+var disputes = /* @__PURE__ */ new WeakMap();
+var disputeDite = false;
+function ceder(cle, quoi) {
+	const now = performance.now();
+	let m = disputes.get(cle);
+	if (!m) {
+		m = /* @__PURE__ */ new Map();
+		disputes.set(cle, m);
+	}
+	const d = m.get(quoi);
+	if (!d || now - d.t0 > DISPUTE_MS) {
+		m.set(quoi, {
+			n: 1,
+			t0: now
+		});
+		return false;
+	}
+	d.n++;
+	if (d.n <= DISPUTE_MAX) return false;
+	if (!disputeDite) {
+		disputeDite = true;
+		console.warn(`${APP_NAME} : un autre traducteur (celui du navigateur ?) réécrit la page ; ses textes sont laissés tels quels.`);
+	}
+	return true;
+}
 function doText(n) {
 	if (keep(n.parentElement)) return;
 	const cur = n.nodeValue ?? "";
-	if (lastText.get(n) === cur) return;
-	origText.set(n, cur);
+	const last = lastText.get(n);
+	if (last === cur) return;
 	const out = rendu(cur, n.parentElement);
+	if (last !== void 0 && out === last && out !== cur && ceder(n, "#text")) {
+		lastText.set(n, cur);
+		return;
+	}
+	origText.set(n, cur);
 	lastText.set(n, out);
 	if (out !== cur) n.nodeValue = out;
 }
@@ -60006,10 +61036,15 @@ function doAttrs(el) {
 		if (cur === null) continue;
 		const last = lastAttr.get(el) ?? {};
 		if (last[a] === cur) continue;
+		const out = rendu(cur, el);
+		if (last[a] !== void 0 && out === last[a] && out !== cur && ceder(el, a)) {
+			last[a] = cur;
+			lastAttr.set(el, last);
+			continue;
+		}
 		const orig = origAttr.get(el) ?? {};
 		orig[a] = cur;
 		origAttr.set(el, orig);
-		const out = rendu(cur, el);
 		last[a] = out;
 		lastAttr.set(el, last);
 		if (out !== cur) el.setAttribute(a, out);
@@ -64782,8 +65817,8 @@ var rectZone = (a, b) => [
 	[Math.max(a[0], b[0]), Math.max(a[1], b[1])],
 	[Math.min(a[0], b[0]), Math.max(a[1], b[1])]
 ];
-var num$7 = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
-var pt = (v) => Array.isArray(v) && v.length === 2 && num$7(v[0]) !== void 0 && num$7(v[1]) !== void 0 ? [v[0], v[1]] : null;
+var num$8 = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
+var pt = (v) => Array.isArray(v) && v.length === 2 && num$8(v[0]) !== void 0 && num$8(v[1]) !== void 0 ? [v[0], v[1]] : null;
 var pts = (v, min) => {
 	if (!Array.isArray(v)) return null;
 	const P = v.map(pt);
@@ -64813,7 +65848,7 @@ function readLayouts(raw, ids) {
 			else lost++;
 		}
 		for (const b of list(o.objectives)) {
-			const q = b, at = pt(q?.at), d = num$7(q?.d);
+			const q = b, at = pt(q?.at), d = num$8(q?.d);
 			if (at && d !== void 0 && d > 0) L.objectives.push({
 				name: str$1(q.name, `Objectif ${L.objectives.length + 1}`),
 				at,
@@ -64830,7 +65865,7 @@ function readLayouts(raw, ids) {
 			else lost++;
 		}
 		for (const k of ["passages", "obstacles"]) for (const id of list(o[k])) {
-			const v = num$7(id);
+			const v = num$8(id);
 			if (v !== void 0 && ids.has(String(v)) && !L[k].includes(v)) L[k].push(v);
 			else lost++;
 		}
@@ -65075,7 +66110,7 @@ function encodeGameplay(g) {
 	if (!g) return null;
 	return !Object.keys(g.volumes).length && !Object.keys(g.props).length && !g.layouts.length ? null : g;
 }
-var num$6 = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
+var num$7 = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
 function readOverride(raw) {
 	if (!raw || typeof raw !== "object") return null;
 	const r = raw, o = {};
@@ -65086,11 +66121,11 @@ function readOverride(raw) {
 		"w",
 		"d"
 	]) {
-		const v = num$6(r[k]);
+		const v = num$7(r[k]);
 		if (v !== void 0 && v >= 0) o[k] = v;
 	}
 	if (Array.isArray(r.pts)) {
-		const pts = r.pts.filter((p) => Array.isArray(p) && p.length === 2 && num$6(p[0]) !== void 0 && num$6(p[1]) !== void 0);
+		const pts = r.pts.filter((p) => Array.isArray(p) && p.length === 2 && num$7(p[0]) !== void 0 && num$7(p[1]) !== void 0);
 		if (pts.length >= 3) o.pts = pts.map((p) => [p[0], p[1]]);
 	}
 	return Object.keys(o).length ? o : null;
@@ -65107,14 +66142,14 @@ function readGameplay(raw, elements, warnings) {
 	}
 	const props = {};
 	if (r.props && typeof r.props === "object") for (const [k, v] of Object.entries(r.props)) {
-		const m = num$6(v);
+		const m = num$7(v);
 		if (m !== void 0 && ids.has(k)) props[k] = m & 255;
 		else lost++;
 	}
 	if (lost) warnings.push(`Données de jeu : ${lost} réglage(s) d'élément illisible(s) ou d'élément absent, ignoré(s).`);
 	const { layouts, lost: lostL } = readLayouts(r.layouts, ids);
 	if (lostL) warnings.push(`Dispositions : ${lostL} objet(s) illisible(s) ou élément(s) absent(s), ignoré(s).`);
-	const active = Math.max(0, Math.min(layouts.length - 1, Math.floor(num$6(r.active) ?? 0)));
+	const active = Math.max(0, Math.min(layouts.length - 1, Math.floor(num$7(r.active) ?? 0)));
 	return {
 		volumes,
 		props,
@@ -65287,7 +66322,7 @@ function contourJoin(fp, en = false) {
 }
 var maxCorner = (fp) => Math.min(fp.w, fp.d) / 2;
 var maxBump = (fp) => Math.min(fp.w, fp.d) / 8;
-var f1$11 = (v) => decimal((Math.round(v * 10) / 10).toString());
+var f1$12 = (v) => decimal((Math.round(v * 10) / 10).toString());
 var SAMPLE$2 = 1;
 function footprintContour(fp) {
 	if (fp.shape === "contour") return contourOutline(fp.points ?? [], fp.round ?? 0, fp.smooth === true);
@@ -65584,8 +66619,8 @@ function minWidthAt(contour) {
 }
 function sizeFault(cercle, w, d) {
 	for (const [lab, v] of [[cercle ? "diamètre" : "largeur", w], ...cercle ? [] : [["profondeur", d]]]) {
-		if (!Number.isFinite(v) || v < 20) return `${lab} de ${f1$11(v)} mm (20 mm au moins)`;
-		if (v > 1e3) return `${lab} de ${f1$11(v)} mm (${FOOTPRINT_MAX} mm au plus)`;
+		if (!Number.isFinite(v) || v < 20) return `${lab} de ${f1$12(v)} mm (20 mm au moins)`;
+		if (v > 1e3) return `${lab} de ${f1$12(v)} mm (${FOOTPRINT_MAX} mm au plus)`;
 	}
 	return null;
 }
@@ -65602,12 +66637,12 @@ function footprintProblem(fp) {
 		w: fp.w,
 		d
 	};
-	if (fp.shape === "rectangle" && !(fp.corner >= 0 && fp.corner <= maxCorner(box) + 1e-9)) return `Empreinte refusée : rayon d'angle de ${f1$11(fp.corner)} mm (${f1$11(maxCorner(box))} mm au plus pour cette taille).`;
-	if (fp.shape === "polygone" && !(Number.isInteger(fp.sides) && fp.sides >= 3 && fp.sides <= 12)) return `Empreinte refusée : ${f1$11(fp.sides)} côtés (de 3 à 12).`;
+	if (fp.shape === "rectangle" && !(fp.corner >= 0 && fp.corner <= maxCorner(box) + 1e-9)) return `Empreinte refusée : rayon d'angle de ${f1$12(fp.corner)} mm (${f1$12(maxCorner(box))} mm au plus pour cette taille).`;
+	if (fp.shape === "polygone" && !(Number.isInteger(fp.sides) && fp.sides >= 3 && fp.sides <= 12)) return `Empreinte refusée : ${f1$12(fp.sides)} côtés (de 3 à 12).`;
 	if (fp.shape === "organique") {
-		if (!(Number.isInteger(fp.lobes) && fp.lobes >= 0 && fp.lobes <= 6)) return `Empreinte refusée : ${f1$11(fp.lobes)} lobes (de 0 à 6).`;
-		for (const [lab, v] of [["irrégularité", fp.irregularity], ["asymétrie", fp.asymmetry]]) if (!(v >= 0 && v <= maxBump(box) + 1e-9)) return `Empreinte refusée : ${lab} de ${f1$11(v)} mm (${f1$11(maxBump(box))} mm au plus pour cette taille).`;
-		if (!(Number.isInteger(fp.seed) && fp.seed >= 0)) return `Empreinte refusée : variante ${f1$11(fp.seed)} (entier positif).`;
+		if (!(Number.isInteger(fp.lobes) && fp.lobes >= 0 && fp.lobes <= 6)) return `Empreinte refusée : ${f1$12(fp.lobes)} lobes (de 0 à 6).`;
+		for (const [lab, v] of [["irrégularité", fp.irregularity], ["asymétrie", fp.asymmetry]]) if (!(v >= 0 && v <= maxBump(box) + 1e-9)) return `Empreinte refusée : ${lab} de ${f1$12(v)} mm (${f1$12(maxBump(box))} mm au plus pour cette taille).`;
+		if (!(Number.isInteger(fp.seed) && fp.seed >= 0)) return `Empreinte refusée : variante ${f1$12(fp.seed)} (entier positif).`;
 	}
 	const C = footprintContour({
 		...fp,
@@ -65616,7 +66651,7 @@ function footprintProblem(fp) {
 	const bad = polygonProblem(C);
 	if (bad) return `Empreinte refusée : ${bad}.`;
 	const mw = minWidth(C);
-	if (mw < 15) return `Empreinte refusée : étranglement de ${f1$11(mw)} mm (15 mm au moins).`;
+	if (mw < 15) return `Empreinte refusée : étranglement de ${f1$12(mw)} mm (15 mm au moins).`;
 	return null;
 }
 var CONTOUR_MAX = 4096;
@@ -65678,7 +66713,7 @@ function contourFault(P, num, round = 0, smooth = false) {
 	if (smooth) return smoothFault(P);
 	if (!(round >= 0 && round <= 30)) return {
 		kind: "arrondi",
-		text: `arrondi de ${f1$11(round)} mm (de 0 à 30 mm)`,
+		text: `arrondi de ${f1$12(round)} mm (de 0 à 30 mm)`,
 		marks: []
 	};
 	const R = roundCorners(P, round), C = R.contour;
@@ -65706,7 +66741,7 @@ function contourFault(P, num, round = 0, smooth = false) {
 	};
 	if (round > 0 && polygonProblem(C)) return {
 		kind: "croisement",
-		text: `arrondi de ${f1$11(round)} mm qui fait se croiser le contour`,
+		text: `arrondi de ${f1$12(round)} mm qui fait se croiser le contour`,
 		marks: []
 	};
 	const m = minWidthAt(subdivide(C));
@@ -65721,7 +66756,7 @@ function contourFault(P, num, round = 0, smooth = false) {
 		}
 	}
 	if (tip >= 0) {
-		const why = R.radius[tip] > 0 ? `arrondi de ${f1$11(R.radius[tip])} mm, trop court` : `90° au moins, ou l'arrondir`;
+		const why = R.radius[tip] > 0 ? `arrondi de ${f1$12(R.radius[tip])} mm, trop court` : `90° au moins, ou l'arrondir`;
 		return {
 			kind: "pointe",
 			text: `pointe de ${Math.round(sharp)}° au point n° ${num(tip)} (${why})`,
@@ -65730,7 +66765,7 @@ function contourFault(P, num, round = 0, smooth = false) {
 	}
 	return {
 		kind: "etranglement",
-		text: `étranglement de ${f1$11(m.w)} mm (15 mm au moins)`,
+		text: `étranglement de ${f1$12(m.w)} mm (15 mm au moins)`,
 		marks: [[m.from, m.to]]
 	};
 }
@@ -65766,7 +66801,7 @@ function smoothFault(P) {
 	if (m.w >= 15 || !m.from || !m.to) return null;
 	return {
 		kind: "etranglement",
-		text: `étranglement de ${f1$11(m.w)} mm (15 mm au moins)`,
+		text: `étranglement de ${f1$12(m.w)} mm (15 mm au moins)`,
 		marks: [[m.from, m.to]]
 	};
 }
@@ -68884,13 +69919,13 @@ function pathGrades(p) {
 	});
 	return out;
 }
-var f1$10 = (v) => decimal((Math.round(v * 10) / 10).toString());
+var f1$11 = (v) => decimal((Math.round(v * 10) / 10).toString());
 function gradeNote(p) {
 	const lim = optional(p.maxGrade, MAX_GRADE, ...MAX_GRADE_BOUNDS);
 	const over = pathGrades(p).filter((g) => g.angle > lim + 1e-9);
 	if (!over.length) return null;
 	const w = over.reduce((a, b) => b.angle > a.angle ? b : a);
-	const deg = (r) => f1$10(r * 180 / Math.PI);
+	const deg = (r) => f1$11(r * 180 / Math.PI);
 	return `Pente en long de ${deg(w.angle)}° entre les points ${w.from + 1} et ${w.to + 1}, au-delà de ${deg(lim)}°${over.length > 1 ? ` (${over.length} tronçons)` : ""} : écarter ces points ou rapprocher leurs altitudes.`;
 }
 function terrainAt(data, hf) {
@@ -69578,7 +70613,7 @@ var gaugeForScale = (figure) => {
 	for (const g of GAUGES) if (Math.abs(g.gauge - exact) < Math.abs(best - exact) - 1e-9) best = g.gauge;
 	return best;
 };
-var num$5 = (v, [lo, hi], def) => Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : def));
+var num$6 = (v, [lo, hi], def) => Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : def));
 var RAIL_BOUNDS = {
 	gauge: [2, 100],
 	margin: [0, 60],
@@ -69589,12 +70624,12 @@ var RAIL_BOUNDS = {
 };
 var clampRail = (e) => ({
 	...e,
-	gauge: num$5(e.gauge, RAIL_BOUNDS.gauge, 16.5),
-	margin: num$5(e.margin, RAIL_BOUNDS.margin, 11.5),
-	ballast: num$5(e.ballast, RAIL_BOUNDS.ballast, 2),
-	verge: num$5(e.verge, RAIL_BOUNDS.verge, 4),
-	radius: num$5(e.radius, RAIL_BOUNDS.radius, 180),
-	grade: num$5(e.grade, RAIL_BOUNDS.grade, .03),
+	gauge: num$6(e.gauge, RAIL_BOUNDS.gauge, 16.5),
+	margin: num$6(e.margin, RAIL_BOUNDS.margin, 11.5),
+	ballast: num$6(e.ballast, RAIL_BOUNDS.ballast, 2),
+	verge: num$6(e.verge, RAIL_BOUNDS.verge, 4),
+	radius: num$6(e.radius, RAIL_BOUNDS.radius, 180),
+	grade: num$6(e.grade, RAIL_BOUNDS.grade, .03),
 	bank: clampSlope(Number.isFinite(e.bank) ? e.bank : deg$1(34))
 });
 var topWidth = (e) => e.gauge + 2 * e.margin;
@@ -70608,16 +71643,16 @@ var insetOf = (b) => b.inset ?? 5;
 var eatenWidth = (b, plain) => Math.max(0, plain - edgeHeight(b)) / borderTan(b);
 var damInset = (b, h) => Math.max(0, (h + 2 - edgeHeight(b)) / borderTan(b));
 var plainCap = (L) => L.ground + L.undulation + L.grain;
-var f1$9 = (v) => decimal((Math.round(v * 10) / 10).toString());
+var f1$10 = (v) => decimal((Math.round(v * 10) / 10).toString());
 function borderProblem(b, base) {
 	if (b.profile !== "biseau" && b.profile !== "socle") return `Bord refusé : profil « ${String(b.profile)} » inconnu.`;
-	if (!(b.lip >= .6)) return `Bord refusé : lèvre de ${f1$9(b.lip)} mm (${f1$9(LIP_MIN)} mm au moins).`;
-	if (!(b.lip <= 5)) return `Bord refusé : lèvre de ${f1$9(b.lip)} mm (${f1$9(5)} mm au plus).`;
-	if (!(b.slope >= 15 && b.slope <= 60)) return `Bord refusé : pente de ${f1$9(b.slope)}° (de 15 à 60°).`;
-	if (!(b.flank >= base)) return `Bord refusé : flanc de ${f1$9(b.flank)} mm (${f1$9(base)} mm au moins, le plancher).`;
-	if (!(b.flank <= 30)) return `Bord refusé : flanc de ${f1$9(b.flank)} mm (30 mm au plus).`;
+	if (!(b.lip >= .6)) return `Bord refusé : lèvre de ${f1$10(b.lip)} mm (${f1$10(LIP_MIN)} mm au moins).`;
+	if (!(b.lip <= 5)) return `Bord refusé : lèvre de ${f1$10(b.lip)} mm (${f1$10(5)} mm au plus).`;
+	if (!(b.slope >= 15 && b.slope <= 60)) return `Bord refusé : pente de ${f1$10(b.slope)}° (de 15 à 60°).`;
+	if (!(b.flank >= base)) return `Bord refusé : flanc de ${f1$10(b.flank)} mm (${f1$10(base)} mm au moins, le plancher).`;
+	if (!(b.flank <= 30)) return `Bord refusé : flanc de ${f1$10(b.flank)} mm (30 mm au plus).`;
 	if (b.relief !== void 0 && b.relief !== "aplomb") return `Bord refusé : relief « ${String(b.relief)} » inconnu.`;
-	if (isAplomb(b) && !(insetOf(b) >= 0 && insetOf(b) <= 40)) return `Bord refusé : retrait de ${f1$9(insetOf(b))} mm (de 0 à 40 mm).`;
+	if (isAplomb(b) && !(insetOf(b) >= 0 && insetOf(b) <= 40)) return `Bord refusé : retrait de ${f1$10(insetOf(b))} mm (de 0 à 40 mm).`;
 	return null;
 }
 function readBorder(raw, base, warnings) {
@@ -80496,6 +81531,54 @@ function startElements(cfg, id) {
 	}
 	return at(lo);
 }
+// src/core/pieceSplit.ts
+var JOIN_KINDS = [
+	"aronde",
+	"goupilles",
+	"aimants",
+	"pions"
+];
+var PIN_FIT = .2;
+var PIN_WALL = .8;
+var PIN_EXTRA = .5;
+var pinHoleDepth = (l) => l / 2 + PIN_EXTRA;
+var pinMinThickness = (d) => d + 2 * PIN_WALL + PIN_FIT;
+var num$5 = (v) => typeof v === "number" && Number.isFinite(v);
+function splitJson(s) {
+	return {
+		cuts: s.cuts.map((c) => ({
+			axis: c.axis,
+			at: Math.round(c.at * 100) / 100
+		})),
+		join: s.join,
+		pinD: s.pinD,
+		pinL: s.pinL
+	};
+}
+function readSplit(raw, warnings) {
+	if (raw === void 0 || raw === null) return void 0;
+	const o = typeof raw === "object" ? raw : {};
+	const cuts = [];
+	for (const c of Array.isArray(o.cuts) ? o.cuts : []) {
+		const k = c && typeof c === "object" ? c : {};
+		if ((k.axis === "x" || k.axis === "y") && num$5(k.at)) cuts.push({
+			axis: k.axis,
+			at: k.at
+		});
+	}
+	if (cuts.length === 0) {
+		warnings.push("Coupe de la pièce illisible : la pièce est exportée entière.");
+		return;
+	}
+	const join = JOIN_KINDS.includes(o.join) ? o.join : "aronde";
+	const clamp = (v, lo, hi, d) => num$5(v) ? Math.min(hi, Math.max(lo, v)) : d;
+	return {
+		cuts,
+		join,
+		pinD: clamp(o.pinD, 1, 6, 3),
+		pinL: clamp(o.pinL, 4, 60, 10)
+	};
+}
 // src/core/piece.ts
 var DEFAULT_PIECE = {
 	footprint: DEFAULT_FOOTPRINT,
@@ -80538,13 +81621,22 @@ function freshPiece(base, start = "colline") {
 		}
 	};
 }
-var f1$8 = (v) => decimal((Math.round(v * 10) / 10).toString());
+var f1$9 = (v) => decimal((Math.round(v * 10) / 10).toString());
 function readPiece(raw, warnings, base = 3) {
 	const o = raw && typeof raw === "object" ? raw : null;
 	const border = readBorder(o?.border, base, warnings);
+	const split = readSplit(o?.split, warnings);
 	return {
 		footprint: readShape(o, warnings),
-		border
+		border,
+		...split ? { split } : {}
+	};
+}
+function pieceJson(p) {
+	const { split, ...rest } = p;
+	return {
+		...rest,
+		...split?.cuts.length ? { split: splitJson(split) } : {}
 	};
 }
 function readShape(o, warnings) {
@@ -80563,7 +81655,7 @@ function readShape(o, warnings) {
 			corner: 0
 		});
 		if (fp) {
-			warnings.push(`Pièce enregistrée avant l'empreinte : carré de ${f1$8(size)} mm.`);
+			warnings.push(`Pièce enregistrée avant l'empreinte : carré de ${f1$9(size)} mm.`);
 			return fp;
 		}
 	}
@@ -81558,7 +82650,7 @@ function withoutPiece(cfg) {
 function serializeProject(p) {
 	const doc = {
 		format: PROJECT_FORMAT,
-		version: 14,
+		version: 15,
 		generatorVersion: 2,
 		operators: operatorVersions(),
 		savedAt: (/* @__PURE__ */ new Date()).toISOString(),
@@ -81579,7 +82671,7 @@ function serializeProject(p) {
 		...p.modeles?.length ? { modeles: p.modeles.map(embarquer) } : {},
 		...p.kind === "piece" ? {
 			kind: "piece",
-			piece: p.piece ?? DEFAULT_PIECE
+			piece: pieceJson(p.piece ?? DEFAULT_PIECE)
 		} : {},
 		...p.standard ? { standard: standardJson(p.standard) } : {},
 		...fabricationJson(pruneFabrication(p.fabrication ?? {}, p.modules ?? [])) ? { fabrication: pruneFabrication(p.fabrication ?? {}, p.modules ?? []) } : {}
@@ -81596,7 +82688,7 @@ function parseProject(text) {
 	const o = raw;
 	if (!o || typeof o !== "object" || o.format !== "terrain-base-generator") throw new Error(`Ce fichier n'est pas un projet ${APP_NAME}.`);
 	const warnings = [];
-	if (typeof o.version === "number" && o.version > 14) warnings.push(`Projet enregistré par une version plus récente (format ${o.version}) : des réglages peuvent être ignorés.`);
+	if (typeof o.version === "number" && o.version > 15) warnings.push(`Projet enregistré par une version plus récente (format ${o.version}) : des réglages peuvent être ignorés.`);
 	if (o.generatorVersion !== 2) warnings.push(`Terrain calculé par le générateur v${o.generatorVersion ?? "?"}, recalculé en v2 : le relief peut légèrement différer.`);
 	let cfg = readCfg(o.cfg, warnings);
 	let kind = "table";
@@ -81637,7 +82729,7 @@ function parseProject(text) {
 	stepFromRasters(cfg, sculpt, finish, warnings);
 	const project = {
 		format: PROJECT_FORMAT,
-		version: 14,
+		version: 15,
 		generatorVersion: 2,
 		operators: operatorVersions(),
 		savedAt: typeof o.savedAt === "string" ? o.savedAt : "",
@@ -86360,7 +87452,7 @@ function accessEdgeNote(cfg, e) {
 }
 // src/core/version.ts
 var APP_VERSION = "0.1.0";
-var APP_COMMIT = "c68df8d";
+var APP_COMMIT = "e1984c4";
 var APP_DATE = "2026-12-21";
 var APP_STAGE = "bêta";
 var APP_STAGE_EN = "beta";
@@ -87353,7 +88445,7 @@ function planTiles(width, depth, printer, margin, clearance, count = 3, minTile 
 }
 var SNAP = .1;
 var RETOUCH_TOL = .5;
-var f1$7 = (v) => decimal((Math.round(v * 10) / 10).toString());
+var f1$8 = (v) => decimal((Math.round(v * 10) / 10).toString());
 var snapOf = (t) => ({
 	points: t.points,
 	closed: t.closed,
@@ -87522,7 +88614,7 @@ function removePoint(t, i) {
 	}));
 }
 function setRound(t, r) {
-	if (!Number.isFinite(r) || r < 0 || r > 30) return no(t, `Arrondi refusé : ${f1$7(r)} mm (de 0 à 30 mm).`);
+	if (!Number.isFinite(r) || r < 0 || r > 30) return no(t, `Arrondi refusé : ${f1$8(r)} mm (de 0 à 30 mm).`);
 	if (r === t.round) return ok(t);
 	return ok(step(t, { round: r }));
 }
@@ -87583,7 +88675,7 @@ function traceFromFootprint(fp) {
 	const r = retouchPoints(footprintInGrid(fp).map(([x, y]) => [x - tx, y - ty]));
 	return {
 		trace: retouchTrace(r.points, 0),
-		note: `${r.from} points ramenés à ${r.points.length}, écart de ${f1$7(r.gap)} mm au plus.`
+		note: `${r.from} points ramenés à ${r.points.length}, écart de ${f1$8(r.gap)} mm au plus.`
 	};
 }
 var withRound = (fp, r) => withStyle(fp, r, fp.smooth === true);
@@ -87780,8 +88872,8 @@ var parametric = (f) => {
 	delete g.smooth;
 	return g;
 };
-var f1$6 = (v) => decimal((Math.round(v * 10) / 10).toString());
-var dimsTexte = (w, d, inches, lang) => inches ? `${nombrePouces(w, lang)} × ${nombrePouces(d, lang)} in` : `${f1$6(w)} × ${f1$6(d)} mm`;
+var f1$7 = (v) => decimal((Math.round(v * 10) / 10).toString());
+var dimsTexte = (w, d, inches, lang) => inches ? `${nombrePouces(w, lang)} × ${nombrePouces(d, lang)} in` : `${f1$7(w)} × ${f1$7(d)} mm`;
 function bedFit(w, d, printer, margin) {
 	const bx = printer.bedX - 2 * margin, by = printer.bedY - 2 * margin;
 	return {
@@ -87811,7 +88903,7 @@ function TraceMode({ smooth, onChange }) {
 		})]
 	});
 }
-function EmpreinteSection({ fp, onChange, printer, margin, inches, lang, draw, onDraw }) {
+function EmpreinteSection({ fp, onChange, printer, margin, inches, lang, draw, onDraw, scinder }) {
 	const [msg, setMsg] = (0, import_react.useState)(null);
 	const [rev, setRev] = (0, import_react.useState)(0);
 	const kept = (0, import_react.useRef)(null);
@@ -87840,7 +88932,7 @@ function EmpreinteSection({ fp, onChange, printer, margin, inches, lang, draw, o
 		setMsg(footprintProblem({
 			...fp,
 			round: r
-		}) ?? `Empreinte refusée : arrondi de ${f1$6(r)} mm (de 0 à 30 mm).`);
+		}) ?? `Empreinte refusée : arrondi de ${f1$7(r)} mm (de 0 à 30 mm).`);
 		setRev((v) => v + 1);
 	};
 	const setSmooth = (on) => {
@@ -87968,7 +89060,7 @@ function EmpreinteSection({ fp, onChange, printer, margin, inches, lang, draw, o
 						value: fp.corner,
 						onChange: set("corner"),
 						min: 0,
-						hint: `Arrondi des quatre coins ; ${f1$6(maxCorner({
+						hint: `Arrondi des quatre coins ; ${f1$7(maxCorner({
 							w: fp.w,
 							d
 						}))} mm au plus pour cette taille.`
@@ -88007,7 +89099,7 @@ function EmpreinteSection({ fp, onChange, printer, margin, inches, lang, draw, o
 							value: fp.irregularity,
 							onChange: set("irregularity"),
 							min: 0,
-							hint: `Amplitude des bosses et des lobes du contour ; ${f1$6(maxBump({
+							hint: `Amplitude des bosses et des lobes du contour ; ${f1$7(maxBump({
 								w: fp.w,
 								d
 							}))} mm au plus pour cette taille.`
@@ -88022,7 +89114,7 @@ function EmpreinteSection({ fp, onChange, printer, margin, inches, lang, draw, o
 							value: fp.asymmetry,
 							onChange: set("asymmetry"),
 							min: 0,
-							hint: `Décalage du ventre de la pièce d'un côté ; ${f1$6(maxBump({
+							hint: `Décalage du ventre de la pièce d'un côté ; ${f1$7(maxBump({
 								w: fp.w,
 								d
 							}))} mm au plus pour cette taille.`
@@ -88078,8 +89170,9 @@ function EmpreinteSection({ fp, onChange, printer, margin, inches, lang, draw, o
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 				className: fit.ok ? "muted empreinte-plateau" : "muted alerte-text empreinte-plateau",
-				children: fit.ok ? `Tient sur ${printer.name}.` : `Ne tient pas : ${f1$6(fp.w)} × ${f1$6(d)} mm pour un plateau utile de ${f1$6(fit.bx)} × ${f1$6(fit.by)} mm.`
-			})
+				children: fit.ok ? `Tient sur ${printer.name}.` : `Ne tient pas : ${f1$7(fp.w)} × ${f1$7(d)} mm pour un plateau utile de ${f1$7(fit.bx)} × ${f1$7(fit.by)} mm.`
+			}),
+			scinder?.(fit.ok)
 		]
 	});
 }
@@ -88168,7 +89261,7 @@ function DrawBanner({ draw, printer, margin, inches, lang }) {
 			}),
 			fit && !fit.ok && dims && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 				className: "muted alerte-text empreinte-plateau",
-				children: `Ne tient pas : ${f1$6(dims.w)} × ${f1$6(dims.d)} mm pour un plateau utile de ${f1$6(fit.bx)} × ${f1$6(fit.by)} mm.`
+				children: `Ne tient pas : ${f1$7(dims.w)} × ${f1$7(dims.d)} mm pour un plateau utile de ${f1$7(fit.bx)} × ${f1$7(fit.by)} mm.`
 			}),
 			draw.msg && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 				className: "muted alerte-text empreinte-refus",
@@ -88195,6 +89288,183 @@ function DrawBanner({ draw, printer, margin, inches, lang }) {
 					title: "Ferme le tracé sans rien changer : la pièce garde l’empreinte d’avant",
 					children: "Abandonner"
 				})]
+			})
+		]
+	});
+}
+// src/ui/ScinderSection.tsx
+var f1$6 = (v) => decimal((Math.round(v * 10) / 10).toString());
+var thickenTo = (pinD) => Math.ceil(pinMinThickness(pinD) * 2) / 2;
+var JOIN_NAMES = {
+	aronde: "Queues d'aronde",
+	goupilles: "Goupilles métalliques et colle",
+	aimants: "Aimants",
+	pions: "Pions imprimés"
+};
+var JOIN_TIPS = {
+	aronde: "Queues d'aronde vues de dessus, une tous les 40 mm environ, 0,2 mm de jeu : elles s'emboîtent par le haut, sans porte-à-faux. Par défaut sous 6 mm d'épaisseur.",
+	goupilles: "Tiges métalliques collées dans des trous en goutte (pointe en haut, imprimés à plat sans support), une tous les 40 mm environ. Chaque trou a la moitié de la longueur plus 0,5 mm de profondeur et le diamètre plus 0,2 mm.",
+	aimants: "Aimants dans les faces coupées, comme les dalles d’une table : la pièce se démonte. Pour une pièce épaisse.",
+	pions: "Pions imprimés dans les faces coupées, comme les dalles d’une table (fichier pion.stl). Pour une pièce épaisse."
+};
+var partText = (n, w, d, fits) => `Morceau ${n} : ${f1$6(w)} × ${f1$6(d)} mm${fits ? "" : " (ne tient pas)"}`;
+var jointsText = (joints, dropped) => `${joints} joint(s) posé(s)${dropped ? `, ${dropped} non posé(s)` : ""}.`;
+var thinText = (have, need) => `Pièce trop mince pour ces goupilles : ${f1$6(have)} mm, il en faut ${f1$6(need)} (diamètre + 2 × 0,8 + 0,2).`;
+var thickenText = (mm) => `Épaissir à ${f1$6(mm)} mm`;
+var depthText = (l) => `Trous de ${f1$6(pinHoleDepth(l))} mm de profondeur de chaque côté.`;
+function ScinderSection({ panel, fits, printer, lang }) {
+	const { split, report } = panel;
+	const [rev, setRev] = (0, import_react.useState)(0);
+	if (!split) {
+		if (fits) return null;
+		return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "scinder",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+				type: "button",
+				className: "action scinder-bouton",
+				disabled: !panel.ready,
+				onClick: panel.onSplit,
+				title: panel.ready ? "Coupe la pièce en droite ligne, en aussi peu de morceaux que possible, chacun tenant sur le plateau avec sa marge. La ligne passe par la plaine plutôt que par les reliefs et les bâtiments. Rien ne change tant qu’on ne clique pas." : "La table exacte est en cours de calcul.",
+				children: "Scinder pour le plateau"
+			}), panel.msg && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+				className: "muted alerte-text scinder-refus",
+				role: "alert",
+				children: panel.msg
+			})]
+		});
+	}
+	const set = (patch) => panel.onChange({
+		...split,
+		...patch
+	});
+	const bounded = (lo, hi, k) => (v) => {
+		if (v >= lo && v <= hi) set({ [k]: v });
+		else setRev((r) => r + 1);
+	};
+	const need = split.join === "goupilles" ? pinMinThickness(split.pinD) : report?.minThickness ?? 0;
+	const thin = need > 0 && panel.thickness + 1e-6 < need;
+	const bad = report?.parts.filter((p) => !p.fits) ?? [];
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "scinder scinder-actif",
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+				className: "field-label scinder-titre",
+				children: "Coupe pour le plateau"
+			}),
+			fits && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+				className: "muted scinder-inutile",
+				children: `La pièce tient entière sur ${printer} : la coupe n’est plus nécessaire.`
+			}),
+			report ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
+					className: "scinder-morceaux",
+					children: report.parts.map((p) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("li", {
+						className: p.fits ? "muted" : "muted alerte-text",
+						children: partText(p.n, p.w, p.d, p.fits)
+					}, p.n))
+				}),
+				bad.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+					className: "muted alerte-text scinder-deborde",
+					role: "alert",
+					children: "Un morceau ne tient plus sur le plateau : déplacer la ligne ou recalculer la coupe."
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+					className: "muted scinder-joints",
+					children: jointsText(report.joints, report.dropped)
+				}),
+				report.notes.map((n, k) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+					className: n.level === "alerte" ? "muted alerte-text scinder-note" : "muted scinder-note",
+					translate: "no",
+					children: lang === "en" ? n.en : n.fr
+				}, k))
+			] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+				className: "muted scinder-calcul",
+				children: "Calcul des joints…"
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+				className: "muted scinder-aide",
+				children: "Glisser une ligne jaune dans la vue déplace la coupe."
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+				className: "field",
+				title: "Comment les morceaux tiennent ensemble une fois imprimés.",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+					className: "field-label",
+					children: "Assemblage"
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("select", {
+					className: "scinder-assemblage",
+					value: split.join,
+					onChange: (e) => set({ join: e.target.value }),
+					children: JOIN_KINDS.map((j) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+						value: j,
+						title: JOIN_TIPS[j],
+						children: JOIN_NAMES[j]
+					}, j))
+				})]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+				className: "muted scinder-assemblage-aide",
+				children: JOIN_TIPS[split.join]
+			}),
+			split.join === "goupilles" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "empreinte-champs",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)(NumberField, {
+						label: "Diamètre des goupilles",
+						unit: "mm",
+						value: split.pinD,
+						onChange: bounded(1, 6, "pinD"),
+						min: 1,
+						max: 6,
+						hint: `Diamètre des tiges métalliques, de 1 à 6 mm (3 mm par défaut). Le trou a 0,2 mm de plus ; la pièce doit avoir le diamètre plus 1,8 mm d'épaisseur.`
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)(NumberField, {
+						label: "Longueur des goupilles",
+						unit: "mm",
+						value: split.pinL,
+						onChange: bounded(4, 60, "pinL"),
+						min: 4,
+						max: 60,
+						hint: `Longueur des tiges, de 4 à 60 mm (10 mm par défaut). Chaque trou a la moitié de la longueur plus 0,5 mm de profondeur.`
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+						className: "muted scinder-profondeur",
+						children: depthText(split.pinL)
+					})
+				]
+			}, rev),
+			thin && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+				className: "muted alerte-text scinder-mince",
+				role: "alert",
+				children: thinText(panel.thickness, need)
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+				type: "button",
+				className: "action scinder-epaissir",
+				onClick: () => panel.onThicken(thickenTo(split.pinD)),
+				title: "Relève le sol de toute la pièce à cette épaisseur ; le relief suit.",
+				children: thickenText(thickenTo(split.pinD))
+			})] }),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "scinder-fin",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					className: "action scinder-recalculer",
+					disabled: !panel.ready,
+					onClick: panel.onSplit,
+					title: "Propose de nouveau la coupe la plus courte, par la plaine (les lignes déplacées à la main sont oubliées).",
+					children: "Recalculer la coupe"
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					className: "action scinder-annuler",
+					onClick: panel.onClear,
+					title: "Retire la coupe : la pièce s’exporte entière, comme avant.",
+					children: "Ne pas scinder"
+				})]
+			}),
+			panel.msg && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+				className: "muted alerte-text scinder-refus",
+				role: "alert",
+				children: panel.msg
 			})
 		]
 	});
@@ -169100,6 +170370,144 @@ function ContourTool(props) {
 		]
 	});
 }
+// src/ui/CutTool.tsx
+var GRAB_PX = 12;
+var LINE = "#ffd24a";
+var GRAB = "#6fe08a";
+function CutTool(props) {
+	const { cuts, box, z, span } = props;
+	const { camera, gl, controls } = useThree();
+	const live = (0, import_react.useRef)(props);
+	live.current = props;
+	const drag = (0, import_react.useRef)(null);
+	const [hot, setHot] = (0, import_react.useState)(null);
+	const hs = Math.max(1.8, span * .012);
+	(0, import_react.useEffect)(() => {
+		const ray = new Raycaster(), ndc = new Vector2(), hit = new Vector3();
+		const aim = (ev) => {
+			const r = gl.domElement.getBoundingClientRect();
+			ndc.set((ev.clientX - r.left) / r.width * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+			ray.setFromCamera(ndc, camera);
+			return ray.ray.intersectPlane(new Plane(new Vector3(0, 0, 1), -live.current.z), hit) ? hit.clone() : null;
+		};
+		const screen = (x, y) => {
+			const r = gl.domElement.getBoundingClientRect(), v = new Vector3(x, y, live.current.z).project(camera);
+			return {
+				x: r.left + (v.x + 1) / 2 * r.width,
+				y: r.top + (1 - v.y) / 2 * r.height
+			};
+		};
+		const lineAt = (ev) => {
+			const [x0, x1, y0, y1] = live.current.box;
+			let best = null, bd = GRAB_PX;
+			live.current.cuts.forEach((c, k) => {
+				if (!live.current.ranges[k]) return;
+				const a = c.axis === "x" ? screen(c.at, y0) : screen(x0, c.at), b = c.axis === "x" ? screen(c.at, y1) : screen(x1, c.at);
+				const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy || 1;
+				const t = Math.max(0, Math.min(1, ((ev.clientX - a.x) * dx + (ev.clientY - a.y) * dy) / L));
+				const d = Math.hypot(a.x + t * dx - ev.clientX, a.y + t * dy - ev.clientY);
+				if (d <= bd) {
+					bd = d;
+					best = k;
+				}
+			});
+			return best;
+		};
+		const onDown = (ev) => {
+			if (ev.button !== 0 || ev.target !== gl.domElement || drag.current) return;
+			const k = lineAt(ev);
+			if (k === null) return;
+			ev.stopPropagation();
+			const at = live.current.cuts[k].at;
+			drag.current = {
+				k,
+				pid: ev.pointerId,
+				at,
+				from: at
+			};
+			if (controls) controls.enabled = false;
+			gl.domElement.style.cursor = "grabbing";
+		};
+		const onMove = (ev) => {
+			const d = drag.current;
+			if (d) {
+				if (ev.pointerId !== d.pid) return;
+				const p = aim(ev), range = live.current.ranges[d.k], c = live.current.cuts[d.k];
+				if (!p || !range) return;
+				const at = Math.min(range[1], Math.max(range[0], Math.round(c.axis === "x" ? p.x : p.y)));
+				if (at === d.at) return;
+				d.at = at;
+				live.current.onDrag(d.k, at, false);
+				return;
+			}
+			if (ev.target !== gl.domElement) {
+				setHot(null);
+				return;
+			}
+			const k = lineAt(ev);
+			setHot(k);
+			gl.domElement.style.cursor = k !== null ? live.current.cuts[k].axis === "x" ? "ew-resize" : "ns-resize" : "";
+		};
+		const finish = (apply) => {
+			const d = drag.current;
+			if (!d) return;
+			drag.current = null;
+			if (controls) controls.enabled = true;
+			gl.domElement.style.cursor = "";
+			live.current.onDrag(d.k, apply ? d.at : d.from, true);
+		};
+		const onUp = () => finish(true);
+		const onCancel = () => finish(false);
+		window.addEventListener("pointerdown", onDown, true);
+		window.addEventListener("pointermove", onMove);
+		window.addEventListener("pointerup", onUp);
+		window.addEventListener("pointercancel", onCancel);
+		return () => {
+			window.removeEventListener("pointerdown", onDown, true);
+			window.removeEventListener("pointermove", onMove);
+			window.removeEventListener("pointerup", onUp);
+			window.removeEventListener("pointercancel", onCancel);
+			if (drag.current && controls) controls.enabled = true;
+			gl.domElement.style.cursor = "";
+		};
+	}, [
+		camera,
+		gl,
+		controls
+	]);
+	const [x0, x1, y0, y1] = box, m = 4;
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("group", {
+		name: "coupe-plateau",
+		children: cuts.map((c, k) => {
+			const ends = c.axis === "x" ? [new Vector3(c.at, y0 - m, z), new Vector3(c.at, y1 + m, z)] : [new Vector3(x0 - m, c.at, z), new Vector3(x1 + m, c.at, z)];
+			const mid = c.axis === "x" ? new Vector3(c.at, (y0 + y1) / 2, z) : new Vector3((x0 + x1) / 2, c.at, z);
+			const on = hot === k || drag.current?.k === k;
+			return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("group", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Line, {
+				points: ends,
+				color: on ? GRAB : LINE,
+				lineWidth: on ? 3.5 : 2.5,
+				depthTest: false,
+				dashed: true,
+				dashSize: 4,
+				gapSize: 2
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("mesh", {
+				position: mid,
+				renderOrder: 12,
+				raycast: () => null,
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("sphereGeometry", { args: [
+					on ? hs * 1.4 : hs,
+					16,
+					12
+				] }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("meshBasicMaterial", {
+					color: on ? GRAB : LINE,
+					depthTest: false,
+					transparent: true,
+					opacity: .96
+				})]
+			})] }, k);
+		})
+	});
+}
 // src/ui/capture.ts
 var source = null;
 var sourceCapture = (s) => {
@@ -169141,7 +170549,7 @@ function TableView({ cfg, preview, sites, selected, onSelect, explode, edit, pla
 	kind: "auto",
 	n: 0,
 	ortho: false
-}, etape = "", reperes = REPERES_DEFAUT, figurine, modeles, murets, mesure, lang = "fr", calque = null, sonde = null, passage = null, onGroundClick, volumes = null, volumeSel = null, los = null, layout = null, tileLabels = true, contour = null, contourTool = null, stamp = null, voile = null, live = null, strata = false, ports = null, grain = false, fichier = null, cellMove = null }) {
+}, etape = "", reperes = REPERES_DEFAUT, figurine, modeles, murets, mesure, lang = "fr", calque = null, sonde = null, passage = null, onGroundClick, volumes = null, volumeSel = null, los = null, layout = null, tileLabels = true, contour = null, contourTool = null, cutTool = null, stamp = null, voile = null, live = null, strata = false, ports = null, grain = false, fichier = null, cellMove = null }) {
 	const mesurant = !!mesure?.active && explode === 0;
 	const own = (0, import_react.useMemo)(() => new SculptLive(), []);
 	const lv = live ?? own;
@@ -169373,6 +170781,12 @@ function TableView({ cfg, preview, sites, selected, onSelect, explode, edit, pla
 			contour && explode === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ContourTrace3D, {
 				contour,
 				height: (x, y) => sampleHeight(preview, x, y)
+			}),
+			cutTool && contour && explode === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CutTool, {
+				...cutTool,
+				box: boxOfPts(contour),
+				z: zMax + 1,
+				span
 			}),
 			contourTool && fp && explode === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ContourTool, {
 				...contourTool,
@@ -170100,6 +171514,15 @@ function Pockets({ cfg, sites, explode }) {
 			side: 2
 		})
 	});
+}
+function boxOfPts(P) {
+	const X = P.map((p) => p[0]), Y = P.map((p) => p[1]);
+	return [
+		Math.min(...X),
+		Math.max(...X),
+		Math.min(...Y),
+		Math.max(...Y)
+	];
 }
 // src/core/terrainBrushes.ts
 var TERRAIN_KINDS = [
@@ -171780,7 +173203,7 @@ function infosText(i) {
 		}[i.sorte ?? "probleme"],
 		"",
 		`${say("Outil : ", "Tool: ")}${APP_NAME} ${versionLabel(i.lang)}${build ? ` (${build})` : ""}`,
-		`${say("Format de projet : ", "Project format: ")}14${say(" ; générateur : ", "; generator: ")}2`,
+		`${say("Format de projet : ", "Project format: ")}15${say(" ; générateur : ", "; generator: ")}2`,
 		`${say("Date du rapport : ", "Report date: ")}${horodatage(i.when)}`,
 		`${say("Navigateur : ", "Browser: ")}${i.navigateur}`,
 		`${say("Écran : ", "Screen: ")}${i.ecran.w} × ${i.ecran.h}${say(", densité ", ", density ")}${i.ecran.dpr}${say(" ; fenêtre : ", "; window: ")}${i.fenetre.w} × ${i.fenetre.h}`,
@@ -176256,11 +177679,19 @@ function App({ boot }) {
 		const a = pieceShift(from.fp), b = pieceShift(next), dx = b[0] - a[0], dy = b[1] - a[1];
 		const dims = sculptDims(pieceCfg(cfg, next));
 		const c = reframePiece(from.content, dx, dy, dims);
+		const moveSplit = (s) => s ? { split: {
+			...s,
+			cuts: s.cuts.map((k) => ({
+				...k,
+				at: k.at + (k.axis === "x" ? dx : dy)
+			}))
+		} } : {};
 		setModular((m) => ({
 			...m,
 			piece: {
 				footprint: next,
-				border: m.piece?.border ?? DEFAULT_BORDER
+				border: m.piece?.border ?? DEFAULT_BORDER,
+				...moveSplit(m.piece?.split)
 			}
 		}));
 		setCfg((k) => pieceCfg(k, next));
@@ -176318,6 +177749,7 @@ function App({ boot }) {
 			note: null
 		};
 		drawBase.current = {
+			split: modular.piece?.split,
 			fp: footprint,
 			content: contentNow(),
 			past: [...history.current.past],
@@ -176384,7 +177816,8 @@ function App({ boot }) {
 			...m,
 			piece: {
 				footprint: base.fp,
-				border: m.piece?.border ?? DEFAULT_BORDER
+				border: m.piece?.border ?? DEFAULT_BORDER,
+				...base.split ? { split: base.split } : {}
 			}
 		}));
 		setCfg((k) => pieceCfg(k, base.fp));
@@ -177032,6 +178465,69 @@ function App({ boot }) {
 	]);
 	const isCurrent = (b) => b !== null && b.cfg === jobCfg && b.sculpt === sculpt && b.finish === geomFinish && (!paysage || b.elements === elements || b.elements === previewEls) && b.mod === modCons.current && b.comp === compRef.current;
 	const exactNow = isCurrent(exact) ? exact : null;
+	const split = isPiece ? modular.piece?.split : void 0;
+	const bed = {
+		bx: printer.bedX - 2 * margin,
+		by: printer.bedY - 2 * margin
+	};
+	const [splitRep, setSplitRep] = (0, import_react.useState)(null);
+	const [splitMsg, setSplitMsg] = (0, import_react.useState)(null);
+	const [dragSplit, setDragSplit] = (0, import_react.useState)(null);
+	const splitKey = split && exactNow ? JSON.stringify([
+		split,
+		bed,
+		exactNow.ms
+	]) : null;
+	const setSplit = (s) => setModular((m) => {
+		if (!m.piece) return m;
+		const { split: _old, ...rest } = m.piece;
+		return {
+			...m,
+			piece: s ? {
+				...rest,
+				split: s
+			} : rest
+		};
+	});
+	(0, import_react.useEffect)(() => {
+		if (!split || !splitKey) return;
+		let alive = true;
+		exactEngine.request({
+			type: "splitPlan",
+			bed,
+			split
+		}).done.then((res) => {
+			if (alive && res.type === "splitPlanned") setSplitRep({
+				key: splitKey,
+				report: res.report
+			});
+		});
+		return () => {
+			alive = false;
+		};
+	}, [splitKey]);
+	const proposeSplit = () => {
+		if (!exactNow) return;
+		setSplitMsg(null);
+		exactEngine.request({
+			type: "splitPlan",
+			bed,
+			split: null,
+			join: split?.join
+		}).done.then((res) => {
+			if (res.type !== "splitPlanned") {
+				setSplitMsg("Coupe impossible : la table exacte n’est pas prête.");
+				return;
+			}
+			const s = res.report.split;
+			if (!s || s.cuts.length === 0) {
+				setSplitMsg("Coupe impossible : la pièce tient entière, ou il faudrait plus de 16 morceaux.");
+				return;
+			}
+			setSplit(s);
+		});
+	};
+	const splitReport = splitRep && splitRep.key === splitKey ? splitRep.report : null;
 	const apercuEnCours = !!built && paysage && built.elements !== elements && built.elements !== previewEls;
 	const previewMax = built && isCurrent(built) ? built.preview.heights.reduce((m, v) => v > m ? v : m, -Infinity) : null;
 	const previewGrid = built?.preview;
@@ -177050,13 +178546,20 @@ function App({ boot }) {
 	] : decorsEau;
 	const wall = (0, import_react.useMemo)(() => previewGrid && jobCfg.piece ? contourWall(previewGrid.heights, previewGrid.nx, previewGrid.ny, previewGrid.step, jobCfg.piece) : 0, [previewGrid, jobCfg.piece]);
 	const wallShown = jobCfg.piece && built && isCurrent(built) && wall > 3;
+	const splitCheck = split && splitReport ? splitReport.parts.every((p) => p.fits) ? {
+		level: "ok",
+		message: `Pièce scindée en ${splitReport.parts.length} morceaux : chacun tient sur le plateau (${decimal(String(Math.round(bed.bx * 10) / 10))} × ${decimal(String(Math.round(bed.by * 10) / 10))} utiles).`
+	} : {
+		level: "alerte",
+		message: "Pièce scindée : un morceau dépasse le plateau utile. Déplacer la ligne ou recalculer la coupe (étape Pièce)."
+	} : null;
 	const checks = [...checkPrintFit(jobCfg, printer, margin, exactNow ? {
 		max: exactNow.maxHeight,
 		exact: true
 	} : previewMax !== null ? {
 		max: previewMax,
 		exact: false
-	} : null), ...wallShown ? [{
+	} : null).map((c) => splitCheck && /^Pièce .* le plateau/.test(c.message) ? splitCheck : c), ...wallShown ? [{
 		level: "ok",
 		message: `Paroi droite au contour : jusqu'à ${decimal((Math.round(wall * 10) / 10).toFixed(1))} mm au-dessus du bord, là où la sculpture touche le contour. Voulu : la pièce y est coupée droit.`
 	}] : []];
@@ -178389,6 +179892,7 @@ function App({ boot }) {
 			unite,
 			format: pieceFormat,
 			finish: composition ? null : finish,
+			split: isPiece ? split ?? null : null,
 			standalone: composition ? [] : standaloneIds(modular.accessories),
 			printer: {
 				name: printer.name,
@@ -179539,7 +181043,7 @@ function App({ boot }) {
 		]
 	}) : null;
 	const gripText = grip !== null && sel ? gripReadout(sel, grip, selPoint) : null;
-	const status = !built ? "Génération du terrain…" : gripText ? gripText : draw ? draw.trace.closed ? "Tracé du contour : glisser les poignées, cliquer un côté pour ajouter un point." : "Tracé du contour : cliquer pour poser les points, le premier point ou Entrée pour fermer." : trace ? `${trace.length} point(s) — double-clic ou Entrée pour finir, Échap pour annuler` : shown === "play" ? play.surface === "finished" ? "Mode Jeu : analyses de jouabilité de la surface finie, eaux en résine remplies (le terrain ne se modifie pas ici)." : "Mode Jeu : analyses de jouabilité de la surface imprimée (le terrain ne se modifie pas ici)." : shown === "make" && isPiece ? "Fabrication de la pièce : un seul solide, découpé au contour." : shown === "make" ? selected ? `Dalle ${tileName(...selected)} choisie — exportable seule (clic droit ou panneau)` : "Cliquer une dalle (hors élément) pour l'exporter seule." : paysage && explode === 0 && tool !== "select" ? toolHint : busy ? "Génération…" : simple ? "" : `Aperçu ${built.preview.nx} × ${built.preview.ny} points · ${built.ms.toFixed(0)} ms` + lieu(isPiece, exactNow ? ` · table exacte ${decimal((exactNow.ms / 1e3).toFixed(1))} s` : " · table exacte en cours…");
+	const status = !built ? "Génération du terrain…" : gripText ? gripText : draw ? draw.trace.closed ? "Tracé du contour : glisser les poignées, cliquer un côté pour ajouter un point." : "Tracé du contour : cliquer pour poser les points, le premier point ou Entrée pour fermer." : trace ? `${trace.length} point(s) — double-clic ou Entrée pour finir, Échap pour annuler` : shown === "play" ? play.surface === "finished" ? "Mode Jeu : analyses de jouabilité de la surface finie, eaux en résine remplies (le terrain ne se modifie pas ici)." : "Mode Jeu : analyses de jouabilité de la surface imprimée (le terrain ne se modifie pas ici)." : shown === "make" && isPiece ? split ? `Fabrication de la pièce : ${split.cuts.length + 1} morceaux, un fichier par morceau, numéro gravé dessous.` : "Fabrication de la pièce : un seul solide, découpé au contour." : shown === "make" ? selected ? `Dalle ${tileName(...selected)} choisie — exportable seule (clic droit ou panneau)` : "Cliquer une dalle (hors élément) pour l'exporter seule." : paysage && explode === 0 && tool !== "select" ? toolHint : busy ? "Génération…" : simple ? "" : `Aperçu ${built.preview.nx} × ${built.preview.ny} points · ${built.ms.toFixed(0)} ms` + lieu(isPiece, exactNow ? ` · table exacte ${decimal((exactNow.ms / 1e3).toFixed(1))} s` : " · table exacte en cours…");
 	const majAngle = tool === "street" || sel?.kind === "street" || sel?.kind === "wall" || sel?.kind === "border";
 	const keyHints = !built ? [] : draw ? draw.trace.closed ? [
 		["glisser", "déplacer un point"],
@@ -179920,6 +181424,23 @@ function App({ boot }) {
 							tileLabels: isPiece ? false : mods.editing ? mods.editing.code : true,
 							contour: draw ? null : contour,
 							ports,
+							cutTool: !draw && isPiece && shown === "table" && split && splitReport ? {
+								cuts: (dragSplit ?? split).cuts,
+								ranges: splitReport.ranges,
+								onDrag: (k, at, done) => {
+									const next = {
+										...split,
+										cuts: split.cuts.map((c, i) => i === k ? {
+											...c,
+											at
+										} : c)
+									};
+									if (done) {
+										setDragSplit(null);
+										setSplit(next);
+									} else setDragSplit(next);
+								}
+							} : null,
 							contourTool: draw && isPiece && shown === "table" ? {
 								trace: draw.trace,
 								diagnosis: draw.diag,
@@ -181063,7 +182584,29 @@ function App({ boot }) {
 												onRedo: () => traceDo(redo),
 												onFinish: finishDraw,
 												onCancel: cancelDraw
-											} : null
+											} : null,
+											scinder: (fits) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScinderSection, {
+												fits,
+												printer: printer.name,
+												lang: uiLang,
+												panel: {
+													split,
+													report: splitReport,
+													ready: !!exactNow,
+													msg: splitMsg,
+													thickness: cfg.landscape.ground,
+													onSplit: proposeSplit,
+													onChange: (s) => {
+														setSplitMsg(null);
+														setSplit(s);
+													},
+													onClear: () => {
+														setSplitMsg(null);
+														setSplit(void 0);
+													},
+													onThicken: (mm) => setLand("ground")(mm)
+												}
+											})
 										}, loadN),
 										border && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BordSection, {
 											border,
