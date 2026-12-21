@@ -86360,7 +86360,7 @@ function accessEdgeNote(cfg, e) {
 }
 // src/core/version.ts
 var APP_VERSION = "0.1.0";
-var APP_COMMIT = "896c542";
+var APP_COMMIT = "c68df8d";
 var APP_DATE = "2026-12-21";
 var APP_STAGE = "bêta";
 var APP_STAGE_EN = "beta";
@@ -166249,6 +166249,92 @@ function solMuret(e, p) {
 	for (let j = j0; j <= j1; j++) for (let i = i0, k = j * p.nx + i0; i <= i1; i++, k++) h = Math.imul(h ^ u[k], 16777619);
 	return `${p.nx}×${p.ny}@${p.step}:${i0},${j0},${i1},${j1}:${h >>> 0}`;
 }
+function solSousMurets(p, walls) {
+	if (!walls.length) return p;
+	const s = p.step, out = new Float32Array(p.heights), hf = new Heightfield(p.nx, p.ny, s, p.heights);
+	let changed = false;
+	for (const e0 of walls) {
+		if (e0.ctrl.length < 2) continue;
+		const e = clampWall(e0), t = wallTrack(e), pil = pillarsOn(e, t.len), pw = pillarWidth(e);
+		const low = wallFoot(hf, e, t), bury = wallBury(e0);
+		const inPillar = (a) => pil.start && a <= pw || pil.end && a >= t.len - pw;
+		const R = Math.max(e.thickness, pil.start || pil.end ? pw : 0) / 2;
+		const half = (a) => (inPillar(a) ? pw : e.thickness) / 2;
+		const dedans = (x, y) => {
+			const f = frameOf$2(t, x, y);
+			return f.over <= 0 && f.d < half(f.a);
+		};
+		const P = t.pts;
+		for (let k = 0; k + 1 < P.length; k++) {
+			const i0 = Math.max(0, Math.floor((Math.min(P[k][0], P[k + 1][0]) - R) / s)), i1 = Math.min(p.nx - 1, Math.ceil((Math.max(P[k][0], P[k + 1][0]) + R) / s));
+			const j0 = Math.max(0, Math.floor((Math.min(P[k][1], P[k + 1][1]) - R) / s)), j1 = Math.min(p.ny - 1, Math.ceil((Math.max(P[k][1], P[k + 1][1]) + R) / s));
+			for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+				const x = i * s, y = j * s, f = frameOf$2(t, x, y), h = half(f.a);
+				if (f.over > 0 || f.d >= h) continue;
+				const q = Math.min(P.length - 2, Math.max(0, lowerSeg(t.cum, f.a)));
+				const [ax, ay] = P[q], [bx, by] = P[q + 1], l = Math.hypot(bx - ax, by - ay) || 1, nx = -(by - ay) / l, ny = (bx - ax) / l;
+				const cx = x - nx * f.s, cy = y - ny * f.s;
+				const sg = f.s >= 0 ? 1 : -1;
+				let z = Infinity;
+				for (const g of [sg, -sg]) {
+					for (let r = h; r <= h + 3 * s && z === Infinity; r += .25 * s) {
+						const ii = Math.round((cx + g * nx * r) / s), jj = Math.round((cy + g * ny * r) / s);
+						if (ii < 0 || jj < 0 || ii >= p.nx || jj >= p.ny) break;
+						if (dedans(ii * s, jj * s)) continue;
+						z = p.heights[jj * p.nx + ii];
+					}
+					if (z !== Infinity) break;
+				}
+				if (z === Infinity) continue;
+				z = Math.max(z, Math.min(low[q], low[q + 1]) - bury);
+				const n = j * p.nx + i;
+				if (z < out[n]) {
+					out[n] = z;
+					changed = true;
+				}
+			}
+		}
+	}
+	return changed ? {
+		...p,
+		heights: out
+	} : p;
+}
+function lowerSeg(cum, a) {
+	let lo = 0, hi = cum.length - 1;
+	while (lo < hi) {
+		const m = lo + hi + 1 >> 1;
+		if (cum[m] <= a) lo = m;
+		else hi = m - 1;
+	}
+	return lo;
+}
+function saisieSousMurets(carte, vu) {
+	if (vu === carte) return null;
+	const { nx, ny, step: s } = carte, a = carte.heights, b = vu.heights;
+	const bas = (k) => a[k] !== b[k];
+	const id = /* @__PURE__ */ new Map(), pos = [], idx = [];
+	const v = (i, j) => {
+		const k = j * nx + i;
+		let n = id.get(k);
+		if (n === void 0) {
+			n = pos.length / 3;
+			id.set(k, n);
+			pos.push(i * s, j * s, a[k]);
+		}
+		return n;
+	};
+	for (let j = 0; j + 1 < ny; j++) for (let i = 0; i + 1 < nx; i++) {
+		const k = j * nx + i;
+		if (!bas(k) && !bas(k + 1) && !bas(k + nx) && !bas(k + nx + 1)) continue;
+		const v00 = v(i, j), v10 = v(i + 1, j), v01 = v(i, j + 1), v11 = v(i + 1, j + 1);
+		idx.push(v00, v10, v11, v00, v11, v01);
+	}
+	return idx.length ? {
+		positions: Float32Array.from(pos),
+		indices: Uint32Array.from(idx)
+	} : null;
+}
 // src/ui/MuretsPoses.tsx
 var noHit$1 = () => null;
 function muretGeometrie(e, preview) {
@@ -169082,6 +169168,8 @@ function TableView({ cfg, preview, sites, selected, onSelect, explode, edit, pla
 	const traceShift = (0, import_react.useMemo)(() => fp ? pieceShift(fp) : [0, 0], [fp]);
 	const shadowSdf = (0, import_react.useMemo)(() => fp && rendu === "crayon" ? pieceShadowSdf(pieceContour(fp)) : null, [fp, rendu]);
 	(0, import_react.useEffect)(() => () => shadowSdf?.tex.dispose(), [shadowSdf]);
+	const murs = murets && murets.length > 0 && explode === 0 ? murets : null;
+	const solVu = (0, import_react.useMemo)(() => murs ? solSousMurets(preview, murs) : preview, [preview, murs]);
 	const tiles = Array.from({ length: cfg.tilesY }, (_, ty) => Array.from({ length: cfg.tilesX }, (_, tx) => fichier && !crayon && !cfg.piece && fichier.tx === tx && fichier.ty === ty ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(FichierTile, {
 		fichier,
 		cfg,
@@ -169095,7 +169183,7 @@ function TableView({ cfg, preview, sites, selected, onSelect, explode, edit, pla
 		noRay: painting
 	}, `f${tx},${ty}`) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Tile, {
 		cfg,
-		preview,
+		preview: solVu,
 		plain,
 		tx,
 		ty,
@@ -169206,7 +169294,7 @@ function TableView({ cfg, preview, sites, selected, onSelect, explode, edit, pla
 				on: grain && !cfg.piece,
 				plain
 			}),
-			edit && explode === 0 && !mesurant ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Editor, {
+			edit && explode === 0 && !mesurant ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Editor, {
 				...edit,
 				preview,
 				span,
@@ -169215,8 +169303,12 @@ function TableView({ cfg, preview, sites, selected, onSelect, explode, edit, pla
 					edit.onSelect(id);
 				},
 				onEmptyClick: pickTile,
-				children: tiles
-			}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("group", {
+				children: [tiles, /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SaisieMurets, {
+					carte: preview,
+					vu: solVu,
+					noRay: painting
+				})]
+			}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("group", {
 				onClick: (e) => {
 					if (e.delta > 4 || geste.multi) return;
 					if (mesurant) {
@@ -169233,7 +169325,11 @@ function TableView({ cfg, preview, sites, selected, onSelect, explode, edit, pla
 					e.stopPropagation();
 					onTileMenu(t, e.nativeEvent.clientX, e.nativeEvent.clientY);
 				},
-				children: tiles
+				children: [tiles, /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SaisieMurets, {
+					carte: preview,
+					vu: solVu,
+					noRay: painting
+				})]
 			}),
 			stamp && edit && explode === 0 && !mesurant && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(StampTool, {
 				preview,
@@ -169256,7 +169352,7 @@ function TableView({ cfg, preview, sites, selected, onSelect, explode, edit, pla
 				height: (x, y) => sampleHeight(preview, x, y)
 			}),
 			neutral && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CalqueMesh, {
-				preview,
+				preview: solVu,
 				calque,
 				cfg
 			}),
@@ -169650,6 +169746,24 @@ function DropPicker({ preview, zMax }) {
 	return null;
 }
 var NO_RAY = () => null;
+function SaisieMurets({ carte, vu, noRay }) {
+	const geometry = (0, import_react.useMemo)(() => {
+		const m = saisieSousMurets(carte, vu);
+		if (!m) return null;
+		const g = new BufferGeometry();
+		g.setAttribute("position", new BufferAttribute(m.positions, 3));
+		g.setIndex(new BufferAttribute(m.indices, 1));
+		g.computeBoundingSphere();
+		return g;
+	}, [carte, vu]);
+	(0, import_react.useEffect)(() => () => geometry?.dispose(), [geometry]);
+	return geometry ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("mesh", {
+		geometry,
+		visible: false,
+		name: "saisie-murets",
+		raycast: noRay ? NO_RAY : Mesh.prototype.raycast
+	}) : null;
+}
 var matcapTex = null;
 function argileMatcap() {
 	if (matcapTex) return matcapTex;
