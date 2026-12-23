@@ -5833,6 +5833,22 @@
 		layouts: [],
 		active: 0
 	};
+	function gameplayDesElements(g, elements) {
+		const ids = new Set(elements.map((e) => String(e.id)));
+		const garde = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => ids.has(k)));
+		const orphelin = (k) => !ids.has(String(k));
+		if (!(Object.keys(g.volumes).some(orphelin) || Object.keys(g.props).some(orphelin) || g.layouts.some((l) => l.passages.some(orphelin) || l.obstacles.some(orphelin)))) return g;
+		return {
+			...g,
+			volumes: garde(g.volumes),
+			props: garde(g.props),
+			layouts: g.layouts.map((l) => ({
+				...l,
+				passages: l.passages.filter((v) => !orphelin(v)),
+				obstacles: l.obstacles.filter((v) => !orphelin(v))
+			}))
+		};
+	}
 	function encodeGameplay(g) {
 		if (!g) return null;
 		return !Object.keys(g.volumes).length && !Object.keys(g.props).length && !g.layouts.length ? null : g;
@@ -20941,6 +20957,14 @@
 		"Allègement du modèle :": "Lightening the model:",
 		"Interrompre": "Stop",
 		"Modèle absent : le réimporter": "Model missing: import it again",
+		"Remplacer par un objet 3D": "Replace with a 3D object",
+		"Il garde sa place, son angle et son rôle. Le fichier reste sur ce poste : il ne passe pas par l’assistant. Ctrl+Z rend l’ancien.": "It keeps its place, its angle and its role. The file stays on this computer: it does not go through the assistant. Ctrl+Z brings back the old one.",
+		"Taille : celle du fichier.": "Size: that of the file.",
+		"Taille : même emprise au sol que l’ancien.": "Size: same footprint as the old one.",
+		"Taille : même hauteur que l’ancien.": "Size: same height as the old one.",
+		"Choisir le fichier STL ou 3MF…": "Choose the STL or 3MF file…",
+		"Remplacement refusé : rien n’a changé.": "Replacement refused: nothing changed.",
+		"Remplacement : choisir un fichier STL ou 3MF.": "Replacement: choose an STL or 3MF file.",
 		"Import du modèle annulé.": "Model import cancelled.",
 		"Le sol est mis de niveau sous son pied.": "The ground is levelled under its foot.",
 		"Logement à la forme": "Shaped socket",
@@ -21405,6 +21429,32 @@
 	}
 	var normPlansEn = (s) => s.split(/(?<=\.) (?=[A-Z]+\d+ : )/).map(normPlanEn).join(" ");
 	var normRestEn = (one, many) => one ? " 1 tile stays as it is (all or nothing per tile)." : many ? ` ${many} tiles stay as they are (all or nothing per tile).` : "";
+	var ROLE_REMPLACE = {
+		"imprimé sur la dalle": "printed on the tile",
+		"pièce à part": "separate piece",
+		"fondu dans le terrain": "merged into terrain",
+		"repère, non imprimé": "guide, not printed"
+	};
+	var ROLE_NOM_EN = {
+		"Imprimé sur la dalle": "Printed on the tile",
+		"Pièce à part": "Separate piece",
+		"Fondu dans le terrain": "Merged into terrain",
+		"Repère, non imprimé": "Guide, not printed"
+	};
+	var noteRemplacement = (s) => s.split(" ; ").map((x) => {
+		if (x === "l’ancien élément n’a pas d’emprise lisible : taille du fichier gardée") return "the old element has no readable footprint: size of the file kept";
+		if (x === "l’ancien élément n’a pas de hauteur (simple emplacement) : taille du fichier gardée") return "the old element has no height (plain placeholder): size of the file kept";
+		const r = /^rôle « (.+) » impossible \((.+)\) : posé en repère$/.exec(x);
+		return r ? `role “${ROLE_NOM_EN[r[1]] ?? r[1]}” impossible (${EN$1[`${r[2]}.`]?.replace(/\.$/, "") ?? r[2]}): placed as a guide` : x;
+	}).join("; ");
+	var raisonRemplacement = (s) => {
+		let r = /^le n° (\d+) n'existe pas sur la table\.$/.exec(s);
+		if (r) return `no. ${r[1]} does not exist on the table.`;
+		r = /^le n° (\d+) n'est ni un décor ni un objet 3D : seuls ceux-là se remplacent par un objet 3D\.$/.exec(s);
+		if (r) return `no. ${r[1]} is neither a scenery item nor a 3D object: only those can be replaced by a 3D object.`;
+		r = /^le n° (\d+) est un pont : ses culées font partie du terrain ; posez l'objet à côté plutôt\.$/.exec(s);
+		return r ? `no. ${r[1]} is a bridge: its abutments are part of the terrain; place the object beside it instead.` : s;
+	};
 	var EN_PATTERNS = [
 		[/^\(au plus (\d+) conseillés\)$/, (m) => `(${m[1]} at most advised)`],
 		[/^(Route|Rivière étroite|Rivière|Chemin|Voie ferrée) : (au milieu|au 1er tiers|au 2e tiers)$/, (m) => `${STD_GENRE[m[1]]}: ${{
@@ -22040,6 +22090,9 @@
 		[/^Modèle refusé : (.+?) : objet (.+) introuvable \((.+)\)\.$/, (m) => `Model refused: ${m[1]}: object ${m[2]} not found (${m[3]}).`],
 		[/^Modèle refusé : (.+)$/, (m) => `Model refused: ${m[1]}`],
 		[/^Import du modèle impossible : (.+)$/, (m) => `Model import failed: ${m[1]}`],
+		[/^L’assistant propose de remplacer le n° (\d+) \((.+)\) par un objet 3D\.$/, (m) => `The assistant suggests replacing no. ${m[1]} (${EN$1[m[2]] ?? m[2]}) with a 3D object.`],
+		[/^Objet 3D posé à la place du n° (\d+) : (.+) \(([\d,]+) × ([\d,]+) mm au sol, ([\d,]+) mm de haut, (imprimé sur la dalle|pièce à part|fondu dans le terrain|repère, non imprimé)\)\.(?: Remarque : (.+)\.)? Ctrl\+Z rend l’ancien\.$/, (m) => `3D object placed instead of no. ${m[1]}: ${m[2]} (${n(m[3])} × ${n(m[4])} mm footprint, ${n(m[5])} mm high, ${ROLE_REMPLACE[m[6]]}).${m[7] ? ` Note: ${noteRemplacement(m[7])}.` : ""} Ctrl+Z brings back the old one.`],
+		[/^Remplacement impossible : (.+)$/, (m) => `Replacement impossible: ${raisonRemplacement(m[1])}`],
 		[/^Poser : (\d+) × (\d+) mm au sol, (\d+) mm de haut, (\d+) triangles$/, (m) => `Place: ${m[1]} × ${m[2]} mm footprint, ${m[3]} mm high, ${m[4]} triangles`],
 		[/^Retirer « (.+) » de Mes objets 3D \?$/, (m) => `Remove “${m[1]}” from My 3D objects?`],
 		[/^Retirer « (.+) » de Mes objets 3D \? Les (\d+) élément\(s\) posé\(s\) deviendront des boîtes « Modèle absent »\.$/, (m) => `Remove “${m[1]}” from My 3D objects? The ${m[2]} placed element(s) will become “Model missing” boxes.`],
@@ -39380,6 +39433,7 @@
 		return out;
 	}
 	// src/core/project.ts
+	var gameplayEcrit = (g, elements) => encodeGameplay(g ? gameplayDesElements(g, elements) : g);
 	var PROJECT_FORMAT = "terrain-base-generator";
 	function moduleJson(m) {
 		const els = m.recipe.elements;
@@ -39431,7 +39485,7 @@
 			modules: (p.modules ?? []).map(moduleJson),
 			configurations: p.configurations ?? [],
 			accessories: p.accessories ?? [],
-			...encodeGameplay(p.gameplay) ? { gameplay: encodeGameplay(p.gameplay) } : {},
+			...gameplayEcrit(p.gameplay, p.elements) ? { gameplay: gameplayEcrit(p.gameplay, p.elements) } : {},
 			...encodeComposition(p.composition) ? { composition: encodeComposition(p.composition) } : {},
 			...p.modeles?.length ? { modeles: p.modeles.map(embarquer) } : {},
 			...p.kind === "piece" ? {
@@ -63328,6 +63382,14 @@ var EN$1 = {
 	"Allègement du modèle :": "Lightening the model:",
 	"Interrompre": "Stop",
 	"Modèle absent : le réimporter": "Model missing: import it again",
+	"Remplacer par un objet 3D": "Replace with a 3D object",
+	"Il garde sa place, son angle et son rôle. Le fichier reste sur ce poste : il ne passe pas par l’assistant. Ctrl+Z rend l’ancien.": "It keeps its place, its angle and its role. The file stays on this computer: it does not go through the assistant. Ctrl+Z brings back the old one.",
+	"Taille : celle du fichier.": "Size: that of the file.",
+	"Taille : même emprise au sol que l’ancien.": "Size: same footprint as the old one.",
+	"Taille : même hauteur que l’ancien.": "Size: same height as the old one.",
+	"Choisir le fichier STL ou 3MF…": "Choose the STL or 3MF file…",
+	"Remplacement refusé : rien n’a changé.": "Replacement refused: nothing changed.",
+	"Remplacement : choisir un fichier STL ou 3MF.": "Replacement: choose an STL or 3MF file.",
 	"Import du modèle annulé.": "Model import cancelled.",
 	"Le sol est mis de niveau sous son pied.": "The ground is levelled under its foot.",
 	"Logement à la forme": "Shaped socket",
@@ -63792,6 +63854,32 @@ function normPlanEn(s) {
 }
 var normPlansEn = (s) => s.split(/(?<=\.) (?=[A-Z]+\d+ : )/).map(normPlanEn).join(" ");
 var normRestEn = (one, many) => one ? " 1 tile stays as it is (all or nothing per tile)." : many ? ` ${many} tiles stay as they are (all or nothing per tile).` : "";
+var ROLE_REMPLACE = {
+	"imprimé sur la dalle": "printed on the tile",
+	"pièce à part": "separate piece",
+	"fondu dans le terrain": "merged into terrain",
+	"repère, non imprimé": "guide, not printed"
+};
+var ROLE_NOM_EN = {
+	"Imprimé sur la dalle": "Printed on the tile",
+	"Pièce à part": "Separate piece",
+	"Fondu dans le terrain": "Merged into terrain",
+	"Repère, non imprimé": "Guide, not printed"
+};
+var noteRemplacement = (s) => s.split(" ; ").map((x) => {
+	if (x === "l’ancien élément n’a pas d’emprise lisible : taille du fichier gardée") return "the old element has no readable footprint: size of the file kept";
+	if (x === "l’ancien élément n’a pas de hauteur (simple emplacement) : taille du fichier gardée") return "the old element has no height (plain placeholder): size of the file kept";
+	const r = /^rôle « (.+) » impossible \((.+)\) : posé en repère$/.exec(x);
+	return r ? `role “${ROLE_NOM_EN[r[1]] ?? r[1]}” impossible (${EN$1[`${r[2]}.`]?.replace(/\.$/, "") ?? r[2]}): placed as a guide` : x;
+}).join("; ");
+var raisonRemplacement = (s) => {
+	let r = /^le n° (\d+) n'existe pas sur la table\.$/.exec(s);
+	if (r) return `no. ${r[1]} does not exist on the table.`;
+	r = /^le n° (\d+) n'est ni un décor ni un objet 3D : seuls ceux-là se remplacent par un objet 3D\.$/.exec(s);
+	if (r) return `no. ${r[1]} is neither a scenery item nor a 3D object: only those can be replaced by a 3D object.`;
+	r = /^le n° (\d+) est un pont : ses culées font partie du terrain ; posez l'objet à côté plutôt\.$/.exec(s);
+	return r ? `no. ${r[1]} is a bridge: its abutments are part of the terrain; place the object beside it instead.` : s;
+};
 var EN_PATTERNS = [
 	[/^\(au plus (\d+) conseillés\)$/, (m) => `(${m[1]} at most advised)`],
 	[/^(Route|Rivière étroite|Rivière|Chemin|Voie ferrée) : (au milieu|au 1er tiers|au 2e tiers)$/, (m) => `${STD_GENRE[m[1]]}: ${{
@@ -64427,6 +64515,9 @@ var EN_PATTERNS = [
 	[/^Modèle refusé : (.+?) : objet (.+) introuvable \((.+)\)\.$/, (m) => `Model refused: ${m[1]}: object ${m[2]} not found (${m[3]}).`],
 	[/^Modèle refusé : (.+)$/, (m) => `Model refused: ${m[1]}`],
 	[/^Import du modèle impossible : (.+)$/, (m) => `Model import failed: ${m[1]}`],
+	[/^L’assistant propose de remplacer le n° (\d+) \((.+)\) par un objet 3D\.$/, (m) => `The assistant suggests replacing no. ${m[1]} (${EN$1[m[2]] ?? m[2]}) with a 3D object.`],
+	[/^Objet 3D posé à la place du n° (\d+) : (.+) \(([\d,]+) × ([\d,]+) mm au sol, ([\d,]+) mm de haut, (imprimé sur la dalle|pièce à part|fondu dans le terrain|repère, non imprimé)\)\.(?: Remarque : (.+)\.)? Ctrl\+Z rend l’ancien\.$/, (m) => `3D object placed instead of no. ${m[1]}: ${m[2]} (${n(m[3])} × ${n(m[4])} mm footprint, ${n(m[5])} mm high, ${ROLE_REMPLACE[m[6]]}).${m[7] ? ` Note: ${noteRemplacement(m[7])}.` : ""} Ctrl+Z brings back the old one.`],
+	[/^Remplacement impossible : (.+)$/, (m) => `Replacement impossible: ${raisonRemplacement(m[1])}`],
 	[/^Poser : (\d+) × (\d+) mm au sol, (\d+) mm de haut, (\d+) triangles$/, (m) => `Place: ${m[1]} × ${m[2]} mm footprint, ${m[3]} mm high, ${m[4]} triangles`],
 	[/^Retirer « (.+) » de Mes objets 3D \?$/, (m) => `Remove “${m[1]}” from My 3D objects?`],
 	[/^Retirer « (.+) » de Mes objets 3D \? Les (\d+) élément\(s\) posé\(s\) deviendront des boîtes « Modèle absent »\.$/, (m) => `Remove “${m[1]}” from My 3D objects? The ${m[2]} placed element(s) will become “Model missing” boxes.`],
@@ -69861,6 +69952,22 @@ function setVolume(g, e, cfg, v) {
 	return {
 		...g,
 		volumes
+	};
+}
+function gameplayDesElements(g, elements) {
+	const ids = new Set(elements.map((e) => String(e.id)));
+	const garde = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => ids.has(k)));
+	const orphelin = (k) => !ids.has(String(k));
+	if (!(Object.keys(g.volumes).some(orphelin) || Object.keys(g.props).some(orphelin) || g.layouts.some((l) => l.passages.some(orphelin) || l.obstacles.some(orphelin)))) return g;
+	return {
+		...g,
+		volumes: garde(g.volumes),
+		props: garde(g.props),
+		layouts: g.layouts.map((l) => ({
+			...l,
+			passages: l.passages.filter((v) => !orphelin(v)),
+			obstacles: l.obstacles.filter((v) => !orphelin(v))
+		}))
 	};
 }
 function encodeGameplay(g) {
@@ -86998,6 +87105,7 @@ function readFabrication(raw, modules, warnings) {
 	return out;
 }
 // src/core/project.ts
+var gameplayEcrit = (g, elements) => encodeGameplay(g ? gameplayDesElements(g, elements) : g);
 var PROJECT_FORMAT = "terrain-base-generator";
 function moduleJson(m) {
 	const els = m.recipe.elements;
@@ -87049,7 +87157,7 @@ function serializeProject(p) {
 		modules: (p.modules ?? []).map(moduleJson),
 		configurations: p.configurations ?? [],
 		accessories: p.accessories ?? [],
-		...encodeGameplay(p.gameplay) ? { gameplay: encodeGameplay(p.gameplay) } : {},
+		...gameplayEcrit(p.gameplay, p.elements) ? { gameplay: gameplayEcrit(p.gameplay, p.elements) } : {},
 		...encodeComposition(p.composition) ? { composition: encodeComposition(p.composition) } : {},
 		...p.modeles?.length ? { modeles: p.modeles.map(embarquer) } : {},
 		...p.kind === "piece" ? {
@@ -91835,8 +91943,8 @@ function accessEdgeNote(cfg, e) {
 }
 // src/core/version.ts
 var APP_VERSION = "0.1.0";
-var APP_COMMIT = "c5dd1e8";
-var APP_DATE = "2026-12-22";
+var APP_COMMIT = "a196d13";
+var APP_DATE = "2026-12-23";
 var APP_STAGE = "bêta";
 var APP_STAGE_EN = "beta";
 var versionLabel = (lang = "fr") => [APP_VERSION, lang === "en" ? APP_STAGE_EN : APP_STAGE].filter(Boolean).join(" ");
@@ -166661,6 +166769,183 @@ function FigerRelief({ el, verrou, fige, figeImpossible, onFiger }) {
 		})
 	}) });
 }
+// src/core/remplacerModele.ts
+var TAILLES_REMPLACEMENT = [
+	"fichier",
+	"emprise",
+	"hauteur"
+];
+var lireTaille = (v) => v === void 0 ? "fichier" : TAILLES_REMPLACEMENT.includes(v) ? v : null;
+function remplacementImpossible(e, id) {
+	if (!e) return `le n° ${id} n'existe pas sur la table.`;
+	if (e.kind === "imported") return null;
+	if (e.kind !== "decor") return `le n° ${id} n'est ni un décor ni un objet 3D : seuls ceux-là se remplacent par un objet 3D.`;
+	if (e.type === "pont") return `le n° ${id} est un pont : ses culées font partie du terrain ; posez l'objet à côté plutôt.`;
+	return null;
+}
+var ASSISE = [
+	"flat",
+	"lift",
+	"skirt",
+	"fit",
+	"collar",
+	"median",
+	"droit",
+	"enfonce",
+	"forme"
+];
+function hauteurAvant(e) {
+	if (e.kind === "imported") return e.height;
+	const d = e;
+	return isModele(d) && d.mh ? hauteurModele(d) : null;
+}
+function remplacerParModele(avant, m, taille = "fichier") {
+	const a = avant;
+	let neuf = {
+		...modeleElement(a.id, a.seed, a.x, a.y, m),
+		angle: typeof a.angle === "number" ? a.angle : 0,
+		median: true
+	};
+	if (avant.kind === "decor") {
+		for (const k of ASSISE) if (a[k] !== void 0) neuf[k] = a[k];
+	}
+	if (!neuf.pied) delete neuf.forme;
+	let note = null;
+	const base = Math.max(m.w, m.d);
+	if (taille === "emprise") {
+		const w = typeof a.w === "number" ? a.w : null, d = typeof a.d === "number" ? a.d : null;
+		if (w && d && base > 0) neuf = {
+			...neuf,
+			scale: Math.round(Math.max(w, d) / base * 1e4) / 1e4
+		};
+		else note = "l’ancien élément n’a pas d’emprise lisible : taille du fichier gardée";
+	} else if (taille === "hauteur") {
+		const h = hauteurAvant(avant);
+		if (h && m.h > 0) neuf = {
+			...neuf,
+			scale: Math.round(h / m.h * 1e4) / 1e4
+		};
+		else note = "l’ancien élément n’a pas de hauteur (simple emplacement) : taille du fichier gardée";
+	}
+	neuf = fitModele(neuf);
+	const taillePosee = {
+		w: neuf.w,
+		d: neuf.d,
+		h: hauteurModele(neuf)
+	};
+	const voulu = roleDe(avant) ?? roleParDefaut(m);
+	const r = changerRole(neuf, voulu, m);
+	if (r) return {
+		el: r,
+		role: voulu,
+		note,
+		taille: taillePosee
+	};
+	const pourquoi = roleImpossible(neuf, voulu, m) ?? "objet trop grand pour être fondu dans le terrain.";
+	return {
+		el: neuf,
+		role: "repere",
+		taille: taillePosee,
+		note: [note, `rôle « ${ROLE_NOM[voulu]} » impossible (${pourquoi.replace(/\.$/, "")}) : posé en repère`].filter(Boolean).join(" ; ")
+	};
+}
+// src/core/agent/reponsesAppli.ts
+var texteEcarts = (ecarts) => ecarts.length ? `\nÉcarts de lecture (ce que le moteur ne suivra pas tel quel) :\n- ${ecarts.join("\n- ")}` : "";
+function reponseBlocAppli(r) {
+	const resume = String(r.resume ?? "");
+	if (r.ok !== true) return {
+		texte: `Bloc refusé, rien n'est changé. ${resume}`,
+		erreur: true
+	};
+	const ajoutes = Array.isArray(r.ajoutes) ? r.ajoutes : [], ecarts = Array.isArray(r.ecarts) ? r.ecarts : [];
+	return { texte: `Bloc appliqué dans l'appli (Ctrl+Z l'annule) : ${resume}${ajoutes.length ? `\nN° ajoutés : ${ajoutes.join(", ")}.` : ""}${texteEcarts(ecarts)}` };
+}
+var reponseAnnulerAppli = (r) => r.ok === true ? { texte: "Dernière modification de la table annulée dans l'appli (comme Ctrl+Z)." } : {
+	texte: String(r.raison ?? "Rien à annuler."),
+	erreur: true
+};
+var reponseRefaireAppli = (r) => r.ok === true ? { texte: "Modification refaite dans l'appli (comme Ctrl+Y)." } : {
+	texte: String(r.raison ?? "Rien à refaire."),
+	erreur: true
+};
+var ligneSelection = (sel) => sel ? `Sélection dans l'appli : n° ${sel.id} (${sel.nom}).` : "Sélection dans l'appli : aucune.";
+function avecContexte(texte, lignes) {
+	const L = (lignes ?? []).filter((l) => typeof l === "string" && !!l);
+	if (!L.length) return texte;
+	const i = texte.indexOf("\n");
+	return i < 0 ? `${texte}\n${L.join("\n")}` : `${texte.slice(0, i)}\n${L.join("\n")}${texte.slice(i)}`;
+}
+var reponseRemplacerAppli = (r) => r.ok === true ? { texte: String(r.texte ?? "") } : {
+	texte: `Demande refusée, rien n'est changé : ${String(r.texte ?? r.raison ?? "raison inconnue.")}`,
+	erreur: true
+};
+var optionsMesure = (a) => ({
+	passages: Array.isArray(a.passages) ? a.passages : void 0,
+	imprimante: typeof a.imprimante === "string" ? a.imprimante : void 0
+});
+// src/ui/DemandeModele.tsx
+var TAILLE = {
+	fichier: "Taille : celle du fichier.",
+	emprise: "Taille : même emprise au sol que l’ancien.",
+	hauteur: "Taille : même hauteur que l’ancien."
+};
+function DemandeModele({ demande, onFichiers, onRefus }) {
+	const input = (0, import_react.useRef)(null);
+	(0, import_react.useEffect)(() => {
+		const key = (e) => {
+			if (e.key === "Escape") {
+				e.preventDefault();
+				e.stopPropagation();
+				onRefus();
+			}
+		};
+		window.addEventListener("keydown", key, true);
+		return () => window.removeEventListener("keydown", key, true);
+	}, [onRefus]);
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		className: "modal-veil",
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "modal-box rapport",
+			role: "alertdialog",
+			"aria-modal": "true",
+			"aria-label": "Remplacer par un objet 3D",
+			"data-testid": "demande-modele",
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: "Remplacer par un objet 3D" }),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: `L’assistant propose de remplacer le n° ${demande.id} (${demande.nom}) par un objet 3D.` }),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: "Il garde sa place, son angle et son rôle. Le fichier reste sur ce poste : il ne passe pas par l’assistant. Ctrl+Z rend l’ancien." }),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+					className: "muted",
+					children: TAILLE[demande.taille]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+					ref: input,
+					type: "file",
+					accept: ".stl,.3mf",
+					multiple: true,
+					hidden: true,
+					"data-testid": "demande-modele-fichier",
+					onChange: (ev) => {
+						const fs = [...ev.target.files ?? []];
+						ev.target.value = "";
+						if (fs.length) onFichiers(fs);
+					}
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					className: "action primary",
+					onClick: () => input.current?.click(),
+					children: "Choisir le fichier STL ou 3MF…"
+				}),
+				" ",
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					className: "action",
+					onClick: onRefus,
+					children: "Refuser"
+				})
+			]
+		})
+	});
+}
 // src/ui/ReperesNote.tsx
 function ReperesNote({ elements }) {
 	const noms = elements.filter((e) => roleDe(e) === "repere").map((e) => e.nom || "Modèle");
@@ -178173,29 +178458,6 @@ function morceaux(id, texte, erreur) {
 	});
 	return out;
 }
-// src/core/agent/reponsesAppli.ts
-var texteEcarts = (ecarts) => ecarts.length ? `\nÉcarts de lecture (ce que le moteur ne suivra pas tel quel) :\n- ${ecarts.join("\n- ")}` : "";
-function reponseBlocAppli(r) {
-	const resume = String(r.resume ?? "");
-	if (r.ok !== true) return {
-		texte: `Bloc refusé, rien n'est changé. ${resume}`,
-		erreur: true
-	};
-	const ajoutes = Array.isArray(r.ajoutes) ? r.ajoutes : [], ecarts = Array.isArray(r.ecarts) ? r.ecarts : [];
-	return { texte: `Bloc appliqué dans l'appli (Ctrl+Z l'annule) : ${resume}${ajoutes.length ? `\nN° ajoutés : ${ajoutes.join(", ")}.` : ""}${texteEcarts(ecarts)}` };
-}
-var reponseAnnulerAppli = (r) => r.ok === true ? { texte: "Dernière modification de la table annulée dans l'appli (comme Ctrl+Z)." } : {
-	texte: String(r.raison ?? "Rien à annuler."),
-	erreur: true
-};
-var reponseRefaireAppli = (r) => r.ok === true ? { texte: "Modification refaite dans l'appli (comme Ctrl+Y)." } : {
-	texte: String(r.raison ?? "Rien à refaire."),
-	erreur: true
-};
-var optionsMesure = (a) => ({
-	passages: Array.isArray(a.passages) ? a.passages : void 0,
-	imprimante: typeof a.imprimante === "string" ? a.imprimante : void 0
-});
 // src/ui/lienOutils.ts
 var RELAIS_EN_LIGNE = "https://groundwork-relais.terrain-base-generator.workers.dev";
 function adresseRelais() {
@@ -178239,9 +178501,13 @@ var OutilsOnglet = class {
 					const texte = act.etat(), table = texte.replace(/"savedAt":\s*"[^"]*"/, ""), cle = `${nom}:${JSON.stringify(a)}`;
 					const gardable = !(nom === "lire_table" && a.complet === true);
 					const vu = gardable ? this.cache.find((c) => c.cle === cle && c.texte === table) : void 0;
+					const contexte = (r) => nom === "lire_table" && !r.erreur ? {
+						...r,
+						texte: avecContexte(r.texte, act.contexte())
+					} : r;
 					if (vu) {
 						cache = true;
-						return vu.r;
+						return contexte(vu.r);
 					}
 					const r = await this.calculer(nom, texte, a);
 					if (!r.erreur && gardable) {
@@ -178252,8 +178518,9 @@ var OutilsOnglet = class {
 						});
 						this.cache.length = Math.min(this.cache.length, CACHE);
 					}
-					return r;
+					return contexte(r);
 				}
+				if (nom === "remplacer_modele") return reponseRemplacerAppli(act.remplacer(a));
 				if (nom === "appliquer") return Array.isArray(a.commandes) ? reponseBlocAppli(act.bloc(a.commandes)) : {
 					texte: "Il manque la liste « commandes ».",
 					erreur: true
@@ -178408,7 +178675,11 @@ function useLienAssistant(actions) {
 			const a = act.current;
 			let r;
 			try {
-				if (m.quoi === "etat") r = { texte: a.etat() };
+				if (m.quoi === "etat") r = {
+					texte: a.etat(),
+					contexte: a.contexte()
+				};
+				else if (m.quoi === "remplacer") r = { ...a.remplacer(m) };
 				else if (m.quoi === "bloc") r = { ...a.bloc(m.commandes) };
 				else if (m.quoi === "annuler") r = { ...a.annuler() };
 				else if (m.quoi === "refaire") r = { ...a.refaire() };
@@ -183208,6 +183479,8 @@ function App({ boot }) {
 	};
 	const [rapport, setRapport] = (0, import_react.useState)(null);
 	const [lienOpen, setLienOpen] = (0, import_react.useState)(false);
+	const [demandeModele, setDemandeModele] = (0, import_react.useState)(null);
+	const suiviRemplacement = (0, import_react.useRef)(null);
 	const [licencesOpen, setLicencesOpen] = (0, import_react.useState)(false);
 	const [level, setLevelState] = (0, import_react.useState)(() => loadLevel(boot.deja));
 	const [premiersPas, setPremiersPas] = (0, import_react.useState)(() => loadPremiersPas(boot.deja));
@@ -183735,6 +184008,8 @@ function App({ boot }) {
 		setSelected(null);
 		setTrace(null);
 		setTool("select");
+		setDemandeModele(null);
+		suiviRemplacement.current = null;
 		saved.current = asSaved ? {
 			cfg: p.cfg,
 			elements: p.elements,
@@ -183799,6 +184074,108 @@ function App({ boot }) {
 			const dit = `Objet importé : ${m.nom} (${k(m.trianglesSource)} → ${k(m.indices.length / 3)} triangles, ${mm(m.w)} × ${mm(m.d)} mm au sol, ${mm(m.h)} mm de haut).`;
 			setProjectMsg(r === "dalle" ? `${dit} Imprimé sur la dalle : il sort avec elle, sans toucher au terrain. Son rôle se change sur sa carte.` : `${dit} Repère, non imprimé : ${m.solideErreur ?? "pas de solide"}. Il ne sortira pas à l'export.`);
 		} catch (e) {
+			if (e instanceof DOMException && e.name === "AbortError") setProjectMsg("Import du modèle annulé.");
+			else setProjectMsg(e instanceof StlIllisible ? `Modèle refusé : ${e.message}` : `Import du modèle impossible : ${e instanceof Error ? e.message : String(e)}`);
+		} finally {
+			setImportStl(null);
+		}
+	};
+	const demanderRemplacement = (a) => {
+		const id = a.id;
+		if (typeof id !== "number" || !Number.isInteger(id)) return {
+			ok: false,
+			texte: "il manque le n° (id) de l’élément à remplacer."
+		};
+		const taille = lireTaille(a.taille);
+		if (!taille) return {
+			ok: false,
+			texte: `taille « ${String(a.taille)} » inconnue : fichier, emprise ou hauteur.`
+		};
+		const e = elements.find((x) => x.id === id);
+		const non = remplacementImpossible(e, id);
+		if (non) return {
+			ok: false,
+			texte: non
+		};
+		if (isLocked(compo, e)) return {
+			ok: false,
+			texte: `le n° ${id} est dans une famille verrouillée : l’utilisateur doit la déverrouiller.`
+		};
+		if (demandeModele) return {
+			ok: false,
+			texte: `une demande attend déjà l’utilisateur (n° ${demandeModele.id}).`
+		};
+		if (importStl) return {
+			ok: false,
+			texte: "un objet 3D est en cours d’import dans l’appli : réessayez ensuite."
+		};
+		const nom = elementName(e);
+		setDemandeModele({
+			id,
+			nom,
+			taille
+		});
+		suiviRemplacement.current = `Remplacement : n° ${id} (${nom}), en attente du fichier que l'utilisateur choisit dans l'appli.`;
+		return {
+			ok: true,
+			texte: `Demande affichée dans l'appli : l'utilisateur choisit le fichier STL ou 3MF qui remplacera le n° ${id} (${nom}), ou refuse. Rien ne change avant. Relisez lire_table (ligne « Remplacement ») pour la suite.`
+		};
+	};
+	const refuserRemplacement = useStable(() => {
+		const d = demandeModele;
+		if (!d) return;
+		setDemandeModele(null);
+		suiviRemplacement.current = `Remplacement : n° ${d.id}, refusé par l'utilisateur. Rien n'a changé.`;
+		setProjectMsg("Remplacement refusé : rien n’a changé.");
+	});
+	const poserRemplacement = useStable((d, m) => {
+		const e = elements.find((x) => x.id === d.id), non = remplacementImpossible(e, d.id);
+		if (non) {
+			suiviRemplacement.current = `Remplacement : impossible, ${non} Rien n'a changé.`;
+			setProjectMsg(`Remplacement impossible : ${non}`);
+			return;
+		}
+		const r = remplacerParModele(e, {
+			...m,
+			pied: piedDe(m)
+		}, d.taille);
+		if (!commit(elements.map((x) => x.id === d.id ? r.el : x))) {
+			suiviRemplacement.current = `Remplacement : n° ${d.id}, impossible (famille verrouillée). Rien n'a changé.`;
+			return;
+		}
+		setSelectedId(d.id);
+		const mm = (v) => decimal(String(Math.round(v * 10) / 10));
+		const dit = `${m.nom} (${mm(r.taille.w)} × ${mm(r.taille.d)} mm au sol, ${mm(r.taille.h)} mm de haut, ${ROLE_NOM[r.role].toLowerCase()})`;
+		suiviRemplacement.current = `Remplacement : n° ${d.id} remplacé par ${dit}${r.note ? ` ; ${r.note}` : ""}. Ctrl+Z ou annuler rend l'ancien.`;
+		setProjectMsg(`Objet 3D posé à la place du n° ${d.id} : ${dit}.${r.note ? ` Remarque : ${r.note}.` : ""} Ctrl+Z rend l’ancien.`);
+	});
+	const remplacerParFichiers = async (files) => {
+		const d = demandeModele;
+		if (!d || importStl) return;
+		const stl = files.filter((f) => /\.(stl|3mf)$/i.test(f.name));
+		if (!stl.length) {
+			setProjectMsg("Remplacement : choisir un fichier STL ou 3MF.");
+			return;
+		}
+		setDemandeModele(null);
+		const ac = new AbortController();
+		setImportStl({
+			nom: stl.length === 1 ? stl[0].name : `${stl.length} fichiers`,
+			f: 0,
+			ac
+		});
+		try {
+			const m = await importerStl(stl, cibleStl, {
+				signal: ac.signal,
+				progres: (f) => setImportStl((s) => s && s.ac === ac ? {
+					...s,
+					f
+				} : s)
+			});
+			poserRemplacement(d, m);
+		} catch (e) {
+			const raison = e instanceof DOMException && e.name === "AbortError" ? "import interrompu par l’utilisateur" : e instanceof StlIllisible ? `fichier refusé (${e.message})` : `import impossible (${e instanceof Error ? e.message : String(e)})`;
+			suiviRemplacement.current = `Remplacement : n° ${d.id}, ${raison}. Rien n'a changé.`;
 			if (e instanceof DOMException && e.name === "AbortError") setProjectMsg("Import du modèle annulé.");
 			else setProjectMsg(e instanceof StlIllisible ? `Modèle refusé : ${e.message}` : `Import du modèle impossible : ${e instanceof Error ? e.message : String(e)}`);
 		} finally {
@@ -184447,6 +184824,20 @@ function App({ boot }) {
 	const occupe = () => mods.composing ? "Une configuration de modules est ouverte : revenez à la table pour que l’assistant la modifie." : null;
 	const lien = useLienAssistant({
 		etat: () => texteFichier().texte,
+		contexte: () => {
+			const e = selectedId === null ? void 0 : elements.find((x) => x.id === selectedId);
+			return [ligneSelection(e ? {
+				id: e.id,
+				nom: elementName(e)
+			} : null), ...suiviRemplacement.current ? [suiviRemplacement.current] : []];
+		},
+		remplacer: (a) => {
+			const o = occupe();
+			return o ? {
+				ok: false,
+				texte: o
+			} : demanderRemplacement(a);
+		},
 		bloc: (c) => {
 			const o = occupe();
 			if (o) return {
@@ -186766,6 +187157,13 @@ function App({ boot }) {
 				lienOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LienAssistant, {
 					lien,
 					onClose: () => setLienOpen(false)
+				}),
+				demandeModele && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(DemandeModele, {
+					demande: demandeModele,
+					onFichiers: (f) => {
+						remplacerParFichiers(f);
+					},
+					onRefus: refuserRemplacement
 				}),
 				licencesOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LicencesTierces, { onClose: () => setLicencesOpen(false) }),
 				homeOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Accueil, {
