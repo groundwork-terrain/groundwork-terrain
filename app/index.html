@@ -21282,6 +21282,8 @@
 		"Hauteur du centre": "Centre height",
 		"Couvrir la paroi": "Cover the face",
 		"Retirer toute la couverture": "Remove the whole covering",
+		"Retirer toute la roche de cette paroi": "Remove all rock from this face",
+		"Pour une roche posée avant que « Couvrir la paroi » ne garde la trace de ses tampons. Retire d’un coup ce tampon et tous ceux qui le touchent, de proche en proche, sur la même paroi, même posés à la main. Les autres parois gardent leur roche.": "For rock placed before “Cover the face” kept track of its stamps. Removes at once this stamp and every stamp touching it, one after another, on the same face, even those placed by hand. Other faces keep their rock.",
 		"Retire d’un coup tous les tampons que « Couvrir la paroi » a ajoutés ici, même ceux retouchés depuis. Le tampon de départ, posé à la main, reste.": "Removes at once every stamp that “Cover the face” added here, even those edited since. The starting stamp, placed by hand, stays.",
 		"Ajoute les tampons qu’il faut pour couvrir toute cette paroi, avec le motif, la taille et la profondeur de celui-ci. Les voisins sont variés pour ne pas se répéter.": "Adds the stamps needed to cover this whole face, with the pattern, size and depth of this one. Neighbours are varied so they do not repeat.",
 		"Miroir": "Mirror",
@@ -22255,6 +22257,7 @@
 		[/^1 tampon ajouté : paroi couverte à (\d+) %\. Ctrl\+Z le retire\.$/, (m) => `1 stamp added: face ${m[1]}% covered. Ctrl+Z removes it.`],
 		[/^(\d+) tampons ajoutés : paroi couverte à (\d+) %\. Ctrl\+Z les retire d’un coup\.$/, (m) => `${m[1]} stamps added: face ${m[2]}% covered. Ctrl+Z removes them all at once.`],
 		[/^(\d+) tampons? de la couverture retirés?( ; le tampon de départ reste)?\. Ctrl\+Z (?:le|les) remet(?: d’un coup)?\.$/, (m) => `${m[1]} covering stamp${m[1] === "1" ? "" : "s"} removed${m[2] ? "; the starting stamp stays" : ""}. Ctrl+Z puts ${m[1] === "1" ? "it back" : "them all back at once"}.`],
+		[/^(\d+) tampons de roche retirés de cette paroi\. Ctrl\+Z les remet d’un coup\.$/, (m) => `${m[1]} rock stamps removed from this face. Ctrl+Z puts them all back at once.`],
 		[/^case sans voisin$/, () => "cell with no neighbour"],
 		[/^bords plats contre ses voisins$/, () => "flat edges against its neighbours"],
 		[new RegExp(`^bord libre raccordé à ${FW}$`), (m) => `free edge joined to ${fitWho(m[1], m[2])}`],
@@ -45283,38 +45286,55 @@
 	var SANS_MIROIR = MOTIFS_ROCHE.indexOf("eclats");
 	var A_PLAT = MOTIFS_ROCHE.indexOf("strates");
 	var couvertureDe = (e) => e.couverture ?? e.id;
+	var pente = (hf, i, j) => Math.hypot(hf.get(i + 1, j) - hf.get(i - 1, j), hf.get(i, j + 1) - hf.get(i, j - 1)) / (2 * hf.step);
+	function outilsParoi(hf, surface) {
+		const s = hf.step, poids = poidsParoi(hf, surface), L = Math.max(1, Math.round(LIEN / s));
+		const raide = (i, j) => i > 0 && j > 0 && i < hf.nx - 1 && j < hf.ny - 1 && poids(i * s, j * s) >= .5;
+		const germe = (r) => {
+			const ci = Math.round(r.x / s), cj = Math.round(r.y / s);
+			let pres = Infinity, g = null;
+			for (let j = cj - 2 * L; j <= cj + 2 * L; j++) for (let i = ci - 2 * L; i <= ci + 2 * L; i++) {
+				const d = (i - ci) ** 2 + (j - cj) ** 2;
+				if (d < pres && raide(i, j)) {
+					pres = d;
+					g = [i, j];
+				}
+			}
+			return g;
+		};
+		const paroi = (g) => {
+			const vu = new Uint8Array(hf.nx * hf.ny), file = [g];
+			vu[hf.idx(...g)] = 1;
+			for (let q = 0; q < file.length; q++) {
+				const [a, b] = file[q];
+				for (let j = b - L; j <= b + L; j++) for (let i = a - L; i <= a + L; i++) {
+					if (i < 0 || j < 0 || i >= hf.nx || j >= hf.ny || vu[hf.idx(i, j)] || !raide(i, j)) continue;
+					vu[hf.idx(i, j)] = 1;
+					file.push([i, j]);
+				}
+			}
+			return {
+				vu,
+				file
+			};
+		};
+		return {
+			germe,
+			paroi
+		};
+	}
 	function couvrirParoi(hf, sol, modele, els) {
 		const surface = sol && surfaceRoche(hf, sol, els);
 		const depart = calerRoche(hf, surface, modele);
 		if (!surface || !depart) return null;
-		const s = hf.step, poids = poidsParoi(hf, surface), L = Math.max(1, Math.round(LIEN / s));
-		const pente = (i, j) => Math.hypot(hf.get(i + 1, j) - hf.get(i - 1, j), hf.get(i, j + 1) - hf.get(i, j - 1)) / (2 * s);
-		const raide = (i, j) => i > 0 && j > 0 && i < hf.nx - 1 && j < hf.ny - 1 && poids(i * s, j * s) >= .5;
-		const vu = new Uint8Array(hf.nx * hf.ny), file = [], ci = Math.round(depart.x / s), cj = Math.round(depart.y / s);
-		let pres = Infinity, germe = null;
-		for (let j = cj - 2 * L; j <= cj + 2 * L; j++) for (let i = ci - 2 * L; i <= ci + 2 * L; i++) {
-			const d = (i - ci) ** 2 + (j - cj) ** 2;
-			if (d < pres && raide(i, j)) {
-				pres = d;
-				germe = [i, j];
-			}
-		}
+		const s = hf.step, o = outilsParoi(hf, surface), germe = o.germe(depart);
 		if (!germe) return null;
-		file.push(germe);
-		vu[hf.idx(...germe)] = 1;
-		for (let q = 0; q < file.length; q++) {
-			const [a, b] = file[q];
-			for (let j = b - L; j <= b + L; j++) for (let i = a - L; i <= a + L; i++) {
-				if (i < 0 || j < 0 || i >= hf.nx || j >= hf.ny || vu[hf.idx(i, j)] || !raide(i, j)) continue;
-				vu[hf.idx(i, j)] = 1;
-				file.push([i, j]);
-			}
-		}
+		const { file } = o.paroi(germe);
 		const P = file.map(([i, j]) => ({
 			x: i * s,
 			y: j * s,
 			z: hf.get(i, j),
-			a: Math.hypot(1, pente(i, j)) * s * s,
+			a: Math.hypot(1, pente(hf, i, j)) * s * s,
 			ok: false
 		}));
 		const total = P.reduce((t, p) => t + p.a, 0);
@@ -45594,7 +45614,8 @@
 			miroir: false,
 			...set
 		};
-		const { roches } = rochesDe([el, ...couvre ? couvrirParoi(d.hf, d.surface, el, [el])?.ajouts.slice(0, couvre) ?? [] : []], d.hf, d.surface);
+		const suite = couvre > 0 ? couvrirParoi(d.hf, d.surface, el, [el])?.ajouts.slice(0, couvre) ?? [] : [];
+		const { roches } = rochesDe(couvre < 0 ? [] : [el, ...suite], d.hf, d.surface);
 		const r = rocheTile(m, {
 			cfg: d.cfg,
 			height: d.hf,
@@ -45646,6 +45667,19 @@
 				0,
 				0,
 				0
+			],
+			frame: (v, w, h) => rocheImage({ largeur: 42 }, w, h, v)
+		},
+		retirerParoi: {
+			values: [
+				12,
+				12,
+				12,
+				12,
+				-1,
+				-1,
+				-1,
+				-1
 			],
 			frame: (v, w, h) => rocheImage({ largeur: 42 }, w, h, v)
 		},
@@ -65056,6 +65090,8 @@ var EN$1 = {
 	"Hauteur du centre": "Centre height",
 	"Couvrir la paroi": "Cover the face",
 	"Retirer toute la couverture": "Remove the whole covering",
+	"Retirer toute la roche de cette paroi": "Remove all rock from this face",
+	"Pour une roche posée avant que « Couvrir la paroi » ne garde la trace de ses tampons. Retire d’un coup ce tampon et tous ceux qui le touchent, de proche en proche, sur la même paroi, même posés à la main. Les autres parois gardent leur roche.": "For rock placed before “Cover the face” kept track of its stamps. Removes at once this stamp and every stamp touching it, one after another, on the same face, even those placed by hand. Other faces keep their rock.",
 	"Retire d’un coup tous les tampons que « Couvrir la paroi » a ajoutés ici, même ceux retouchés depuis. Le tampon de départ, posé à la main, reste.": "Removes at once every stamp that “Cover the face” added here, even those edited since. The starting stamp, placed by hand, stays.",
 	"Ajoute les tampons qu’il faut pour couvrir toute cette paroi, avec le motif, la taille et la profondeur de celui-ci. Les voisins sont variés pour ne pas se répéter.": "Adds the stamps needed to cover this whole face, with the pattern, size and depth of this one. Neighbours are varied so they do not repeat.",
 	"Miroir": "Mirror",
@@ -66029,6 +66065,7 @@ var FIT_RULES = [
 	[/^1 tampon ajouté : paroi couverte à (\d+) %\. Ctrl\+Z le retire\.$/, (m) => `1 stamp added: face ${m[1]}% covered. Ctrl+Z removes it.`],
 	[/^(\d+) tampons ajoutés : paroi couverte à (\d+) %\. Ctrl\+Z les retire d’un coup\.$/, (m) => `${m[1]} stamps added: face ${m[2]}% covered. Ctrl+Z removes them all at once.`],
 	[/^(\d+) tampons? de la couverture retirés?( ; le tampon de départ reste)?\. Ctrl\+Z (?:le|les) remet(?: d’un coup)?\.$/, (m) => `${m[1]} covering stamp${m[1] === "1" ? "" : "s"} removed${m[2] ? "; the starting stamp stays" : ""}. Ctrl+Z puts ${m[1] === "1" ? "it back" : "them all back at once"}.`],
+	[/^(\d+) tampons de roche retirés de cette paroi\. Ctrl\+Z les remet d’un coup\.$/, (m) => `${m[1]} rock stamps removed from this face. Ctrl+Z puts them all back at once.`],
 	[/^case sans voisin$/, () => "cell with no neighbour"],
 	[/^bords plats contre ses voisins$/, () => "flat edges against its neighbours"],
 	[new RegExp(`^bord libre raccordé à ${FW}$`), (m) => `free edge joined to ${fitWho(m[1], m[2])}`],
@@ -95265,7 +95302,7 @@ function accessEdgeNote(cfg, e) {
 }
 // src/core/version.ts
 var APP_VERSION = "0.1.0";
-var APP_COMMIT = "44cc45d";
+var APP_COMMIT = "c48c48f";
 var APP_DATE = "2026-12-25";
 var APP_STAGE = "bêta";
 var APP_STAGE_EN = "beta";
@@ -97592,38 +97629,92 @@ var SANS_MIROIR = MOTIFS_ROCHE.indexOf("eclats");
 var A_PLAT = MOTIFS_ROCHE.indexOf("strates");
 var couvertureDe = (e) => e.couverture ?? e.id;
 var tamponsCouverture = (els, e) => els.filter((x) => x.kind === "rocheReelle" && x.couverture === couvertureDe(e)).map((x) => x.id);
+var pente = (hf, i, j) => Math.hypot(hf.get(i + 1, j) - hf.get(i - 1, j), hf.get(i, j + 1) - hf.get(i, j - 1)) / (2 * hf.step);
+function outilsParoi(hf, surface) {
+	const s = hf.step, poids = poidsParoi(hf, surface), L = Math.max(1, Math.round(LIEN / s));
+	const raide = (i, j) => i > 0 && j > 0 && i < hf.nx - 1 && j < hf.ny - 1 && poids(i * s, j * s) >= .5;
+	const germe = (r) => {
+		const ci = Math.round(r.x / s), cj = Math.round(r.y / s);
+		let pres = Infinity, g = null;
+		for (let j = cj - 2 * L; j <= cj + 2 * L; j++) for (let i = ci - 2 * L; i <= ci + 2 * L; i++) {
+			const d = (i - ci) ** 2 + (j - cj) ** 2;
+			if (d < pres && raide(i, j)) {
+				pres = d;
+				g = [i, j];
+			}
+		}
+		return g;
+	};
+	const paroi = (g) => {
+		const vu = new Uint8Array(hf.nx * hf.ny), file = [g];
+		vu[hf.idx(...g)] = 1;
+		for (let q = 0; q < file.length; q++) {
+			const [a, b] = file[q];
+			for (let j = b - L; j <= b + L; j++) for (let i = a - L; i <= a + L; i++) {
+				if (i < 0 || j < 0 || i >= hf.nx || j >= hf.ny || vu[hf.idx(i, j)] || !raide(i, j)) continue;
+				vu[hf.idx(i, j)] = 1;
+				file.push([i, j]);
+			}
+		}
+		return {
+			vu,
+			file
+		};
+	};
+	return {
+		germe,
+		paroi
+	};
+}
+var FIN$1 = 1.5;
+function rochesParoi(hf, sol, e, els) {
+	const surface = sol && surfaceRoche(hf, sol, els), depart = calerRoche(hf, surface, e);
+	if (!surface || !depart) return [];
+	const s = hf.step, o = outilsParoi(hf, surface), g0 = o.germe(depart);
+	if (!g0) return [];
+	const { vu, file } = o.paroi(g0), autres = [];
+	for (const x of els) if (x.kind === "rocheReelle" && x.id !== e.id) {
+		const r = calerRoche(hf, surface, x), g = r && o.germe(r);
+		if (r && g && vu[hf.idx(...g)]) autres.push({
+			id: x.id,
+			c: cadreRoche(r)
+		});
+	}
+	const P = [];
+	for (const [i, j] of autres.length ? file : []) {
+		const k = Math.max(1, Math.ceil(s * Math.hypot(1, pente(hf, i, j)) / FIN$1)), a = hf.get(i, j), b = hf.get(i + 1, j), c = hf.get(i, j + 1), d = hf.get(i + 1, j + 1);
+		for (let q = 0; q < k; q++) for (let p = 0; p < k; p++) {
+			const u = p / k, v = q / k;
+			P.push([
+				(i + u) * s,
+				(j + v) * s,
+				(a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v
+			]);
+		}
+	}
+	const pris = [e.id], suite = [cadreRoche(depart)];
+	for (let q = 0; q < suite.length && autres.length; q++) {
+		const D = P.filter(([x, y, z]) => placeRoche(suite[q], x, y, z) > -1);
+		for (let k = autres.length - 1; k >= 0; k--) if (D.some(([x, y, z]) => placeRoche(autres[k].c, x, y, z) > -1)) {
+			const [n] = autres.splice(k, 1);
+			pris.push(n.id);
+			suite.push(n.c);
+		}
+	}
+	return pris;
+}
 function couvrirParoi(hf, sol, modele, els) {
 	const surface = sol && surfaceRoche(hf, sol, els);
 	const depart = calerRoche(hf, surface, modele);
 	if (!surface || !depart) return null;
-	const s = hf.step, poids = poidsParoi(hf, surface), L = Math.max(1, Math.round(LIEN / s));
-	const pente = (i, j) => Math.hypot(hf.get(i + 1, j) - hf.get(i - 1, j), hf.get(i, j + 1) - hf.get(i, j - 1)) / (2 * s);
-	const raide = (i, j) => i > 0 && j > 0 && i < hf.nx - 1 && j < hf.ny - 1 && poids(i * s, j * s) >= .5;
-	const vu = new Uint8Array(hf.nx * hf.ny), file = [], ci = Math.round(depart.x / s), cj = Math.round(depart.y / s);
-	let pres = Infinity, germe = null;
-	for (let j = cj - 2 * L; j <= cj + 2 * L; j++) for (let i = ci - 2 * L; i <= ci + 2 * L; i++) {
-		const d = (i - ci) ** 2 + (j - cj) ** 2;
-		if (d < pres && raide(i, j)) {
-			pres = d;
-			germe = [i, j];
-		}
-	}
+	const s = hf.step, o = outilsParoi(hf, surface), germe = o.germe(depart);
 	if (!germe) return null;
-	file.push(germe);
-	vu[hf.idx(...germe)] = 1;
-	for (let q = 0; q < file.length; q++) {
-		const [a, b] = file[q];
-		for (let j = b - L; j <= b + L; j++) for (let i = a - L; i <= a + L; i++) {
-			if (i < 0 || j < 0 || i >= hf.nx || j >= hf.ny || vu[hf.idx(i, j)] || !raide(i, j)) continue;
-			vu[hf.idx(i, j)] = 1;
-			file.push([i, j]);
-		}
-	}
+	const { file } = o.paroi(germe);
 	const P = file.map(([i, j]) => ({
 		x: i * s,
 		y: j * s,
 		z: hf.get(i, j),
-		a: Math.hypot(1, pente(i, j)) * s * s,
+		a: Math.hypot(1, pente(hf, i, j)) * s * s,
 		ok: false
 	}));
 	const total = P.reduce((t, p) => t + p.a, 0);
@@ -97742,7 +97833,25 @@ function direRetrait(n, modele) {
 	const un = n === 1;
 	return `${n} tampon${un ? "" : "s"} de la couverture retiré${un ? "" : "s"}${modele ? " ; le tampon de départ reste" : ""}. Ctrl+Z ${un ? "le remet" : "les remet d’un coup"}.`;
 }
-function RocheNote({ el, elements, preview, onCouvrir, onRetirer }) {
+var direRetraitParoi = (n) => `${n} tampons de roche retirés de cette paroi. Ctrl+Z les remet d’un coup.`;
+var rochesSurApercu = (e, g, els) => rochesParoi(grilleApercu(g), g.surface, e, els);
+function RetirerParoi({ el, elements, preview, onRetirer }) {
+	return (0, import_react.useMemo)(() => rochesSurApercu(el, preview, elements).length, [
+		el,
+		preview,
+		elements
+	]) > 1 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BubbleButton, {
+		className: "action danger",
+		hint: "Pour une roche posée avant que « Couvrir la paroi » ne garde la trace de ses tampons. Retire d’un coup ce tampon et tous ceux qui le touchent, de proche en proche, sur la même paroi, même posés à la main. Les autres parois gardent leur roche.",
+		illus: {
+			kind: "rocheReelle",
+			field: "retirerParoi"
+		},
+		onClick: () => onRetirer(el),
+		children: "Retirer toute la roche de cette paroi"
+	});
+}
+function RocheNote({ el, elements, preview, onCouvrir, onRetirer, onRetirerParoi }) {
 	if (el.kind !== "rocheReelle") return null;
 	const retirer = tamponsCouverture(elements, el).length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BubbleButton, {
 		className: "action danger",
@@ -97778,7 +97887,12 @@ function RocheNote({ el, elements, preview, onCouvrir, onRetirer }) {
 			},
 			onClick: () => onCouvrir(el),
 			children: "Couvrir la paroi"
-		}), retirer]
+		}), retirer || el.couverture === void 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(RetirerParoi, {
+			el,
+			elements,
+			preview,
+			onRetirer: onRetirerParoi
+		})]
 	});
 }
 /**
@@ -188210,6 +188324,13 @@ function App({ boot }) {
 		setSelectedId(modele?.id ?? null);
 		setProjectMsg(direRetrait(ids.size, !!modele));
 	};
+	const retirerParoi = (e) => {
+		const g = built?.preview, ids = new Set(g ? rochesSurApercu(e, g, elements) : []);
+		if (!ids.size || !commit(elements.filter((x) => !ids.has(x.id)))) return;
+		setSelPoint(null);
+		setSelectedId(null);
+		setProjectMsg(direRetraitParoi(ids.size));
+	};
 	const addAt = (x, y) => {
 		if (tool === "select" || tracing(tool) || isPaint(tool) || tool === "stamp") return;
 		const nid = nextId(elements);
@@ -190134,7 +190255,8 @@ function App({ boot }) {
 				elements,
 				preview: built?.preview ?? null,
 				onCouvrir: couvrirRoche,
-				onRetirer: retirerCouverture
+				onRetirer: retirerCouverture,
+				onRetirerParoi: retirerParoi
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(StreamFlowNote, {
 				el: sel,
