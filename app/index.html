@@ -1642,7 +1642,7 @@
 	}
 	var LINE_HELP = "Glisser un point pour le déplacer ; double-clic sur le tracé pour ajouter un point ; clic droit pour retirer un point ou d’autres fonctions.";
 	// src/core/segIndex.ts
-	var MARGE$3 = 1e-6;
+	var MARGE$4 = 1e-6;
 	var FERME$1 = /* @__PURE__ */ new WeakMap();
 	var OUVERT = /* @__PURE__ */ new WeakMap();
 	function segIndex(P, ferme) {
@@ -1763,7 +1763,7 @@
 			if (r > 0 && a1 >= 0 && a1 < nbx) for (let b = ba; b <= bb; b++) seau(a1, b);
 			if (a0 <= 0 && a1 >= nbx - 1 && b0 <= 0 && b1 >= nby - 1) break;
 		}
-		const lim = best + 2 * hd + MARGE$3, K = [], D = [];
+		const lim = best + 2 * hd + MARGE$4, K = [], D = [];
 		for (let q = 0; q < m; q++) {
 			const d = td[q];
 			if (d > lim) continue;
@@ -1854,7 +1854,7 @@
 		};
 		if (last < 32) seg(0, last);
 		else {
-			const { K, D, cx, cy } = segCandidats(segIndex(P, false), x, y), r = Math.hypot(x - cx, y - cy) + MARGE$3;
+			const { K, D, cx, cy } = segCandidats(segIndex(P, false), x, y), r = Math.hypot(x - cx, y - cy) + MARGE$4;
 			for (let q = 0; q < K.length && D[q] - r <= best; q++) {
 				const k = K[q], pa = P[k], pb = P[k + 1], ax = pa[0], ay = pa[1];
 				const ex = pb[0] - ax, ey = pb[1] - ay, el = ex * ex + ey * ey || 1;
@@ -7892,7 +7892,13 @@
 			pas: 2.6
 		}
 	};
+	var TRACE_RAYON = {
+		charrette: 40,
+		pneus: 60,
+		chenilles: 40
+	};
 	var TRACE_BOUNDS = {
+		rayon: [10, 200],
 		voie: [8, 80],
 		largeur: [1, 16],
 		profondeur: [.4, 1.5],
@@ -7956,10 +7962,12 @@
 			profondeur: optional(e.texProf, SOL_PROF[motif], ...SOL_BOUNDS.profondeur)
 		};
 	}
-	function noteSol(ctx, sol) {
+	var BORDS_SOL = /* @__PURE__ */ new WeakMap();
+	function noteSol(ctx, sol, bord) {
 		const c = ctx.sols;
 		if (!c) return null;
 		const s = sol(), k = s ? c.sols.push(s) : 0;
+		if (s && bord) BORDS_SOL.set(s, bord);
 		return (q) => {
 			c.masque[q] = k;
 		};
@@ -8357,7 +8365,7 @@
 						angle: 0,
 						trace: g.points.flat(),
 						portee: g.half + g.edge
-					}));
+					}), (x, y) => g.half + g.edge / 2 - nearest$1(g.points, x, y).d);
 					if (cutting(e)) applyCut(ctx.hf, ctx.surf, g, e.ruts, optional(e.cutBank, CUT_BANK, ...CUT_BANK_BOUNDS), note);
 					else applyPath(ctx.hf, ctx.surf, g, e.ruts, note);
 					(ctx.roads ??= []).push({
@@ -8813,6 +8821,46 @@
 		}
 		return true;
 	}
+	// src/core/solRepere.ts
+	function repereOnglet(t) {
+		const B = [];
+		let l = 0;
+		for (let q = 0; q + 3 < t.length; q += 2) {
+			const dx = t[q + 2] - t[q], dy = t[q + 3] - t[q + 1], L = Math.hypot(dx, dy);
+			if (L > 0) B.push([
+				t[q],
+				t[q + 1],
+				dx / L,
+				dy / L,
+				L,
+				l
+			]);
+			l += L;
+		}
+		return (x, y) => {
+			let d = Infinity, u = 0, v = 0, avant = 0;
+			B.forEach(([ax, ay, ex, ey, L, s], q) => {
+				const w = (x - ax) * ex + (y - ay) * ey, e = ex * (y - ay) - ey * (x - ax), hors = Math.max(-w, w - L, 0), g = Math.hypot(hors, e);
+				if (g > d + 1e-6 || g > d - 1e-6 && Math.abs(e) <= Math.abs(v)) return;
+				d = g;
+				u = s + w;
+				v = e;
+				avant = Math.max(q === 0 ? -w : 0, q === B.length - 1 ? w - L : 0, 0);
+			});
+			return {
+				u,
+				v,
+				avant
+			};
+		};
+	}
+	function bordOnglet(t, demi) {
+		const f = repereOnglet(t);
+		return (x, y) => {
+			const r = f(x, y);
+			return demi - Math.max(Math.abs(r.v), r.avant);
+		};
+	}
 	var KERB_MIN = 1.6;
 	var SAMPLE$2 = 3;
 	var street = {
@@ -9013,9 +9061,10 @@
 			x: 0,
 			y: 0,
 			angle: 0,
-			trace: t.pts.flat(),
-			portee: 2 * top
-		}));
+			trace: (e.straight ? e.ctrl : t.pts).flat(),
+			portee: 2 * top,
+			...e.straight ? { onglet: true } : {}
+		}), e.straight ? bordOnglet(e.ctrl.flat(), half) : (x, y) => half - frameOf$2(t, x, y).d);
 		dist.forEach((d, q) => {
 			if (d >= R) return;
 			const L = levelAt(t, level, along.get(q));
@@ -10616,7 +10665,7 @@
 		return out;
 	}
 	var TRACE_PAS = .125;
-	var MARGE$2 = .5;
+	var MARGE$3 = .5;
 	var BOUT = 4;
 	var ss = (a, b, x) => {
 		const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -10640,7 +10689,7 @@
 		return m;
 	}
 	function calcule$1(type) {
-		const { largeur, pas } = TRACE_COTES[type], l = largeur / 2, demi = l + MARGE$2, nx = 64 / TRACE_PAS, ny = Math.round(2 * demi / TRACE_PAS) + 1;
+		const { largeur, pas } = TRACE_COTES[type], l = largeur / 2, demi = l + MARGE$3, nx = 64 / TRACE_PAS, ny = Math.round(2 * demi / TRACE_PAS) + 1;
 		const px = new Float32Array(nx * ny), n = (s, a, maille, g) => {
 			const p = Math.round(64 / maille);
 			return bruit(s * p / 64, a / maille, g, p);
@@ -10839,6 +10888,111 @@
 			dernier: () => dernier
 		});
 	}
+	// src/core/virage.ts
+	var BOMBE = 6;
+	var unit = (a, b) => {
+		const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+		return l > 1e-9 ? [
+			(b[0] - a[0]) / l,
+			(b[1] - a[1]) / l,
+			l
+		] : [
+			1,
+			0,
+			0
+		];
+	};
+	var angle = (a, b) => Math.abs(Math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]));
+	function essai(C, R, ferme) {
+		const n = C.length, S = [], de = [], fautes = /* @__PURE__ */ new Set();
+		for (let k = 0; k < n; k++) {
+			if (!ferme && (k === 0 || k === n - 1)) {
+				S.push(C[k]);
+				de.push(k);
+				continue;
+			}
+			const A = C[(k + n - 1) % n], B = C[k], D = C[(k + 1) % n], a = unit(A, B), b = unit(B, D), th = angle(a, b);
+			if (!a[2] || !b[2]) {
+				fautes.add(k);
+				continue;
+			}
+			if (th < .001) {
+				S.push(B);
+				de.push(k);
+				continue;
+			}
+			const m = unit([0, 0], [a[0] + b[0], a[1] + b[1]]), T = Math.PI - th < .001 ? [-a[1], a[0]] : [m[0], m[1]], court = Math.min(a[2], b[2]);
+			let w = Math.max(R * Math.tan(th / 4), Math.min(.3 * court, BOMBE / Math.sin(th / 2)));
+			for (let q = 0; q < 12; q++) {
+				const P = [B[0] - w * T[0], B[1] - w * T[1]], Q = [B[0] + w * T[0], B[1] + w * T[1]];
+				const v = R * Math.max(Math.tan(angle(unit(A, P), T) / 2), Math.tan(angle(T, unit(Q, D)) / 2));
+				if (v <= w) break;
+				w = v * 1.001;
+				if (w > 2 * R || w > .8 * court) break;
+			}
+			if (w > 2 * R || w > .8 * court) {
+				fautes.add(k);
+				continue;
+			}
+			S.push([B[0] - w * T[0], B[1] - w * T[1]], [B[0] + w * T[0], B[1] + w * T[1]]);
+			de.push(k, k);
+		}
+		if (fautes.size) return { fautes };
+		const N = S.length, bout = (k) => !ferme && (k === 0 || k === N - 1), at = (k) => S[(k + N) % N];
+		const tan = S.map((p, k) => bout(k) ? 0 : Math.tan(angle(unit(at(k - 1), p), unit(p, at(k + 1))) / 2));
+		const t = tan.map(() => Infinity);
+		for (let k = 0; k < (ferme ? N : N - 1); k++) {
+			const j = (k + 1) % N, libre = unit(S[k], S[j])[2] - R * (tan[k] + tan[j]);
+			if (libre < -1e-6 || tan[k] > 20 || tan[j] > 20) {
+				fautes.add(de[k]).add(de[j]);
+				continue;
+			}
+			t[k] = Math.min(t[k], R * tan[k] + Math.max(0, libre) / 2);
+			t[j] = Math.min(t[j], R * tan[j] + Math.max(0, libre) / 2);
+		}
+		return fautes.size ? { fautes } : {
+			S,
+			r: t.map((v, k) => tan[k] > 1e-6 ? Math.max(R, v / tan[k]) : 0)
+		};
+	}
+	function ligneRayon(ctrl, R, pas, ferme = false) {
+		let C = ctrl.filter((p, k) => !k || Math.hypot(p[0] - ctrl[k - 1][0], p[1] - ctrl[k - 1][1]) > 1e-6).map((p) => [p[0], p[1]]);
+		if (ferme && C.length > 1 && Math.hypot(C[0][0] - C[C.length - 1][0], C[0][1] - C[C.length - 1][1]) < 1e-6) C.pop();
+		const n = C.length;
+		if (n < 2) return ctrl.map((p) => [p[0], p[1]]);
+		if (n === 2 && !ferme) return samplePolyline(C, pas);
+		let e = essai(C, R, ferme);
+		for (let tour = 0; "fautes" in e && tour < 2e4; tour++) {
+			const F = e.fautes;
+			if (ferme && C.reduce((l, p, k) => l + Math.hypot(p[0] - C[(k + 1) % n][0], p[1] - C[(k + 1) % n][1]), 0) < 2 * Math.PI * R) break;
+			C = C.map((p, k) => {
+				if (!ferme && (k === 0 || k === n - 1)) return p;
+				const a = (k + n - 1) % n, b = (k + 1) % n, f = F.has(k) ? .06 : F.has(a) || F.has(b) ? .03 : 0;
+				return [p[0] + f * ((C[a][0] + C[b][0]) / 2 - p[0]), p[1] + f * ((C[a][1] + C[b][1]) / 2 - p[1])];
+			});
+			e = essai(C, R, ferme);
+		}
+		if ("fautes" in e) {
+			if (!ferme) return samplePolyline([C[0], C[n - 1]], pas);
+			const [x, y] = [0, 1].map((i) => C.reduce((s, p) => s + p[i], 0) / n), m = Math.ceil(2 * Math.PI * R / pas);
+			return Array.from({ length: m + 1 }, (_, k) => [x + R * Math.cos(2 * Math.PI * (k % m) / m), y + R * Math.sin(2 * Math.PI * (k % m) / m)]);
+		}
+		const { S, r } = e, N = S.length, P = ferme ? [] : [S[0]];
+		for (let k = ferme ? 0 : 1; k < (ferme ? N : N - 1); k++) {
+			const B = S[k], a = unit(S[(k + N - 1) % N], B), b = unit(B, S[(k + 1) % N]), th = angle(a, b);
+			if (!r[k] || th < 1e-6) {
+				P.push(B);
+				continue;
+			}
+			const t = r[k] * Math.tan(th / 2), sens = Math.sign(a[0] * b[1] - a[1] * b[0]) || 1, x = B[0] - t * a[0], y = B[1] - t * a[1], m = Math.max(2, Math.ceil(r[k] * th / pas));
+			for (let q = 0; q <= m; q++) {
+				const h = th * q / m, s = r[k] * Math.sin(h), c = sens * r[k] * (1 - Math.cos(h));
+				P.push([x + s * a[0] - c * a[1], y + s * a[1] + c * a[0]]);
+			}
+		}
+		P.push(ferme ? [P[0][0], P[0][1]] : S[N - 1]);
+		return samplePolyline(P.filter((p, k) => !k || k === P.length - 1 || Math.hypot(p[0] - P[k - 1][0], p[1] - P[k - 1][1]) > 1e-6), pas);
+	}
 	// src/core/operators/traces.ts
 	var PAS = 1.5;
 	var FERME = 3;
@@ -10846,8 +11000,18 @@
 	var SORTIE = 12;
 	var typeTrace = (e) => TYPES_TRACE[Math.round(e.genre)] ?? "charrette";
 	var cote = (e, k) => optional(e[k], TRACE_COTES[typeTrace(e)][k], TRACE_BOUNDS[k][0], TRACE_BOUNDS[k][1]);
+	var rayon = (e) => optional(e.rayon, TRACE_RAYON[typeTrace(e)], ...TRACE_BOUNDS.rayon);
 	var boucle = (c) => c.length >= 4 && Math.hypot(c[0][0] - c[c.length - 1][0], c[0][1] - c[c.length - 1][1]) < FERME;
-	var axe = (e, pas) => boucle(e.ctrl) ? sampleCurve([...e.ctrl.slice(0, -1), e.ctrl[0]], pas, true) : sampleCurve(e.ctrl, pas);
+	var lignes = /* @__PURE__ */ new WeakMap();
+	function axe(e, pas) {
+		let m = lignes.get(e), P = m?.get(pas);
+		if (!m) lignes.set(e, m = /* @__PURE__ */ new Map());
+		if (!P) {
+			const f = boucle(e.ctrl);
+			m.set(pas, P = ligneRayon(f ? e.ctrl.slice(0, -1) : e.ctrl, rayon(e), pas, f));
+		}
+		return P;
+	}
 	function traceDe(e, table) {
 		if (e.ctrl.length < 2) return null;
 		const P = axe(e, PAS);
@@ -10892,12 +11056,20 @@
 			unit: "mm",
 			bounds: TRACE_BOUNDS.profondeur,
 			def: (e) => cote(e, "profondeur")
+		},
+		{
+			key: "rayon",
+			label: "Rayon de virage",
+			unit: "mm",
+			bounds: TRACE_BOUNDS.rayon,
+			def: rayon,
+			expert: true
 		}
 	];
 	var traces$1 = {
 		kind: "traces",
 		label: "Traces de roues",
-		version: 1,
+		version: 2,
 		line: true,
 		create: (id, seed, x, y) => ({
 			kind: "traces",
@@ -10914,7 +11086,7 @@
 				label: "Type de trace",
 				type: "choice",
 				choices: TYPES_TRACE.map((t) => TRACE_NOMS[t]),
-				set: ({ voie: _v, largeur: _l, profondeur: _p, ...e }, v) => ({
+				set: ({ voie: _v, largeur: _l, profondeur: _p, rayon: _r, ...e }, v) => ({
 					...e,
 					genre: v
 				})
@@ -10935,7 +11107,8 @@
 			for (const k of [
 				"voie",
 				"largeur",
-				"profondeur"
+				"profondeur",
+				"rayon"
 			]) readOptional(raw, out, k, TRACE_BOUNDS[k][0], TRACE_BOUNDS[k][1]);
 			return true;
 		},
@@ -10947,10 +11120,10 @@
 		move: lineMove,
 		handles: lineHandles,
 		drag: lineDrag,
-		outline: (e) => boucle(e.ctrl) ? {
-			closed: true,
+		outline: (e) => ({
+			closed: boucle(e.ctrl),
 			points: axe(e, 3)
-		} : lineOutline(e),
+		}),
 		stages: []
 	};
 	// src/core/solTable.ts
@@ -10960,11 +11133,11 @@
 		SURFACE.caillou,
 		SURFACE.ballast
 	]);
-	var MARGE$1 = 1;
-	var faits = /* @__PURE__ */ new WeakMap();
+	var MARGE$2 = 1;
+	var faits$1 = /* @__PURE__ */ new WeakMap();
 	function solsDe(t) {
-		let f = faits.get(t);
-		if (!f) faits.set(t, f = { v: calcule(t) });
+		let f = faits$1.get(t);
+		if (!f) faits$1.set(t, f = { v: calcule(t) });
 		return f.v;
 	}
 	function calcule(t) {
@@ -11001,19 +11174,19 @@
 		};
 		for (const e0 of wallsOf(L.elements)) {
 			if (e0.ctrl.length < 2) continue;
-			const e = clampWall(e0), w = wallTrack(e), p = pillarsOn(e, w.len), pw = pillarWidth(e), R = Math.max(e.thickness, p.start || p.end ? pw : 0) / 2 + (e.terracePillar?.out ?? 0) + MARGE$1;
+			const e = clampWall(e0), w = wallTrack(e), p = pillarsOn(e, w.len), pw = pillarWidth(e), R = Math.max(e.thickness, p.start || p.end ? pw : 0) / 2 + (e.terracePillar?.out ?? 0) + MARGE$2;
 			const [x0, x1, y0, y1] = w.box;
 			vide(x0 - R, y0 - R, x1 + R, y1 + R, (x, y) => {
 				const f = frameOf$2(w, x, y);
-				return f.d <= R && (w.loop || f.over <= MARGE$1);
+				return f.d <= R && (w.loop || f.over <= MARGE$2);
 			});
 		}
 		for (const e of L.elements) {
 			if (e.kind !== "decor") continue;
 			const d = e;
 			if (!anchored(d) && !estAccessoire(d)) continue;
-			const R = Math.max(anchored(d) ? shieldExtent(d, step) : 0, rayonPied(d)) + MARGE$1, coins = !d.round && !isBridge(d);
-			vide(d.x - R, d.y - R, d.x + R, d.y + R, (x, y) => footSdf(d, x, y) <= MARGE$1 || coins && rectSdf(d, x, y) <= MARGE$1 || anchored(d) && shieldWeight(d, x, y, step) > 0);
+			const R = Math.max(anchored(d) ? shieldExtent(d, step) : 0, rayonPied(d)) + MARGE$2, coins = !d.round && !isBridge(d);
+			vide(d.x - R, d.y - R, d.x + R, d.y + R, (x, y) => footSdf(d, x, y) <= MARGE$2 || coins && rectSdf(d, x, y) <= MARGE$2 || anchored(d) && shieldWeight(d, x, y, step) < 1);
 		}
 		const reste = textures && M.some((v) => v > 0);
 		if (!reste && !X) return null;
@@ -11166,6 +11339,7 @@
 					angle: s.angle,
 					...s.trace ? { trace: s.trace } : {},
 					...s.pente === true ? { pente: true } : {},
+					...s.onglet === true ? { onglet: true } : {},
 					...fini(s.portee) && s.portee > 0 ? { portee: s.portee } : {}
 				});
 			}
@@ -21073,7 +21247,9 @@
 		"Tourne le motif dans son contour, en degrés.": "Rotates the pattern inside its outline, in degrees.",
 		"charrette, pneus ou chenilles": "cart, tyres or tank",
 		"Cliquer les points de la trace, sur l’herbe, un chemin ou une rue ; double-clic ou Entrée pour finir": "Click the points of the track, on grass, a path or a street; double-click or Enter to finish",
-		"Charrette : deux sillons fins et irréguliers. Pneus : des crampons en chevrons. Chenilles : une barrette par maillon. Changer de type remet l’écartement, la largeur et la profondeur de ce type. Sur des pavés ou des dalles, une trace se lit mal : les joints la coupent.": "Cart: two thin, uneven grooves. Tyres: chevron lugs. Tank: one bar per link. Changing the type resets the gauge, width and depth to that type. On cobblestones or flagstones a track is hard to read: the joints break it up.",
+		"Rayon de virage": "Turning radius",
+		"Aucun virage n’est plus court que ce rayon, mesuré au milieu de la trace (10 à 200 mm). Au départ : pneus 60 mm, charrette 40 mm, chenilles 40 mm. Des points trop rapprochés pour lui sont adoucis : la trace passe à côté, et la carte le dit.": "No bend is tighter than this radius, measured along the middle of the track (10 to 200 mm). Starting values: tyres 60 mm, cart 40 mm, tank tracks 40 mm. Points too close together for it are smoothed out: the track passes beside them, and the card says so.",
+		"Charrette : deux sillons fins et irréguliers. Pneus : des crampons en chevrons. Chenilles : une barrette par maillon. Changer de type remet l’écartement, la largeur, la profondeur et le rayon de virage de ce type. Sur des pavés ou des dalles, une trace se lit mal : les joints la coupent.": "Cart: two thin, uneven grooves. Tyres: chevron lugs. Tank: one bar per link. Changing the type resets the gauge, width, depth and turning radius to that type. On cobblestones or flagstones a track is hard to read: the joints break it up.",
 		"Distance entre les deux roues, d’axe en axe (8 à 80 mm). Plus elle est grande, plus les virages doivent être larges.": "Distance between the two wheels, centre to centre (8 to 80 mm). The larger it is, the wider the bends must be.",
 		"Largeur d’une roue ou d’une chenille (1 à 16 mm). Les crampons grandissent avec elle.": "Width of one wheel or tank track (1 to 16 mm). The lugs grow with it.",
 		"Creux de la trace (0,4 à 1,5 mm). Rien ne dépasse du sol, pour la stabilité des socles. Il diminue de lui-même au-dessus d’un aimant ou d’un sol trop mince, et disparaît sur une pente de plus de 45° environ.": "Depth of the track (0.4 to 1.5 mm). Nothing sticks out of the ground, so bases stay stable. It gets shallower by itself above a magnet or thin ground, and vanishes on slopes over about 45°.",
@@ -21105,6 +21281,8 @@
 		"Gros blocs fissurés": "Large cracked blocks",
 		"Hauteur du centre": "Centre height",
 		"Couvrir la paroi": "Cover the face",
+		"Retirer toute la couverture": "Remove the whole covering",
+		"Retire d’un coup tous les tampons que « Couvrir la paroi » a ajoutés ici, même ceux retouchés depuis. Le tampon de départ, posé à la main, reste.": "Removes at once every stamp that “Cover the face” added here, even those edited since. The starting stamp, placed by hand, stays.",
 		"Ajoute les tampons qu’il faut pour couvrir toute cette paroi, avec le motif, la taille et la profondeur de celui-ci. Les voisins sont variés pour ne pas se répéter.": "Adds the stamps needed to cover this whole face, with the pattern, size and depth of this one. Neighbours are varied so they do not repeat.",
 		"Miroir": "Mirror",
 		"Blocs : une paroi cassée en gros blocs, fissures droites. Couches obliques : des bancs inclinés. Colonnes : de hautes lames verticales. Strates : des bancs à plat, cassés. Éclats : des feuillets en biais, déchiquetés. Gros blocs fissurés : de larges faces planes, arêtes vives. Tous viennent de vraies falaises.": "Blocks: a face broken into large blocks, straight cracks. Slanted beds: tilted layers. Columns: tall upright blades. Strata: flat, broken beds. Shards: slanted, jagged flakes. Large cracked blocks: wide flat faces, sharp edges. All come from real cliffs.",
@@ -22076,6 +22254,7 @@
 		[/^(\d+) tampons ajoutés, le plus possible en une fois : paroi couverte à (\d+) %\. Un tampon plus large couvre davantage\.$/, (m) => `${m[1]} stamps added, the most possible at once: face ${m[2]}% covered. A wider stamp covers more.`],
 		[/^1 tampon ajouté : paroi couverte à (\d+) %\. Ctrl\+Z le retire\.$/, (m) => `1 stamp added: face ${m[1]}% covered. Ctrl+Z removes it.`],
 		[/^(\d+) tampons ajoutés : paroi couverte à (\d+) %\. Ctrl\+Z les retire d’un coup\.$/, (m) => `${m[1]} stamps added: face ${m[2]}% covered. Ctrl+Z removes them all at once.`],
+		[/^(\d+) tampons? de la couverture retirés?( ; le tampon de départ reste)?\. Ctrl\+Z (?:le|les) remet(?: d’un coup)?\.$/, (m) => `${m[1]} covering stamp${m[1] === "1" ? "" : "s"} removed${m[2] ? "; the starting stamp stays" : ""}. Ctrl+Z puts ${m[1] === "1" ? "it back" : "them all back at once"}.`],
 		[/^case sans voisin$/, () => "cell with no neighbour"],
 		[/^bords plats contre ses voisins$/, () => "flat edges against its neighbours"],
 		[new RegExp(`^bord libre raccordé à ${FW}$`), (m) => `free edge joined to ${fitWho(m[1], m[2])}`],
@@ -22306,6 +22485,7 @@
 		[/^Hauteur : (-?[\d,]+) mm$/, (m) => `Height: ${n(m[1])} mm`],
 		[/^Profondeur : (-?[\d,]+) mm$/, (m) => `Depth: ${n(m[1])} mm`],
 		[/^Le lit passe ([\d,]+) mm sous le terrain près du point (\d+) : l’eau ne remonte jamais, elle va du point 1 au point (\d+) et y taille une gorge\.$/, (m) => `The bed runs ${n(m[1])} mm below the ground near point ${m[2]}: water never flows uphill, it goes from point 1 to point ${m[3]} and cuts a gorge there.`],
+		[/^Points trop rapprochés pour un rayon de virage de (\d+) mm : la trace passe à côté du point n° ([\d, ]+)\. Écarter les points ou réduire le rayon \(réglage Expert\)\.$/, (m) => `Points too close together for a ${m[1]} mm turning radius: the track passes beside point no. ${m[2]}. Move the points apart or reduce the radius (Expert setting).`],
 		[/^Virage trop serré pour cet écartement près du point n° ([\d, ]+) : la roue intérieure y coupe au plus court\. Écarter les points ou réduire l’écartement\.$/, (m) => `Bend too tight for this gauge near point no. ${m[1]}: the inner wheel cuts it short there. Move the points apart or reduce the gauge.`],
 		[/^Pente en long de ([\d,]+)° entre les points (\d+) et (\d+), au-delà de ([\d,]+)°(?: \((\d+) tronçons\))? : écarter ces points ou rapprocher leurs altitudes\.$/, (m) => `Grade of ${n(m[1])}° between points ${m[2]} and ${m[3]}, steeper than ${n(m[4])}°${m[5] ? ` (${m[5]} sections)` : ""}: move these points apart or bring their heights closer.`],
 		[/^Angle : (-?\d+)°$/, (m) => `Angle: ${m[1]}°`],
@@ -25609,7 +25789,7 @@
 		}), note = noteSol(ctx, () => sol && {
 			...sol,
 			pente: true
-		});
+		}, (x, y) => -contourSd(s, x, y, 20));
 		forBox(hf, s.box.x0, s.box.x1, s.box.y0, s.box.y1, (q, x, y) => {
 			if (GARDE.has(surf[q]) || contourSd(s, x, y, 1) >= 0) return;
 			const i = q % nx, j = (q - i) / nx, a = i > 0 ? 1 : 0, b = i < nx - 1 ? 1 : 0, c = j > 0 ? 1 : 0, d = j < ny - 1 ? 1 : 0;
@@ -25820,7 +26000,7 @@
 			x: b.x,
 			y: b.y,
 			angle: e.form === 1 ? 0 : e.angle
-		}));
+		}), (x, y) => -border - sdf(x, y));
 		forBox(ctx.hf, b.x - R, b.x + R, b.y - R, b.y + R, (q, x, y) => {
 			const sd = sdf(x, y);
 			if (sd >= skirt) return;
@@ -26342,12 +26522,13 @@
 		const noeud = (i, j) => {
 			const q = hf.idx(i, j);
 			if (N[q] >= 0) return N[q];
+			if (surface[q] === 255) return N[q] = 0;
 			const a = ci(i - d), b = ci(i + d), e = cj(j - d), f = cj(j + d);
 			const pente = Math.atan(Math.hypot((hf.get(b, j) - hf.get(a, j)) / ((b - a) * s), (hf.get(i, f) - hf.get(i, e)) / ((f - e) * s))) * 180 / Math.PI;
 			let w = doux((pente - 20) / 12);
 			if (w > 0) {
 				let r = 0, n = 0;
-				for (let v = e; v <= f; v++) for (let u = a; u <= b; u++) {
+				for (let v = e; v <= f; v++) for (let u = a; u <= b; u++) if (surface[hf.idx(u, v)] !== 255) {
 					n++;
 					if (paroi(u, v)) r++;
 				}
@@ -26396,9 +26577,13 @@
 			const x = borne((bi * s + w * ex) / s, [0, hf.nx - 1.001]), y = borne((bj * s + w * ey) / s, [0, hf.ny - 1.001]), i = Math.floor(x), j = Math.floor(y), p = x - i, q = y - j;
 			return (hf.get(i, j) * (1 - p) + hf.get(i + 1, j) * p) * (1 - q) + (hf.get(i, j + 1) * (1 - p) + hf.get(i + 1, j + 1) * p) * q;
 		};
+		const mur = (w) => {
+			const i = Math.round((bi * s + w * ex) / s), j = Math.round((bj * s + w * ey) / s);
+			return i >= 0 && j >= 0 && i < hf.nx && j < hf.ny && surface[hf.idx(i, j)] === 255;
+		};
 		const pied = Math.tan(32 * Math.PI / 180), pas = s / 2, longe = (sens) => {
 			let w = 0;
-			while (Math.abs(w) < 60 && (h(w) - h(w + sens * pas)) * sens >= pied * pas) w += sens * pas;
+			while (Math.abs(w) < 60 && !mur(w + sens * pas) && (h(w) - h(w + sens * pas)) * sens >= pied * pas) w += sens * pas;
 			return w;
 		};
 		const haut = longe(-1), bas = longe(1), z = borne(e.z, [h(bas), h(haut)]);
@@ -26500,6 +26685,10 @@
 				type: "bool"
 			}
 		],
+		read: (raw, out) => {
+			if (Number.isInteger(raw.couverture) && raw.couverture > 0) out.couverture = raw.couverture;
+			return true;
+		},
 		help: () => "Glisser le tampon le long de la paroi, tirer la poignée pour l’élargir. Deux tampons qui se croisent se fondent.",
 		hit: (e, x, y, z) => {
 			const [u, w] = repere(e, x, y), dz = z === void 0 ? 0 : (z - e.z) / hauteurRoche({
@@ -26576,7 +26765,7 @@
 	function polySd(P, x, y) {
 		const n = P.length;
 		if (n < PETIT) return polySdBrut(P, x, y);
-		const { K, D, cx, cy: cyc } = segCandidats(segIndex(P, true), x, y), p = [x, y], r = Math.hypot(x - cx, y - cyc) + MARGE$3;
+		const { K, D, cx, cy: cyc } = segCandidats(segIndex(P, true), x, y), p = [x, y], r = Math.hypot(x - cx, y - cyc) + MARGE$4;
 		let d = Infinity;
 		for (let q = 0; q < K.length && D[q] - r <= d; q++) {
 			const i = K[q];
@@ -30695,6 +30884,58 @@
 		return L;
 	}
 	var presentCodes = (a) => FINISH_LIST.filter((f) => a.total[f.code] >= .05).map((f) => f.code);
+	// src/core/rocheMurs.ts
+	var MARGE$1 = .8;
+	var faits = /* @__PURE__ */ new WeakMap();
+	function surfaceRoche(hf, surface, els) {
+		if (!els?.length) return surface;
+		const f = faits.get(surface);
+		if (f?.els === els && f.nx === hf.nx) return f.v;
+		const { nx, ny, step } = hf;
+		let v = surface;
+		const garde = (x0, y0, x1, y1, dedans) => {
+			const i0 = Math.max(0, Math.floor(x0 / step)), i1 = Math.min(nx - 1, Math.ceil(x1 / step)), j0 = Math.max(0, Math.floor(y0 / step)), j1 = Math.min(ny - 1, Math.ceil(y1 / step));
+			for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (dedans(i * step, j * step)) {
+				if (v === surface) v = Uint8Array.from(surface);
+				v[j * nx + i] = 255;
+			}
+		};
+		for (const e0 of wallsOf(els)) {
+			if (e0.ctrl.length < 2) continue;
+			const e = clampWall(e0), w = wallTrack(e), p = pillarsOn(e, w.len), R = Math.max(e.thickness, p.start || p.end ? pillarWidth(e) : 0) / 2 + MARGE$1;
+			const [x0, x1, y0, y1] = w.box;
+			garde(x0 - R, y0 - R, x1 + R, y1 + R, (x, y) => {
+				const q = frameOf$2(w, x, y);
+				return q.d <= R && (w.loop || q.over <= MARGE$1);
+			});
+		}
+		for (const e of els) {
+			if (e.kind !== "decor") continue;
+			const d = e;
+			if (!anchored(d) && !estAccessoire(d)) continue;
+			const R = rayonPied(d) + MARGE$1, coins = !d.round && !isBridge(d);
+			garde(d.x - R, d.y - R, d.x + R, d.y + R, (x, y) => footSdf(d, x, y) <= MARGE$1 || coins && rectSdf(d, x, y) <= MARGE$1);
+		}
+		faits.set(surface, {
+			els,
+			nx,
+			v
+		});
+		return v;
+	}
+	function rochesTable(t) {
+		const L = t.landscape;
+		if (!L?.elements.some((e) => e.kind === "rocheReelle")) return {
+			roches: [],
+			perdus: 0,
+			parois: null
+		};
+		const parois = surfaceRoche(t.height, L.surface, L.elements);
+		return {
+			...rochesDe(L.elements, t.height, parois),
+			parois
+		};
+	}
 	// src/core/carteRice.ts
 	function lireRice(m) {
 		const b = depuisBase64(m.rice), px = new Uint8Array(m.nx * m.ny);
@@ -31252,6 +31493,13 @@
 			const dx = x - s.x, dy = y - s.y;
 			return [dx * ca + dy * sa, dy * ca - dx * sa];
 		};
+		if (s.onglet) {
+			const f = repereOnglet(t);
+			return (x, y) => {
+				const { u, v } = f(x, y);
+				return [u * ca + v * sa, v * ca - u * sa];
+			};
+		}
 		const l = [0];
 		for (let q = 2; q < t.length; q += 2) l.push(l[l.length - 1] + Math.hypot(t[q] - t[q - 2], t[q + 1] - t[q - 1]));
 		const fin = t.length / 2 - 2, P = s.portee ?? Infinity, brins = [];
@@ -32299,7 +32547,7 @@
 		return hf;
 	}
 	function tileSource(t, o = {}) {
-		const h = socketField(t), roches = rochesDe(t.landscape?.elements, t.height, t.landscape?.surface).roches, sols = solsDe(t);
+		const h = socketField(t), { roches, parois } = rochesTable(t), sols = solsDe(t);
 		return {
 			cfg: t.cfg,
 			nx: h.nx,
@@ -32312,7 +32560,10 @@
 			pockets: o.pockets,
 			walls: tableWalls(t.landscape?.elements),
 			surface: o.rock || o.strata || roches.length ? t.landscape?.surface ?? null : null,
-			...roches.length ? { roches } : {},
+			...roches.length ? {
+				roches,
+				...parois && parois !== t.landscape?.surface ? { parois } : {}
+			} : {},
 			...sols ? { sols } : {},
 			...t.sockets?.length ? { sockets: t.sockets } : {},
 			...t.accessoires?.length ? { accessoires: t.accessoires } : {}
@@ -32371,7 +32622,10 @@
 		}
 		if (roches.length) {
 			o.say?.("roche réelle");
-			const r = rocheTile(mesh, t, tx, ty, roches, o.pockets);
+			const r = rocheTile(mesh, src.parois ? {
+				...t,
+				landscape: { surface: src.parois }
+			} : t, tx, ty, roches, o.pockets);
 			if (r) {
 				roche = {
 					triangles: r.triangles,
@@ -37493,7 +37747,7 @@
 		const otherEstimates = estimateTable(t.height, t.cfg, t.cfg.estimate.printProfile === "leger" ? "standard" : "leger");
 		const pt = tiles[0];
 		const rails = railNotice(t.landscape?.elements ?? [], t.landscape?.surface, t.height.step, t.landscape?.rails) ?? void 0;
-		const posees = rochesDe(t.landscape?.elements, t.height, t.landscape?.surface);
+		const posees = rochesTable(t);
 		const rocheNotice = posees.roches.length || posees.perdus ? {
 			posees: posees.roches.length,
 			perdus: posees.perdus,
@@ -37889,7 +38143,10 @@
 	}
 	function rochesVue(vue, cfg, els, geste) {
 		if (!vue.surface || !els?.some((e) => e.kind === "rocheReelle")) return null;
-		const g = affine(vue, geste ? MAILLE_GESTE : MAILLE$1);
+		const a = affine(vue, geste ? MAILLE_GESTE : MAILLE$1), g = {
+			...a,
+			surface: surfaceRoche(a, a.surface, els)
+		};
 		const { roches } = rochesDe(els, new Heightfield(g.nx, g.ny, g.step, g.heights), g.surface), out = [], T = cfg.tileSize;
 		for (let ty = 0; ty < cfg.tilesY; ty++) for (let tx = 0; tx < cfg.tilesX; tx++) {
 			const la = roches.filter((r) => {
@@ -38381,8 +38638,8 @@
 	// src/view/solVue.ts
 	var TRACE_VUE = .25;
 	var TRACE_GESTE = .5;
-	function dalle$1(s, M, nx, step, i0, j0, n, tx, ty, dehors, vers) {
-		const N = n * n, src = (q) => vers ? vers[q] : (j0 + Math.floor(q / n)) * nx + i0 + q % n, out = [], vus = /* @__PURE__ */ new Set();
+	function dalle$1(fin, s, M, nx, step, i0, j0, n, tx, ty, dehors, vers) {
+		const ny = M.length / nx, N = n * n, src = (q) => vers ? vers[q] : (j0 + Math.floor(q / n)) * nx + i0 + q % n, out = [], vus = /* @__PURE__ */ new Set();
 		for (let q = 0; q < N; q++) {
 			const k = M[src(q)];
 			if (k) vus.add(k);
@@ -38409,8 +38666,7 @@
 				}
 			}
 			if (!ix.length) continue;
-			const S = n - 1;
-			const place = repereSol(o, vers ? [
+			const S = n - 1, boite = vers ? [
 				0,
 				0,
 				S * step,
@@ -38420,23 +38676,95 @@
 				j0 * step,
 				(i0 + S) * step,
 				(j0 + S) * step
-			]), uv = new Float32Array(2 * N);
+			];
+			const place = repereSol(o, boite), uv = new Float32Array(2 * N);
 			for (let q = 0; q < N; q++) if (lu[q]) {
 				const g = src(q), [u, v] = place(g % nx * step, Math.floor(g / nx) * step);
 				uv[2 * q] = u / mm;
 				uv[2 * q + 1] = -v / mm;
 			}
-			out.push({
+			const f = BORDS_SOL.get(o), bord = new Float32Array(N), LOIN = 2 * step;
+			const seul = (g) => {
+				const i = g % nx, j = (g - i) / nx;
+				for (let y = Math.max(0, j - 1); y <= Math.min(ny - 1, j + 1); y++) for (let x = Math.max(0, i - 1); x <= Math.min(nx - 1, i + 1); x++) if (M[y * nx + x] !== k) return true;
+				return false;
+			};
+			for (let q = 0; q < N; q++) if (lu[q]) {
+				const g = src(q), dedans = M[g] === k;
+				if (dedans && !seul(g)) {
+					bord[q] = LOIN;
+					continue;
+				}
+				const d = f ? f(g % nx * step, Math.floor(g / nx) * step) : 0;
+				bord[q] = dedans ? Math.min(LOIN, d > 0 ? d : f ? .01 : step / 2) : Math.max(-LOIN, d < 0 ? d : -step / 2);
+			}
+			const saute = (t) => t.some((p, a) => {
+				const q = t[(a + 1) % 3], g = src(p), h = src(q);
+				return Math.hypot(uv[2 * p] - uv[2 * q], uv[2 * p + 1] - uv[2 * q + 1]) * mm > SAUT * step * Math.hypot(g % nx - h % nx, Math.floor(g / nx) - Math.floor(h / nx));
+			});
+			const net = [], sauts = [];
+			for (let a = 0; a < ix.length; a += 3) {
+				const t = [
+					ix[a],
+					ix[a + 1],
+					ix[a + 2]
+				];
+				(o.trace && saute(t) ? sauts : net).push(...t);
+			}
+			if (net.length) out.push({
 				tx,
 				ty,
 				motif: o.motif,
 				profondeur: o.profondeur,
 				uv,
 				part,
-				indices: Uint32Array.from(ix)
+				bord,
+				indices: Uint32Array.from(net)
+			});
+			if (sauts.length) out.push({
+				tx,
+				ty,
+				motif: o.motif,
+				profondeur: o.profondeur,
+				part: part.slice(),
+				indices: Uint32Array.from(sauts),
+				...carteSauts(fin, o, sauts, bord, n, step, vers ? 0 : i0, vers ? 0 : j0, boite, src, nx)
 			});
 		}
 		return out;
+	}
+	var SAUT = 1.4;
+	function carteSauts(fin, o, ix, bord, n1, s, i0, j0, boite, src, nx) {
+		const c = n1 - 1, F = Math.max(1, Math.ceil(s / fin - 1e-9)), n = c * F + 1, px = new Uint8Array(n * n).fill(255), relief = reliefSol(o, boite), uv = new Float32Array(2 * n1 * n1), W = new Float32Array(n1 * n1), cases = /* @__PURE__ */ new Set();
+		for (let q = 0; q < n1 * n1; q++) {
+			const g = src(q), i = g % nx - i0, j = Math.floor(g / nx) - j0;
+			uv[2 * q] = (i * F + .5) / n;
+			uv[2 * q + 1] = (j * F + .5) / n;
+			W[j * n1 + i] = bord[q];
+		}
+		for (let a = 0; a < ix.length; a += 3) {
+			const P = [
+				0,
+				1,
+				2
+			].map((e) => src(ix[a + e])), i = Math.min(...P.map((g) => g % nx)) - i0, j = Math.min(...P.map((g) => Math.floor(g / nx))) - j0;
+			for (let y = Math.max(0, j - 1); y <= Math.min(c - 1, j + 1); y++) for (let x = Math.max(0, i - 1); x <= Math.min(c - 1, i + 1); x++) cases.add(y * c + x);
+		}
+		for (const k of cases) {
+			const i = k % c, j = (k - i) / c, a = j * n1 + i;
+			for (let y = 0; y <= F; y++) for (let x = 0; x <= F; x++) {
+				const u = x / F, v = y / F, w = Math.min(1, (W[a] * (1 - u) + W[a + 1] * u) * (1 - v) + (W[a + n1] * (1 - u) + W[a + n1 + 1] * u) * v);
+				if (w > 0) px[(j * F + y) * n + i * F + x] = Math.round(255 * (1 - Math.min(1, w * relief((i0 + i + u) * s, (j0 + j + v) * s) / o.profondeur)));
+			}
+		}
+		return {
+			carte: {
+				n,
+				px
+			},
+			uv,
+			bord: new Float32Array(n1 * n1).fill(1)
+		};
 	}
 	var brutCle = "";
 	var bruts = /* @__PURE__ */ new Map();
@@ -38526,7 +38854,7 @@
 		const s = g.factor === 1 ? solsDe(t) : null, c = g.cellsPerTile, out = [];
 		if (!s) return null;
 		const dehors = cfg.piece ? pieceField(cfg.piece.footprint, g.nx, g.ny, g.step) : null;
-		for (let ty = 0; ty < cfg.tilesY; ty++) for (let tx = 0; tx < cfg.tilesX; tx++) out.push(...dalle$1(s.sols, s.masque, g.nx, g.step, tx * c, ty * c, c + 1, tx, ty, dehors), ...traces(geste ? TRACE_GESTE : TRACE_VUE, s.traces, t.height, tx * c, ty * c, c, tx, ty, dehors));
+		for (let ty = 0; ty < cfg.tilesY; ty++) for (let tx = 0; tx < cfg.tilesX; tx++) out.push(...dalle$1(geste ? TRACE_GESTE : TRACE_VUE, s.sols, s.masque, g.nx, g.step, tx * c, ty * c, c + 1, tx, ty, dehors), ...traces(geste ? TRACE_GESTE : TRACE_VUE, s.traces, t.height, tx * c, ty * c, c, tx, ty, dehors));
 		return out.length ? out : null;
 	}
 	function solsVueKit(comp, cache, step, g) {
@@ -38536,7 +38864,7 @@
 			if (!cell || !t || !s || g.factor !== 1) return;
 			const vers = rotateCells(Float32Array.from({ length: n * n }, (_, q) => q), n, cell.rot);
 			const tx = k % comp.conf.cols, ty = Math.floor(k / comp.conf.cols);
-			out.push(...dalle$1(s.sols, s.masque, n, g.step, 0, 0, n, tx, ty, null, vers), ...traces(TRACE_VUE, s.traces, t.height, 0, 0, n - 1, tx, ty, null, vers));
+			out.push(...dalle$1(TRACE_VUE, s.sols, s.masque, n, g.step, 0, 0, n, tx, ty, null, vers), ...traces(TRACE_VUE, s.traces, t.height, 0, 0, n - 1, tx, ty, null, vers));
 		});
 		return out.length ? out : null;
 	}
@@ -42285,7 +42613,7 @@
 		};
 		progress(total - 1, total, "Compression…");
 		const when = p.when ?? /* @__PURE__ */ new Date();
-		const posees = groups.map((g) => cache.get(modules.find((x) => x.id === g.module)).table).map((t) => rochesDe(t.landscape?.elements, t.height, t.landscape?.surface));
+		const posees = groups.map((g) => cache.get(modules.find((x) => x.id === g.module)).table).map((t) => rochesTable(t));
 		const roche = posees.some((r) => r.roches.length || r.perdus) ? {
 			posees: posees.reduce((s, r) => s + r.roches.length, 0),
 			perdus: posees.reduce((s, r) => s + r.perdus, 0),
@@ -44954,7 +45282,9 @@
 	];
 	var SANS_MIROIR = MOTIFS_ROCHE.indexOf("eclats");
 	var A_PLAT = MOTIFS_ROCHE.indexOf("strates");
-	function couvrirParoi(hf, surface, modele, els) {
+	var couvertureDe = (e) => e.couverture ?? e.id;
+	function couvrirParoi(hf, sol, modele, els) {
+		const surface = sol && surfaceRoche(hf, sol, els);
 		const depart = calerRoche(hf, surface, modele);
 		if (!surface || !depart) return null;
 		const s = hf.step, poids = poidsParoi(hf, surface), L = Math.max(1, Math.round(LIEN / s));
@@ -45039,6 +45369,7 @@
 					...forme,
 					id: ++id,
 					seed: id,
+					couverture: couvertureDe(modele),
 					x: r.x,
 					y: r.y,
 					z: Math.round(r.z * 2) / 2,
@@ -45305,6 +45636,19 @@
 			],
 			frame: (v, w, h) => rocheImage({ largeur: 42 }, w, h, v)
 		},
+		retirer: {
+			values: [
+				12,
+				12,
+				12,
+				12,
+				0,
+				0,
+				0,
+				0
+			],
+			frame: (v, w, h) => rocheImage({ largeur: 42 }, w, h, v)
+		},
 		motif: roche([
 			0,
 			1,
@@ -45475,6 +45819,14 @@
 		voie: trace(lin$4(12, 44), (v) => ({ voie: v })),
 		largeur: trace(lin$4(2, 12), (v) => ({ largeur: v })),
 		profondeur: trace(lin$4(.4, 1.5), (v) => ({ profondeur: v })),
+		rayon: trace(lin$4(10, 60), (v) => ({
+			type: "charrette",
+			ligne: ligneRayon([
+				[24, -10],
+				[24, 58],
+				[100, 58]
+			], v, 1.5).flat()
+		})),
 		usure: trace(lin$4(0, .9), (v) => ({ usure: v }))
 	};
 	function gabarit(e, parDalle, w, h) {
@@ -50543,7 +50895,7 @@ ${tete}${m.feuilles.map((f) => `<div class="p">${f.svg}</div>`).join("\n")}
 					plancher: t.landscape?.plancher
 				};
 				const transfer = [preview.heights.buffer, base.buffer];
-				for (const s of sols ?? []) transfer.push(s.uv.buffer, s.part.buffer, s.indices.buffer, ...s.carte ? [s.carte.px.buffer] : []);
+				for (const s of sols ?? []) transfer.push(s.uv.buffer, s.part.buffer, s.indices.buffer, ...s.bord ? [s.bord.buffer] : [], ...s.carte ? [s.carte.px.buffer] : []);
 				for (const m of motifs) transfer.push(m.px.buffer);
 				if (preview.surface) transfer.push(preview.surface.buffer);
 				if (preview.water) transfer.push(preview.water.buffer);
@@ -64669,7 +65021,9 @@ var EN$1 = {
 	"Tourne le motif dans son contour, en degrés.": "Rotates the pattern inside its outline, in degrees.",
 	"charrette, pneus ou chenilles": "cart, tyres or tank",
 	"Cliquer les points de la trace, sur l’herbe, un chemin ou une rue ; double-clic ou Entrée pour finir": "Click the points of the track, on grass, a path or a street; double-click or Enter to finish",
-	"Charrette : deux sillons fins et irréguliers. Pneus : des crampons en chevrons. Chenilles : une barrette par maillon. Changer de type remet l’écartement, la largeur et la profondeur de ce type. Sur des pavés ou des dalles, une trace se lit mal : les joints la coupent.": "Cart: two thin, uneven grooves. Tyres: chevron lugs. Tank: one bar per link. Changing the type resets the gauge, width and depth to that type. On cobblestones or flagstones a track is hard to read: the joints break it up.",
+	"Rayon de virage": "Turning radius",
+	"Aucun virage n’est plus court que ce rayon, mesuré au milieu de la trace (10 à 200 mm). Au départ : pneus 60 mm, charrette 40 mm, chenilles 40 mm. Des points trop rapprochés pour lui sont adoucis : la trace passe à côté, et la carte le dit.": "No bend is tighter than this radius, measured along the middle of the track (10 to 200 mm). Starting values: tyres 60 mm, cart 40 mm, tank tracks 40 mm. Points too close together for it are smoothed out: the track passes beside them, and the card says so.",
+	"Charrette : deux sillons fins et irréguliers. Pneus : des crampons en chevrons. Chenilles : une barrette par maillon. Changer de type remet l’écartement, la largeur, la profondeur et le rayon de virage de ce type. Sur des pavés ou des dalles, une trace se lit mal : les joints la coupent.": "Cart: two thin, uneven grooves. Tyres: chevron lugs. Tank: one bar per link. Changing the type resets the gauge, width, depth and turning radius to that type. On cobblestones or flagstones a track is hard to read: the joints break it up.",
 	"Distance entre les deux roues, d’axe en axe (8 à 80 mm). Plus elle est grande, plus les virages doivent être larges.": "Distance between the two wheels, centre to centre (8 to 80 mm). The larger it is, the wider the bends must be.",
 	"Largeur d’une roue ou d’une chenille (1 à 16 mm). Les crampons grandissent avec elle.": "Width of one wheel or tank track (1 to 16 mm). The lugs grow with it.",
 	"Creux de la trace (0,4 à 1,5 mm). Rien ne dépasse du sol, pour la stabilité des socles. Il diminue de lui-même au-dessus d’un aimant ou d’un sol trop mince, et disparaît sur une pente de plus de 45° environ.": "Depth of the track (0.4 to 1.5 mm). Nothing sticks out of the ground, so bases stay stable. It gets shallower by itself above a magnet or thin ground, and vanishes on slopes over about 45°.",
@@ -64701,6 +65055,8 @@ var EN$1 = {
 	"Gros blocs fissurés": "Large cracked blocks",
 	"Hauteur du centre": "Centre height",
 	"Couvrir la paroi": "Cover the face",
+	"Retirer toute la couverture": "Remove the whole covering",
+	"Retire d’un coup tous les tampons que « Couvrir la paroi » a ajoutés ici, même ceux retouchés depuis. Le tampon de départ, posé à la main, reste.": "Removes at once every stamp that “Cover the face” added here, even those edited since. The starting stamp, placed by hand, stays.",
 	"Ajoute les tampons qu’il faut pour couvrir toute cette paroi, avec le motif, la taille et la profondeur de celui-ci. Les voisins sont variés pour ne pas se répéter.": "Adds the stamps needed to cover this whole face, with the pattern, size and depth of this one. Neighbours are varied so they do not repeat.",
 	"Miroir": "Mirror",
 	"Blocs : une paroi cassée en gros blocs, fissures droites. Couches obliques : des bancs inclinés. Colonnes : de hautes lames verticales. Strates : des bancs à plat, cassés. Éclats : des feuillets en biais, déchiquetés. Gros blocs fissurés : de larges faces planes, arêtes vives. Tous viennent de vraies falaises.": "Blocks: a face broken into large blocks, straight cracks. Slanted beds: tilted layers. Columns: tall upright blades. Strata: flat, broken beds. Shards: slanted, jagged flakes. Large cracked blocks: wide flat faces, sharp edges. All come from real cliffs.",
@@ -65672,6 +66028,7 @@ var FIT_RULES = [
 	[/^(\d+) tampons ajoutés, le plus possible en une fois : paroi couverte à (\d+) %\. Un tampon plus large couvre davantage\.$/, (m) => `${m[1]} stamps added, the most possible at once: face ${m[2]}% covered. A wider stamp covers more.`],
 	[/^1 tampon ajouté : paroi couverte à (\d+) %\. Ctrl\+Z le retire\.$/, (m) => `1 stamp added: face ${m[1]}% covered. Ctrl+Z removes it.`],
 	[/^(\d+) tampons ajoutés : paroi couverte à (\d+) %\. Ctrl\+Z les retire d’un coup\.$/, (m) => `${m[1]} stamps added: face ${m[2]}% covered. Ctrl+Z removes them all at once.`],
+	[/^(\d+) tampons? de la couverture retirés?( ; le tampon de départ reste)?\. Ctrl\+Z (?:le|les) remet(?: d’un coup)?\.$/, (m) => `${m[1]} covering stamp${m[1] === "1" ? "" : "s"} removed${m[2] ? "; the starting stamp stays" : ""}. Ctrl+Z puts ${m[1] === "1" ? "it back" : "them all back at once"}.`],
 	[/^case sans voisin$/, () => "cell with no neighbour"],
 	[/^bords plats contre ses voisins$/, () => "flat edges against its neighbours"],
 	[new RegExp(`^bord libre raccordé à ${FW}$`), (m) => `free edge joined to ${fitWho(m[1], m[2])}`],
@@ -65902,6 +66259,7 @@ var EN_PATTERNS = [
 	[/^Hauteur : (-?[\d,]+) mm$/, (m) => `Height: ${n(m[1])} mm`],
 	[/^Profondeur : (-?[\d,]+) mm$/, (m) => `Depth: ${n(m[1])} mm`],
 	[/^Le lit passe ([\d,]+) mm sous le terrain près du point (\d+) : l’eau ne remonte jamais, elle va du point 1 au point (\d+) et y taille une gorge\.$/, (m) => `The bed runs ${n(m[1])} mm below the ground near point ${m[2]}: water never flows uphill, it goes from point 1 to point ${m[3]} and cuts a gorge there.`],
+	[/^Points trop rapprochés pour un rayon de virage de (\d+) mm : la trace passe à côté du point n° ([\d, ]+)\. Écarter les points ou réduire le rayon \(réglage Expert\)\.$/, (m) => `Points too close together for a ${m[1]} mm turning radius: the track passes beside point no. ${m[2]}. Move the points apart or reduce the radius (Expert setting).`],
 	[/^Virage trop serré pour cet écartement près du point n° ([\d, ]+) : la roue intérieure y coupe au plus court\. Écarter les points ou réduire l’écartement\.$/, (m) => `Bend too tight for this gauge near point no. ${m[1]}: the inner wheel cuts it short there. Move the points apart or reduce the gauge.`],
 	[/^Pente en long de ([\d,]+)° entre les points (\d+) et (\d+), au-delà de ([\d,]+)°(?: \((\d+) tronçons\))? : écarter ces points ou rapprocher leurs altitudes\.$/, (m) => `Grade of ${n(m[1])}° between points ${m[2]} and ${m[3]}, steeper than ${n(m[4])}°${m[5] ? ` (${m[5]} sections)` : ""}: move these points apart or bring their heights closer.`],
 	[/^Angle : (-?\d+)°$/, (m) => `Angle: ${m[1]}°`],
@@ -67265,7 +67623,7 @@ function readPointArray(raw, n, absolute) {
 }
 var LINE_HELP = "Glisser un point pour le déplacer ; double-clic sur le tracé pour ajouter un point ; clic droit pour retirer un point ou d’autres fonctions.";
 // src/core/segIndex.ts
-var MARGE$1 = 1e-6;
+var MARGE$2 = 1e-6;
 var FERME$1 = /* @__PURE__ */ new WeakMap();
 var OUVERT = /* @__PURE__ */ new WeakMap();
 function segIndex(P, ferme) {
@@ -67386,7 +67744,7 @@ function candidats(I, qx, qy) {
 		if (r > 0 && a1 >= 0 && a1 < nbx) for (let b = ba; b <= bb; b++) seau(a1, b);
 		if (a0 <= 0 && a1 >= nbx - 1 && b0 <= 0 && b1 >= nby - 1) break;
 	}
-	const lim = best + 2 * hd + MARGE$1, K = [], D = [];
+	const lim = best + 2 * hd + MARGE$2, K = [], D = [];
 	for (let q = 0; q < m; q++) {
 		const d = td[q];
 		if (d > lim) continue;
@@ -67467,7 +67825,7 @@ function frameOf$2(t, x, y) {
 	};
 	if (last < 32) seg(0, last);
 	else {
-		const { K, D, cx, cy } = segCandidats(segIndex(P, false), x, y), r = Math.hypot(x - cx, y - cy) + MARGE$1;
+		const { K, D, cx, cy } = segCandidats(segIndex(P, false), x, y), r = Math.hypot(x - cx, y - cy) + MARGE$2;
 		for (let q = 0; q < K.length && D[q] - r <= best; q++) {
 			const k = K[q], pa = P[k], pb = P[k + 1], ax = pa[0], ay = pa[1];
 			const ex = pb[0] - ax, ey = pb[1] - ay, el = ex * ex + ey * ey || 1;
@@ -75518,7 +75876,13 @@ var TRACE_COTES = {
 		pas: 2.6
 	}
 };
+var TRACE_RAYON = {
+	charrette: 40,
+	pneus: 60,
+	chenilles: 40
+};
 var TRACE_BOUNDS = {
+	rayon: [10, 200],
 	voie: [8, 80],
 	largeur: [1, 16],
 	profondeur: [.4, 1.5],
@@ -75582,10 +75946,12 @@ function solDe(e, repere) {
 		profondeur: optional(e.texProf, SOL_PROF[motif], ...SOL_BOUNDS.profondeur)
 	};
 }
-function noteSol(ctx, sol) {
+var BORDS_SOL = /* @__PURE__ */ new WeakMap();
+function noteSol(ctx, sol, bord) {
 	const c = ctx.sols;
 	if (!c) return null;
 	const s = sol(), k = s ? c.sols.push(s) : 0;
+	if (s && bord) BORDS_SOL.set(s, bord);
 	return (q) => {
 		c.masque[q] = k;
 	};
@@ -75779,7 +76145,7 @@ var path = {
 					angle: 0,
 					trace: g.points.flat(),
 					portee: g.half + g.edge
-				}));
+				}), (x, y) => g.half + g.edge / 2 - nearest$1(g.points, x, y).d);
 				if (cutting(e)) applyCut(ctx.hf, ctx.surf, g, e.ruts, optional(e.cutBank, CUT_BANK, ...CUT_BANK_BOUNDS), note);
 				else applyPath(ctx.hf, ctx.surf, g, e.ruts, note);
 				(ctx.roads ??= []).push({
@@ -76235,6 +76601,46 @@ function stampSlab(data, surf, nx, ny, step, x, y, a, b, ang, top) {
 	}
 	return true;
 }
+// src/core/solRepere.ts
+function repereOnglet(t) {
+	const B = [];
+	let l = 0;
+	for (let q = 0; q + 3 < t.length; q += 2) {
+		const dx = t[q + 2] - t[q], dy = t[q + 3] - t[q + 1], L = Math.hypot(dx, dy);
+		if (L > 0) B.push([
+			t[q],
+			t[q + 1],
+			dx / L,
+			dy / L,
+			L,
+			l
+		]);
+		l += L;
+	}
+	return (x, y) => {
+		let d = Infinity, u = 0, v = 0, avant = 0;
+		B.forEach(([ax, ay, ex, ey, L, s], q) => {
+			const w = (x - ax) * ex + (y - ay) * ey, e = ex * (y - ay) - ey * (x - ax), hors = Math.max(-w, w - L, 0), g = Math.hypot(hors, e);
+			if (g > d + 1e-6 || g > d - 1e-6 && Math.abs(e) <= Math.abs(v)) return;
+			d = g;
+			u = s + w;
+			v = e;
+			avant = Math.max(q === 0 ? -w : 0, q === B.length - 1 ? w - L : 0, 0);
+		});
+		return {
+			u,
+			v,
+			avant
+		};
+	};
+}
+function bordOnglet(t, demi) {
+	const f = repereOnglet(t);
+	return (x, y) => {
+		const r = f(x, y);
+		return demi - Math.max(Math.abs(r.v), r.avant);
+	};
+}
 var KERB_MIN = 1.6;
 var SAMPLE$1 = 3;
 var street = {
@@ -76435,9 +76841,10 @@ function applyStreet(ctx, e) {
 		x: 0,
 		y: 0,
 		angle: 0,
-		trace: t.pts.flat(),
-		portee: 2 * top
-	}));
+		trace: (e.straight ? e.ctrl : t.pts).flat(),
+		portee: 2 * top,
+		...e.straight ? { onglet: true } : {}
+	}), e.straight ? bordOnglet(e.ctrl.flat(), half) : (x, y) => half - frameOf$2(t, x, y).d);
 	dist.forEach((d, q) => {
 		if (d >= R) return;
 		const L = levelAt$1(t, level, along.get(q));
@@ -79916,7 +80323,7 @@ function applique(ctx, e) {
 	}), note = noteSol(ctx, () => sol && {
 		...sol,
 		pente: true
-	});
+	}, (x, y) => -contourSd(s, x, y, 20));
 	forBox(hf, s.box.x0, s.box.x1, s.box.y0, s.box.y1, (q, x, y) => {
 		if (GARDE.has(surf[q]) || contourSd(s, x, y, 1) >= 0) return;
 		const i = q % nx, j = (q - i) / nx, a = i > 0 ? 1 : 0, b = i < nx - 1 ? 1 : 0, c = j > 0 ? 1 : 0, d = j < ny - 1 ? 1 : 0;
@@ -80127,7 +80534,7 @@ function applySquare(ctx, e) {
 		x: b.x,
 		y: b.y,
 		angle: e.form === 1 ? 0 : e.angle
-	}));
+	}), (x, y) => -border - sdf(x, y));
 	forBox(ctx.hf, b.x - R, b.x + R, b.y - R, b.y + R, (q, x, y) => {
 		const sd = sdf(x, y);
 		if (sd >= skirt) return;
@@ -80649,12 +81056,13 @@ function poidsParoi(hf, surface) {
 	const noeud = (i, j) => {
 		const q = hf.idx(i, j);
 		if (N[q] >= 0) return N[q];
+		if (surface[q] === 255) return N[q] = 0;
 		const a = ci(i - d), b = ci(i + d), e = cj(j - d), f = cj(j + d);
 		const pente = Math.atan(Math.hypot((hf.get(b, j) - hf.get(a, j)) / ((b - a) * s), (hf.get(i, f) - hf.get(i, e)) / ((f - e) * s))) * 180 / Math.PI;
 		let w = doux((pente - 20) / 12);
 		if (w > 0) {
 			let r = 0, n = 0;
-			for (let v = e; v <= f; v++) for (let u = a; u <= b; u++) {
+			for (let v = e; v <= f; v++) for (let u = a; u <= b; u++) if (surface[hf.idx(u, v)] !== 255) {
 				n++;
 				if (paroi(u, v)) r++;
 			}
@@ -80703,9 +81111,13 @@ function calerRoche(hf, surface, e, portee = 15) {
 		const x = borne$3((bi * s + w * ex) / s, [0, hf.nx - 1.001]), y = borne$3((bj * s + w * ey) / s, [0, hf.ny - 1.001]), i = Math.floor(x), j = Math.floor(y), p = x - i, q = y - j;
 		return (hf.get(i, j) * (1 - p) + hf.get(i + 1, j) * p) * (1 - q) + (hf.get(i, j + 1) * (1 - p) + hf.get(i + 1, j + 1) * p) * q;
 	};
+	const mur = (w) => {
+		const i = Math.round((bi * s + w * ex) / s), j = Math.round((bj * s + w * ey) / s);
+		return i >= 0 && j >= 0 && i < hf.nx && j < hf.ny && surface[hf.idx(i, j)] === 255;
+	};
 	const pied = Math.tan(32 * Math.PI / 180), pas = s / 2, longe = (sens) => {
 		let w = 0;
-		while (Math.abs(w) < 60 && (h(w) - h(w + sens * pas)) * sens >= pied * pas) w += sens * pas;
+		while (Math.abs(w) < 60 && !mur(w + sens * pas) && (h(w) - h(w + sens * pas)) * sens >= pied * pas) w += sens * pas;
 		return w;
 	};
 	const haut = longe(-1), bas = longe(1), z = borne$3(e.z, [h(bas), h(haut)]);
@@ -80794,6 +81206,10 @@ var rocheReelle = {
 			type: "bool"
 		}
 	],
+	read: (raw, out) => {
+		if (Number.isInteger(raw.couverture) && raw.couverture > 0) out.couverture = raw.couverture;
+		return true;
+	},
 	help: () => "Glisser le tampon le long de la paroi, tirer la poignée pour l’élargir. Deux tampons qui se croisent se fondent.",
 	hit: (e, x, y, z) => {
 		const [u, w] = repere(e, x, y), dz = z === void 0 ? 0 : (z - e.z) / hauteurRoche({
@@ -80870,7 +81286,7 @@ function rangees(P) {
 function polySd(P, x, y) {
 	const n = P.length;
 	if (n < PETIT) return polySdBrut(P, x, y);
-	const { K, D, cx, cy: cyc } = segCandidats(segIndex(P, true), x, y), p = [x, y], r = Math.hypot(x - cx, y - cyc) + MARGE$1;
+	const { K, D, cx, cy: cyc } = segCandidats(segIndex(P, true), x, y), p = [x, y], r = Math.hypot(x - cx, y - cyc) + MARGE$2;
 	let d = Infinity;
 	for (let q = 0; q < K.length && D[q] - r <= d; q++) {
 		const i = K[q];
@@ -83277,6 +83693,111 @@ function rouesDe(t) {
 		serres
 	};
 }
+// src/core/virage.ts
+var BOMBE = 6;
+var unit = (a, b) => {
+	const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+	return l > 1e-9 ? [
+		(b[0] - a[0]) / l,
+		(b[1] - a[1]) / l,
+		l
+	] : [
+		1,
+		0,
+		0
+	];
+};
+var angle = (a, b) => Math.abs(Math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]));
+function essai(C, R, ferme) {
+	const n = C.length, S = [], de = [], fautes = /* @__PURE__ */ new Set();
+	for (let k = 0; k < n; k++) {
+		if (!ferme && (k === 0 || k === n - 1)) {
+			S.push(C[k]);
+			de.push(k);
+			continue;
+		}
+		const A = C[(k + n - 1) % n], B = C[k], D = C[(k + 1) % n], a = unit(A, B), b = unit(B, D), th = angle(a, b);
+		if (!a[2] || !b[2]) {
+			fautes.add(k);
+			continue;
+		}
+		if (th < .001) {
+			S.push(B);
+			de.push(k);
+			continue;
+		}
+		const m = unit([0, 0], [a[0] + b[0], a[1] + b[1]]), T = Math.PI - th < .001 ? [-a[1], a[0]] : [m[0], m[1]], court = Math.min(a[2], b[2]);
+		let w = Math.max(R * Math.tan(th / 4), Math.min(.3 * court, BOMBE / Math.sin(th / 2)));
+		for (let q = 0; q < 12; q++) {
+			const P = [B[0] - w * T[0], B[1] - w * T[1]], Q = [B[0] + w * T[0], B[1] + w * T[1]];
+			const v = R * Math.max(Math.tan(angle(unit(A, P), T) / 2), Math.tan(angle(T, unit(Q, D)) / 2));
+			if (v <= w) break;
+			w = v * 1.001;
+			if (w > 2 * R || w > .8 * court) break;
+		}
+		if (w > 2 * R || w > .8 * court) {
+			fautes.add(k);
+			continue;
+		}
+		S.push([B[0] - w * T[0], B[1] - w * T[1]], [B[0] + w * T[0], B[1] + w * T[1]]);
+		de.push(k, k);
+	}
+	if (fautes.size) return { fautes };
+	const N = S.length, bout = (k) => !ferme && (k === 0 || k === N - 1), at = (k) => S[(k + N) % N];
+	const tan = S.map((p, k) => bout(k) ? 0 : Math.tan(angle(unit(at(k - 1), p), unit(p, at(k + 1))) / 2));
+	const t = tan.map(() => Infinity);
+	for (let k = 0; k < (ferme ? N : N - 1); k++) {
+		const j = (k + 1) % N, libre = unit(S[k], S[j])[2] - R * (tan[k] + tan[j]);
+		if (libre < -1e-6 || tan[k] > 20 || tan[j] > 20) {
+			fautes.add(de[k]).add(de[j]);
+			continue;
+		}
+		t[k] = Math.min(t[k], R * tan[k] + Math.max(0, libre) / 2);
+		t[j] = Math.min(t[j], R * tan[j] + Math.max(0, libre) / 2);
+	}
+	return fautes.size ? { fautes } : {
+		S,
+		r: t.map((v, k) => tan[k] > 1e-6 ? Math.max(R, v / tan[k]) : 0)
+	};
+}
+function ligneRayon(ctrl, R, pas, ferme = false) {
+	let C = ctrl.filter((p, k) => !k || Math.hypot(p[0] - ctrl[k - 1][0], p[1] - ctrl[k - 1][1]) > 1e-6).map((p) => [p[0], p[1]]);
+	if (ferme && C.length > 1 && Math.hypot(C[0][0] - C[C.length - 1][0], C[0][1] - C[C.length - 1][1]) < 1e-6) C.pop();
+	const n = C.length;
+	if (n < 2) return ctrl.map((p) => [p[0], p[1]]);
+	if (n === 2 && !ferme) return samplePolyline(C, pas);
+	let e = essai(C, R, ferme);
+	for (let tour = 0; "fautes" in e && tour < 2e4; tour++) {
+		const F = e.fautes;
+		if (ferme && C.reduce((l, p, k) => l + Math.hypot(p[0] - C[(k + 1) % n][0], p[1] - C[(k + 1) % n][1]), 0) < 2 * Math.PI * R) break;
+		C = C.map((p, k) => {
+			if (!ferme && (k === 0 || k === n - 1)) return p;
+			const a = (k + n - 1) % n, b = (k + 1) % n, f = F.has(k) ? .06 : F.has(a) || F.has(b) ? .03 : 0;
+			return [p[0] + f * ((C[a][0] + C[b][0]) / 2 - p[0]), p[1] + f * ((C[a][1] + C[b][1]) / 2 - p[1])];
+		});
+		e = essai(C, R, ferme);
+	}
+	if ("fautes" in e) {
+		if (!ferme) return samplePolyline([C[0], C[n - 1]], pas);
+		const [x, y] = [0, 1].map((i) => C.reduce((s, p) => s + p[i], 0) / n), m = Math.ceil(2 * Math.PI * R / pas);
+		return Array.from({ length: m + 1 }, (_, k) => [x + R * Math.cos(2 * Math.PI * (k % m) / m), y + R * Math.sin(2 * Math.PI * (k % m) / m)]);
+	}
+	const { S, r } = e, N = S.length, P = ferme ? [] : [S[0]];
+	for (let k = ferme ? 0 : 1; k < (ferme ? N : N - 1); k++) {
+		const B = S[k], a = unit(S[(k + N - 1) % N], B), b = unit(B, S[(k + 1) % N]), th = angle(a, b);
+		if (!r[k] || th < 1e-6) {
+			P.push(B);
+			continue;
+		}
+		const t = r[k] * Math.tan(th / 2), sens = Math.sign(a[0] * b[1] - a[1] * b[0]) || 1, x = B[0] - t * a[0], y = B[1] - t * a[1], m = Math.max(2, Math.ceil(r[k] * th / pas));
+		for (let q = 0; q <= m; q++) {
+			const h = th * q / m, s = r[k] * Math.sin(h), c = sens * r[k] * (1 - Math.cos(h));
+			P.push([x + s * a[0] - c * a[1], y + s * a[1] + c * a[0]]);
+		}
+	}
+	P.push(ferme ? [P[0][0], P[0][1]] : S[N - 1]);
+	return samplePolyline(P.filter((p, k) => !k || k === P.length - 1 || Math.hypot(p[0] - P[k - 1][0], p[1] - P[k - 1][1]) > 1e-6), pas);
+}
 // src/core/operators/traces.ts
 var PAS$1 = 1.5;
 var FERME = 3;
@@ -83284,8 +83805,18 @@ var BORD$1 = 4;
 var SORTIE = 12;
 var typeTrace = (e) => TYPES_TRACE[Math.round(e.genre)] ?? "charrette";
 var cote$1 = (e, k) => optional(e[k], TRACE_COTES[typeTrace(e)][k], TRACE_BOUNDS[k][0], TRACE_BOUNDS[k][1]);
+var rayon = (e) => optional(e.rayon, TRACE_RAYON[typeTrace(e)], ...TRACE_BOUNDS.rayon);
 var boucle = (c) => c.length >= 4 && Math.hypot(c[0][0] - c[c.length - 1][0], c[0][1] - c[c.length - 1][1]) < FERME;
-var axe = (e, pas) => boucle(e.ctrl) ? sampleCurve([...e.ctrl.slice(0, -1), e.ctrl[0]], pas, true) : sampleCurve(e.ctrl, pas);
+var lignes = /* @__PURE__ */ new WeakMap();
+function axe(e, pas) {
+	let m = lignes.get(e), P = m?.get(pas);
+	if (!m) lignes.set(e, m = /* @__PURE__ */ new Map());
+	if (!P) {
+		const f = boucle(e.ctrl);
+		m.set(pas, P = ligneRayon(f ? e.ctrl.slice(0, -1) : e.ctrl, rayon(e), pas, f));
+	}
+	return P;
+}
 function traceDe(e, table) {
 	if (e.ctrl.length < 2) return null;
 	const P = axe(e, PAS$1);
@@ -83309,9 +83840,14 @@ function traceDe(e, table) {
 		graine: e.seed
 	};
 }
+var A_COTE = 2;
 function traceNote(e) {
 	const t = traceDe(e), s = t ? rouesDe(t).serres : [];
-	if (!s.length) return null;
+	if (!s.length) {
+		if (!t) return null;
+		const P = axe(e, PAS$1), loin = e.ctrl.flatMap(([x, y], k) => distToPolyline(P, x, y) > A_COTE ? [k + 1] : []);
+		return loin.length ? `Points trop rapprochés pour un rayon de virage de ${Math.round(rayon(e))} mm : la trace passe à côté du point n° ${loin.join(", ")}. Écarter les points ou réduire le rayon (réglage Expert).` : null;
+	}
 	const pres = s.map(([x, y]) => e.ctrl.reduce((b, p, k) => Math.hypot(p[0] - x, p[1] - y) < Math.hypot(e.ctrl[b][0] - x, e.ctrl[b][1] - y) ? k : b, 0) + 1);
 	return `Virage trop serré pour cet écartement près du point n° ${[...new Set(pres)].sort((a, b) => a - b).join(", ")} : la roue intérieure y coupe au plus court. Écarter les points ou réduire l’écartement.`;
 }
@@ -83336,12 +83872,20 @@ var cotes = [
 		unit: "mm",
 		bounds: TRACE_BOUNDS.profondeur,
 		def: (e) => cote$1(e, "profondeur")
+	},
+	{
+		key: "rayon",
+		label: "Rayon de virage",
+		unit: "mm",
+		bounds: TRACE_BOUNDS.rayon,
+		def: rayon,
+		expert: true
 	}
 ];
 var traces = {
 	kind: "traces",
 	label: "Traces de roues",
-	version: 1,
+	version: 2,
 	line: true,
 	create: (id, seed, x, y) => ({
 		kind: "traces",
@@ -83358,7 +83902,7 @@ var traces = {
 			label: "Type de trace",
 			type: "choice",
 			choices: TYPES_TRACE.map((t) => TRACE_NOMS[t]),
-			set: ({ voie: _v, largeur: _l, profondeur: _p, ...e }, v) => ({
+			set: ({ voie: _v, largeur: _l, profondeur: _p, rayon: _r, ...e }, v) => ({
 				...e,
 				genre: v
 			})
@@ -83379,7 +83923,8 @@ var traces = {
 		for (const k of [
 			"voie",
 			"largeur",
-			"profondeur"
+			"profondeur",
+			"rayon"
 		]) readOptional(raw, out, k, TRACE_BOUNDS[k][0], TRACE_BOUNDS[k][1]);
 		return true;
 	},
@@ -83391,10 +83936,10 @@ var traces = {
 	move: lineMove,
 	handles: lineHandles,
 	drag: lineDrag,
-	outline: (e) => boucle(e.ctrl) ? {
-		closed: true,
+	outline: (e) => ({
+		closed: boucle(e.ctrl),
 		points: axe(e, 3)
-	} : lineOutline(e),
+	}),
 	stages: []
 };
 // src/core/operators/valley.ts
@@ -87100,11 +87645,11 @@ var SANS_TRACE = /* @__PURE__ */ new Set([
 	SURFACE.caillou,
 	SURFACE.ballast
 ]);
-var MARGE = 1;
-var faits = /* @__PURE__ */ new WeakMap();
+var MARGE$1 = 1;
+var faits$1 = /* @__PURE__ */ new WeakMap();
 function solsDe(t) {
-	let f = faits.get(t);
-	if (!f) faits.set(t, f = { v: calcule(t) });
+	let f = faits$1.get(t);
+	if (!f) faits$1.set(t, f = { v: calcule(t) });
 	return f.v;
 }
 function calcule(t) {
@@ -87141,19 +87686,19 @@ function calcule(t) {
 	};
 	for (const e0 of wallsOf(L.elements)) {
 		if (e0.ctrl.length < 2) continue;
-		const e = clampWall(e0), w = wallTrack(e), p = pillarsOn(e, w.len), pw = pillarWidth(e), R = Math.max(e.thickness, p.start || p.end ? pw : 0) / 2 + (e.terracePillar?.out ?? 0) + MARGE;
+		const e = clampWall(e0), w = wallTrack(e), p = pillarsOn(e, w.len), pw = pillarWidth(e), R = Math.max(e.thickness, p.start || p.end ? pw : 0) / 2 + (e.terracePillar?.out ?? 0) + MARGE$1;
 		const [x0, x1, y0, y1] = w.box;
 		vide(x0 - R, y0 - R, x1 + R, y1 + R, (x, y) => {
 			const f = frameOf$2(w, x, y);
-			return f.d <= R && (w.loop || f.over <= MARGE);
+			return f.d <= R && (w.loop || f.over <= MARGE$1);
 		});
 	}
 	for (const e of L.elements) {
 		if (e.kind !== "decor") continue;
 		const d = e;
 		if (!anchored(d) && !estAccessoire(d)) continue;
-		const R = Math.max(anchored(d) ? shieldExtent(d, step) : 0, rayonPied(d)) + MARGE, coins = !d.round && !isBridge(d);
-		vide(d.x - R, d.y - R, d.x + R, d.y + R, (x, y) => footSdf(d, x, y) <= MARGE || coins && rectSdf(d, x, y) <= MARGE || anchored(d) && shieldWeight(d, x, y, step) > 0);
+		const R = Math.max(anchored(d) ? shieldExtent(d, step) : 0, rayonPied(d)) + MARGE$1, coins = !d.round && !isBridge(d);
+		vide(d.x - R, d.y - R, d.x + R, d.y + R, (x, y) => footSdf(d, x, y) <= MARGE$1 || coins && rectSdf(d, x, y) <= MARGE$1 || anchored(d) && shieldWeight(d, x, y, step) < 1);
 	}
 	const reste = textures && M.some((v) => v > 0);
 	if (!reste && !X) return null;
@@ -87306,6 +87851,7 @@ function decodeSols(raw, len) {
 				angle: s.angle,
 				...s.trace ? { trace: s.trace } : {},
 				...s.pente === true ? { pente: true } : {},
+				...s.onglet === true ? { onglet: true } : {},
 				...fini(s.portee) && s.portee > 0 ? { portee: s.portee } : {}
 			});
 		}
@@ -94080,6 +94626,45 @@ function PieceMakeSection({ cfg, setCfg, name, checks, mesures, disabled, export
 		extra
 	] });
 }
+// src/core/rocheMurs.ts
+var MARGE = .8;
+var faits = /* @__PURE__ */ new WeakMap();
+function surfaceRoche(hf, surface, els) {
+	if (!els?.length) return surface;
+	const f = faits.get(surface);
+	if (f?.els === els && f.nx === hf.nx) return f.v;
+	const { nx, ny, step } = hf;
+	let v = surface;
+	const garde = (x0, y0, x1, y1, dedans) => {
+		const i0 = Math.max(0, Math.floor(x0 / step)), i1 = Math.min(nx - 1, Math.ceil(x1 / step)), j0 = Math.max(0, Math.floor(y0 / step)), j1 = Math.min(ny - 1, Math.ceil(y1 / step));
+		for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (dedans(i * step, j * step)) {
+			if (v === surface) v = Uint8Array.from(surface);
+			v[j * nx + i] = 255;
+		}
+	};
+	for (const e0 of wallsOf(els)) {
+		if (e0.ctrl.length < 2) continue;
+		const e = clampWall(e0), w = wallTrack(e), p = pillarsOn(e, w.len), R = Math.max(e.thickness, p.start || p.end ? pillarWidth(e) : 0) / 2 + MARGE;
+		const [x0, x1, y0, y1] = w.box;
+		garde(x0 - R, y0 - R, x1 + R, y1 + R, (x, y) => {
+			const q = frameOf$2(w, x, y);
+			return q.d <= R && (w.loop || q.over <= MARGE);
+		});
+	}
+	for (const e of els) {
+		if (e.kind !== "decor") continue;
+		const d = e;
+		if (!anchored(d) && !estAccessoire(d)) continue;
+		const R = rayonPied(d) + MARGE, coins = !d.round && !isBridge(d);
+		garde(d.x - R, d.y - R, d.x + R, d.y + R, (x, y) => footSdf(d, x, y) <= MARGE || coins && rectSdf(d, x, y) <= MARGE);
+	}
+	faits.set(surface, {
+		els,
+		nx,
+		v
+	});
+	return v;
+}
 [40, 50].map((d) => Math.tan(d * Math.PI / 180));
 // src/core/rockTexture.ts
 var ROCK_DEFAULT = {
@@ -94680,7 +95265,7 @@ function accessEdgeNote(cfg, e) {
 }
 // src/core/version.ts
 var APP_VERSION = "0.1.0";
-var APP_COMMIT = "99bbb9d";
+var APP_COMMIT = "44cc45d";
 var APP_DATE = "2026-12-25";
 var APP_STAGE = "bêta";
 var APP_STAGE_EN = "beta";
@@ -96988,39 +97573,6 @@ function usePieceBand(cfg, elements, sculpt) {
 	]);
 	return band;
 }
-// src/ui/RocheNote.tsx
-var ROCHE_HORS_PAROI = "Roche réelle : cliquer sur une paroi de roche raide (falaise, rocher, rebord de plateau).";
-var grilleApercu = (g) => new Heightfield(g.nx, g.ny, g.step, g.heights);
-var calerSurApercu = (e, g, portee) => calerRoche(grilleApercu(g), g.surface, e, portee);
-function direCouverture(c) {
-	if (!c) return ROCHE_HORS_PAROI;
-	const part = Math.floor(c.part * 100), n = c.ajouts.length;
-	if (!n) return `Paroi déjà couverte à ${part} % : aucun tampon ajouté.`;
-	if (c.plafond) return `${n} tampons ajoutés, le plus possible en une fois : paroi couverte à ${part} %. Un tampon plus large couvre davantage.`;
-	return n === 1 ? `1 tampon ajouté : paroi couverte à ${part} %. Ctrl+Z le retire.` : `${n} tampons ajoutés : paroi couverte à ${part} %. Ctrl+Z les retire d’un coup.`;
-}
-function RocheNote({ el, preview, onCouvrir }) {
-	if (el.kind !== "rocheReelle" || !preview) return null;
-	if (!calerSurApercu(el, preview)) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-		className: "warn",
-		role: "status",
-		"data-testid": "roche-perdue",
-		children: "Aucune paroi de roche raide à moins de 15 mm : ce tampon ne taille rien. Le glisser sur une falaise."
-	});
-	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-		className: "inspector-actions",
-		children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BubbleButton, {
-			className: "action",
-			hint: "Ajoute les tampons qu’il faut pour couvrir toute cette paroi, avec le motif, la taille et la profondeur de celui-ci. Les voisins sont variés pour ne pas se répéter.",
-			illus: {
-				kind: "rocheReelle",
-				field: "couvrir"
-			},
-			onClick: () => onCouvrir(el),
-			children: "Couvrir la paroi"
-		})
-	});
-}
 var RECOUVRE = 7;
 var LIEN = 4;
 var ASSEZ = .985;
@@ -97038,7 +97590,10 @@ var PENCHANTS = [
 ];
 var SANS_MIROIR = MOTIFS_ROCHE.indexOf("eclats");
 var A_PLAT = MOTIFS_ROCHE.indexOf("strates");
-function couvrirParoi(hf, surface, modele, els) {
+var couvertureDe = (e) => e.couverture ?? e.id;
+var tamponsCouverture = (els, e) => els.filter((x) => x.kind === "rocheReelle" && x.couverture === couvertureDe(e)).map((x) => x.id);
+function couvrirParoi(hf, sol, modele, els) {
+	const surface = sol && surfaceRoche(hf, sol, els);
 	const depart = calerRoche(hf, surface, modele);
 	if (!surface || !depart) return null;
 	const s = hf.step, poids = poidsParoi(hf, surface), L = Math.max(1, Math.round(LIEN / s));
@@ -97123,6 +97678,7 @@ function couvrirParoi(hf, surface, modele, els) {
 				...forme,
 				id: ++id,
 				seed: id,
+				couverture: couvertureDe(modele),
 				x: r.x,
 				y: r.y,
 				z: Math.round(r.z * 2) / 2,
@@ -97170,6 +97726,60 @@ function couvrirParoi(hf, surface, modele, els) {
 		part: total ? fait / total : 1,
 		plafond: ajouts.length >= 80 && fait < ASSEZ * total
 	};
+}
+// src/ui/RocheNote.tsx
+var ROCHE_HORS_PAROI = "Roche réelle : cliquer sur une paroi de roche raide (falaise, rocher, rebord de plateau).";
+var grilleApercu = (g) => new Heightfield(g.nx, g.ny, g.step, g.heights);
+var calerSurApercu = (e, g, els, portee) => calerRoche(grilleApercu(g), g.surface && surfaceRoche(g, g.surface, els), e, portee);
+function direCouverture(c) {
+	if (!c) return ROCHE_HORS_PAROI;
+	const part = Math.floor(c.part * 100), n = c.ajouts.length;
+	if (!n) return `Paroi déjà couverte à ${part} % : aucun tampon ajouté.`;
+	if (c.plafond) return `${n} tampons ajoutés, le plus possible en une fois : paroi couverte à ${part} %. Un tampon plus large couvre davantage.`;
+	return n === 1 ? `1 tampon ajouté : paroi couverte à ${part} %. Ctrl+Z le retire.` : `${n} tampons ajoutés : paroi couverte à ${part} %. Ctrl+Z les retire d’un coup.`;
+}
+function direRetrait(n, modele) {
+	const un = n === 1;
+	return `${n} tampon${un ? "" : "s"} de la couverture retiré${un ? "" : "s"}${modele ? " ; le tampon de départ reste" : ""}. Ctrl+Z ${un ? "le remet" : "les remet d’un coup"}.`;
+}
+function RocheNote({ el, elements, preview, onCouvrir, onRetirer }) {
+	if (el.kind !== "rocheReelle") return null;
+	const retirer = tamponsCouverture(elements, el).length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BubbleButton, {
+		className: "action danger",
+		hint: "Retire d’un coup tous les tampons que « Couvrir la paroi » a ajoutés ici, même ceux retouchés depuis. Le tampon de départ, posé à la main, reste.",
+		illus: {
+			kind: "rocheReelle",
+			field: "retirer"
+		},
+		onClick: () => onRetirer(el),
+		children: "Retirer toute la couverture"
+	});
+	if (!preview) return retirer ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		className: "inspector-actions",
+		children: retirer
+	}) : null;
+	if (!calerSurApercu(el, preview, elements)) return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+		className: "warn",
+		role: "status",
+		"data-testid": "roche-perdue",
+		children: "Aucune paroi de roche raide à moins de 15 mm : ce tampon ne taille rien. Le glisser sur une falaise."
+	}), retirer && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		className: "inspector-actions",
+		children: retirer
+	})] });
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "inspector-actions",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(BubbleButton, {
+			className: "action",
+			hint: "Ajoute les tampons qu’il faut pour couvrir toute cette paroi, avec le motif, la taille et la profondeur de celui-ci. Les voisins sont variés pour ne pas se répéter.",
+			illus: {
+				kind: "rocheReelle",
+				field: "couvrir"
+			},
+			onClick: () => onCouvrir(el),
+			children: "Couvrir la paroi"
+		}), retirer]
+	});
 }
 /**
 * @license
@@ -150451,7 +151061,7 @@ function matiere(motif, profondeur, crayon) {
         #endif
       }
       void main() {
-        float w = smoothstep(0.35, 0.9, vPart), h = texture2D(uMotif, vSol).r;
+        float w = clamp(vPart, 0.0, 1.0), h = texture2D(uMotif, vSol).r;
         vec2 dx = dFdx(vSol), dy = dFdy(vSol);
         float gx = (texture2D(uMotif, vSol + dx).r - h) * uProf * w, gy = (texture2D(uMotif, vSol + dy).r - h) * uProf * w;
         vec3 sx = dFdx(vMonde), sy = dFdy(vMonde), n = normalize(cross(sx, sy)), a = cross(sy, n), b = cross(n, sx);
@@ -150487,7 +151097,7 @@ var SolTexture = (0, import_react.memo)(function SolTexture({ sol, dalle, calque
 		const g = new BufferGeometry();
 		g.setAttribute("position", dalle.getAttribute("position"));
 		g.setAttribute("aSol", new BufferAttribute(sol.uv, 2));
-		g.setAttribute("aPart", new BufferAttribute(Float32Array.from(sol.part), 1));
+		g.setAttribute("aPart", new BufferAttribute(sol.bord ?? Float32Array.from(sol.part), 1));
 		g.setIndex(new BufferAttribute(sol.indices, 1));
 		return g;
 	}, [sol, dalle]);
@@ -150505,7 +151115,7 @@ var SolTexture = (0, import_react.memo)(function SolTexture({ sol, dalle, calque
 	]);
 	(0, import_react.useEffect)(() => () => mat.dispose(), [mat]);
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("mesh", {
-		name: sol.carte ? "traces-roues" : "sol-texture",
+		name: !sol.motif ? "traces-roues" : "sol-texture",
 		geometry,
 		material: mat,
 		layers: calque ?? 0,
@@ -170884,10 +171494,11 @@ var HINTS = {
 	"solLibre.texTaille": "Agrandit ou réduit les pierres, les planches ou les plaques (0,75 à 2,5 fois leur taille d’origine). Le contour ne change pas.",
 	"solLibre.texProf": "Profondeur des joints (0,4 à 1,5 mm). Elle diminue d’elle-même au-dessus d’un aimant ou d’un sol trop mince.",
 	"solLibre.texAngle": "Tourne le motif dans son contour, en degrés.",
-	"traces.genre": "Charrette : deux sillons fins et irréguliers. Pneus : des crampons en chevrons. Chenilles : une barrette par maillon. Changer de type remet l’écartement, la largeur et la profondeur de ce type. Sur des pavés ou des dalles, une trace se lit mal : les joints la coupent.",
+	"traces.genre": "Charrette : deux sillons fins et irréguliers. Pneus : des crampons en chevrons. Chenilles : une barrette par maillon. Changer de type remet l’écartement, la largeur, la profondeur et le rayon de virage de ce type. Sur des pavés ou des dalles, une trace se lit mal : les joints la coupent.",
 	"traces.voie": "Distance entre les deux roues, d’axe en axe (8 à 80 mm). Plus elle est grande, plus les virages doivent être larges.",
 	"traces.largeur": "Largeur d’une roue ou d’une chenille (1 à 16 mm). Les crampons grandissent avec elle.",
 	"traces.profondeur": "Creux de la trace (0,4 à 1,5 mm). Rien ne dépasse du sol, pour la stabilité des socles. Il diminue de lui-même au-dessus d’un aimant ou d’un sol trop mince, et disparaît sur une pente de plus de 45° environ.",
+	"traces.rayon": "Aucun virage n’est plus court que ce rayon, mesuré au milieu de la trace (10 à 200 mm). Au départ : pneus 60 mm, charrette 40 mm, chenilles 40 mm. Des points trop rapprochés pour lui sont adoucis : la trace passe à côté, et la carte le dit.",
 	"traces.usure": "À 0 %, la trace est nette partout. Plus l’usure monte, plus la trace s’efface par endroits.",
 	"plateau.form": "Rectangle : réglé par sa largeur, sa profondeur et son orientation. Contour libre : des points placés à la main ; chacun règle aussi la raideur du rebord et l’éboulis à cet endroit.",
 	"plateau.sharp": "Contour libre à côtés droits et coins nets (un plateau taillé) ; décoché, la courbe passe en douceur par les points.",
@@ -187513,7 +188124,7 @@ function App({ boot }) {
 	const changeElement = (e, done, key = null) => {
 		if (!done && isLocked(compo, e)) return;
 		if (e.kind === "rocheReelle" && built?.preview) {
-			const r = calerSurApercu(e, built.preview);
+			const r = calerSurApercu(e, built.preview, elements);
 			if (r) e = {
 				...e,
 				dir: r.dir,
@@ -187563,6 +188174,7 @@ function App({ boot }) {
 			id: nid,
 			seed: src.seed * 1103515245 + nid >>> 0
 		};
+		if (copy.kind === "rocheReelle") delete copy.couverture;
 		commit([...elements, copy]);
 		setSelectedId(nid);
 	};
@@ -187590,6 +188202,13 @@ function App({ boot }) {
 		const c = couvrirParoi(grilleApercu(g), g.surface, e, elements);
 		if (c?.ajouts.length && !commit([...elements, ...c.ajouts])) return;
 		setProjectMsg(direCouverture(c));
+	};
+	const retirerCouverture = (e) => {
+		const ids = new Set(tamponsCouverture(elements, e)), modele = elements.find((x) => x.kind === "rocheReelle" && x.id === couvertureDe(e));
+		if (!ids.size || !commit(elements.filter((x) => !ids.has(x.id)))) return;
+		setSelPoint(null);
+		setSelectedId(modele?.id ?? null);
+		setProjectMsg(direRetrait(ids.size, !!modele));
 	};
 	const addAt = (x, y) => {
 		if (tool === "select" || tracing(tool) || isPaint(tool) || tool === "stamp") return;
@@ -187623,7 +188242,7 @@ function App({ boot }) {
 			const g = built?.preview, r = g ? calerSurApercu({
 				...neuf,
 				z: sampleHeight(g, x, y)
-			}, g, 4) : null;
+			}, g, elements, 4) : null;
 			if (!r) {
 				setProjectMsg(ROCHE_HORS_PAROI);
 				return;
@@ -189512,8 +190131,10 @@ function App({ boot }) {
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RocheNote, {
 				el: sel,
+				elements,
 				preview: built?.preview ?? null,
-				onCouvrir: couvrirRoche
+				onCouvrir: couvrirRoche,
+				onRetirer: retirerCouverture
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(StreamFlowNote, {
 				el: sel,
