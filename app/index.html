@@ -21268,11 +21268,11 @@
 		"Tourne le motif par rapport à la place, en degrés.": "Rotates the pattern relative to the square, in degrees.",
 		"Tourne le motif par rapport au sens de la route, en degrés. À 0, les planches sont en travers ; à 90, en long.": "Rotates the pattern relative to the direction of the road, in degrees. At 0, planks lie across; at 90, lengthwise.",
 		"Tourne le motif par rapport au sens du chemin, en degrés. À 0, les planches sont en travers ; à 90, en long.": "Rotates the pattern relative to the direction of the path, in degrees. At 0, planks lie across; at 90, lengthwise.",
-		"Cliquer sur une paroi de roche : un morceau de vraie falaise scannée y est taillé, à l’écran comme à l’export": "Click a rock face: a piece of a real scanned cliff is carved into it, on screen and on export",
+		"Cliquer sur une face raide (falaise, berge, terrain sculpté) : un morceau de vraie falaise scannée y est taillé, à l’écran comme à l’export": "Click a steep face (cliff, bank, sculpted ground): a piece of a real scanned cliff is carved into it, on screen and on export",
 		"vraie falaise scannée, sur une paroi": "real scanned cliff, on a rock face",
 		"Un morceau de vraie falaise scannée, pour les parois raides. Il reste un élément : on le déplace, on le règle, on l’annule.": "A piece of a real scanned cliff, for steep faces. It stays an element: move it, adjust it, undo it.",
-		"Roche réelle : cliquer sur une paroi de roche raide (falaise, rocher, rebord de plateau).": "Real rock: click a steep rock face (cliff, rock, mesa rim).",
-		"Aucune paroi de roche raide à moins de 15 mm : ce tampon ne taille rien. Le glisser sur une falaise.": "No steep rock face within 15 mm: this stamp carves nothing. Drag it onto a cliff.",
+		"Roche réelle : cliquer sur une face raide, à 32° ou plus et haute d’au moins 4 mm (falaise, berge, terrain sculpté).": "Real rock: click a steep face, 32° or more and at least 4 mm high (cliff, bank, sculpted ground).",
+		"Aucune face raide à moins de 15 mm : ce tampon ne taille rien. Le glisser sur une falaise.": "No steep face within 15 mm: this stamp carves nothing. Drag it onto a cliff.",
 		"Glisser le tampon le long de la paroi, tirer la poignée pour l’élargir. Deux tampons qui se croisent se fondent.": "Drag the stamp along the face, pull the handle to widen it. Two overlapping stamps blend together.",
 		"Motif": "Pattern",
 		"Blocs": "Blocks",
@@ -26500,6 +26500,47 @@
 		const dx = x - c.r.x, dy = y - c.r.y, u = -dx * c.ey + dy * c.ex, v = z - c.r.z, w = dx * c.ex + dy * c.ey;
 		return Math.min(c.W / 2 - Math.abs(u * c.ci + v * c.si), c.H / 2 - Math.abs(-u * c.si + v * c.ci), c.H * .6 + 8 - Math.abs(w));
 	}
+	var HAUT_FACE = 4;
+	var TERRE$1 = /* @__PURE__ */ new Set([
+		SURFACE.herbe,
+		SURFACE.chemin,
+		SURFACE.zone
+	]);
+	var memoFaces = /* @__PURE__ */ new WeakMap();
+	function faceRaide(hf, surface) {
+		const m = memoFaces.get(hf.data);
+		if (m?.surface === surface) return m.f;
+		const { nx, ny, step: s, data } = hf, tan = Math.tan(32 * Math.PI / 180), tanMin = Math.tan(40 * Math.PI / 180);
+		const K = new Uint8Array(nx * ny), R = Math.max(1, Math.round(6 / s));
+		const pente = (q, d) => {
+			const a = surface[q - d] === 255 ? q : q - d, b = surface[q + d] === 255 ? q : q + d;
+			return a === b ? 0 : (data[b] - data[a]) / ((b - a) / d * s);
+		};
+		const f = (i, j) => {
+			if (i < 1 || j < 1 || i > nx - 2 || j > ny - 2) return false;
+			const q = j * nx + i, k = surface[q];
+			if (K[q]) return K[q] === 1;
+			let ok = false;
+			if (k === SURFACE.roche) ok = Math.hypot((data[q + 1] - data[q - 1]) / (2 * s), (data[q + nx] - data[q - nx]) / (2 * s)) >= tan;
+			else if ((TERRE$1.has(k) || k === SURFACE.caillou) && Math.hypot(pente(q, 1), pente(q, nx)) >= (k === SURFACE.caillou ? tanMin : tan)) {
+				let bas = data[q], haut = data[q];
+				for (let v = Math.max(0, j - R); v <= Math.min(ny - 1, j + R); v++) for (let u = Math.max(0, i - R); u <= Math.min(nx - 1, i + R); u++) {
+					const p = v * nx + u;
+					if ((u - i) ** 2 + (v - j) ** 2 > R * R || surface[p] === 255) continue;
+					bas = Math.min(bas, data[p]);
+					haut = Math.max(haut, data[p]);
+				}
+				ok = haut - bas >= HAUT_FACE;
+			}
+			K[q] = ok ? 1 : 2;
+			return ok;
+		};
+		memoFaces.set(data, {
+			surface,
+			f
+		});
+		return f;
+	}
 	var memoPoids = /* @__PURE__ */ new WeakMap();
 	function poidsParoi(hf, surface) {
 		const m = memoPoids.get(hf.data);
@@ -26510,15 +26551,17 @@
 			const t = Math.min(1, Math.max(0, v));
 			return t * t * (3 - 2 * t);
 		};
+		const face = faceRaide(hf, surface), douce = Math.tan(20 * Math.PI / 180);
 		const R = Math.max(1, Math.round(6 / s)), K = new Uint8Array(hf.nx * hf.ny), raide = Math.tan(40 * Math.PI / 180);
 		const paroi = (i, j) => {
 			const q = hf.idx(i, j), k = surface[q];
 			if (k === SURFACE.roche) return true;
-			if (k !== SURFACE.herbe && k !== SURFACE.chemin && k !== SURFACE.caillou) return false;
+			const terre = TERRE$1.has(k);
+			if (!terre && k !== SURFACE.caillou) return false;
 			if (K[q]) return K[q] === 1;
 			const a = ci(i - 1), b = ci(i + 1), e = cj(j - 1), f = cj(j + 1);
 			let ok = false;
-			if (Math.hypot((hf.get(b, j) - hf.get(a, j)) / ((b - a) * s), (hf.get(i, f) - hf.get(i, e)) / ((f - e) * s)) >= raide) for (let v = cj(j - R); v <= cj(j + R) && !ok; v++) for (let u = ci(i - R); u <= ci(i + R) && !ok; u++) ok = surface[hf.idx(u, v)] === SURFACE.roche && Math.hypot(u - i, v - j) <= R;
+			if (Math.hypot((hf.get(b, j) - hf.get(a, j)) / ((b - a) * s), (hf.get(i, f) - hf.get(i, e)) / ((f - e) * s)) >= (terre ? douce : raide)) for (let v = cj(j - R); v <= cj(j + R) && !ok; v++) for (let u = ci(i - R); u <= ci(i + R) && !ok; u++) ok = Math.hypot(u - i, v - j) <= R && (surface[hf.idx(u, v)] === SURFACE.roche || face(u, v));
 			K[q] = ok ? 1 : 2;
 			return ok;
 		};
@@ -26552,9 +26595,8 @@
 	var borne = (v, [a, b]) => Math.min(b, Math.max(a, v));
 	function calerRoche(hf, surface, e, portee = 15) {
 		if (!surface) return null;
-		const s = hf.step, tan = Math.tan(40 * Math.PI / 180);
+		const s = hf.step, raide = faceRaide(hf, surface);
 		const pente = (i, j) => [(hf.get(i + 1, j) - hf.get(i - 1, j)) / (2 * s), (hf.get(i, j + 1) - hf.get(i, j - 1)) / (2 * s)];
-		const raide = (i, j) => i > 0 && j > 0 && i < hf.nx - 1 && j < hf.ny - 1 && surface[hf.idx(i, j)] === SURFACE.roche && Math.hypot(...pente(i, j)) >= tan;
 		const R = Math.ceil(portee / s), ci = Math.round(e.x / s), cj = Math.round(e.y / s);
 		let bi = -1, bj = -1, best = portee * portee + 1e-9;
 		for (let j = cj - R; j <= cj + R; j++) for (let i = ci - R; i <= ci + R; i++) {
@@ -27023,10 +27065,13 @@
 	var STEP_SLOPE = Math.tan(60 * Math.PI / 180);
 	var FACE_SLOPE = Math.tan(85 * Math.PI / 180);
 	var VASQUE = 1.5;
+	var VASQUE_OUVRE = .35;
 	var VASQUE_LEN = 1.2;
 	var STEP_MIN = .5;
 	var MAX_STEPS = 12;
 	var WALL_SLOPE = Math.tan(65 * Math.PI / 180);
+	var CHUTE_BERGE = .87;
+	var ROC_BERGE = Math.tan(75 * Math.PI / 180);
 	var LEVEE_SLOPE = Math.tan(30 * Math.PI / 180);
 	var INNER = 1.7;
 	var SOFT_BANK = .5;
@@ -27579,7 +27624,9 @@
 			let k = lip + 1;
 			for (; k < n && pos[k] - foot <= Lv; k++) {
 				const w = 1 - smoothstep(.35 * Lv, Lv, pos[k] - foot);
-				g.half[k] = Math.max(g.half[k], g.half0[k] + (wide - g.half0[k]) * (g.own ? w * (1 - g.own[k]) : w));
+				const e = w * smoothstep(0, VASQUE_OUVRE * Lv, pos[k] - foot) * (g.own ? 1 - g.own[k] : 1);
+				const lip0 = g.half[lip] + (g.half0[k] - g.half[lip]) * smoothstep(0, VASQUE_OUVRE * Lv, pos[k] - foot);
+				g.half[k] = Math.max(Math.min(g.half[k], lip0), lip0 + (wide - lip0) * e);
 				g.pool[k] += dv * w;
 				g.bar[k] *= 1 - w;
 			}
@@ -28306,6 +28353,26 @@
 		const ramp = st.resin ? 1.5 * Math.max(0, top - cfg.base) / LEVEE_SLOPE : st.levee ? (Math.max(...st.bed) + st.levee - cfg.base) / LEVEE_SLOPE + 1 : 0;
 		const levelAt = st.level ? new Float32Array(data.length) : null;
 		const segAt = st.reaches ? new Int32Array(data.length) : null;
+		const chutes = st.sharp ? P.slice(1).map((_, k) => k).filter((k) => faceU.has(k) || st.bed[k] - st.bed[k + 1] > STEP_SLOPE * Math.hypot(P[k + 1][0] - P[k][0], P[k + 1][1] - P[k][1])) : [];
+		const chute = new Set(chutes), plus = chutes.length ? P.map(() => 0) : null;
+		if (plus) {
+			for (const f of chutes) {
+				const h = st.level ? st.level[f] - st.level[f + 1] : st.bed[f] - st.bed[f + 1], L = CHUTE_BERGE * h;
+				let s = 0;
+				for (let k = f + 1; k < P.length && s < L; k++) {
+					if (k > f + 1) s += Math.hypot(P[k][0] - P[k - 1][0], P[k][1] - P[k - 1][1]);
+					plus[k] = Math.max(plus[k], h * (1 - smoothstep(0, L, s)));
+				}
+			}
+			const crete = (k) => st.level ? st.level[k] : st.bed[k];
+			for (let k = 1; k < P.length; k++) if (chute.has(k - 1)) for (let i = k, s = 0; i < P.length; i++) {
+				if (i > k) s += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
+				const h = crete(k - 1) + plus[k - 1] - crete(i), L = CHUTE_BERGE * (crete(k - 1) + plus[k - 1] - crete(k));
+				if (s >= L) break;
+				if (h > 0) plus[i] = Math.max(plus[i], h * (1 - smoothstep(0, L, s)));
+			}
+		}
+		const plusAt = plus ? new Float32Array(data.length) : null;
 		const G = st.gorge;
 		const gorgeAt = G ? new Float32Array(data.length) : null;
 		const pastEnd = G ? new Uint8Array(data.length) : null;
@@ -28371,6 +28438,13 @@
 			barAt[q] = st.bar[k] + s * (st.bar[k + 1] - st.bar[k]);
 			if (levelAt) levelAt[q] = Math.max(st.level[k], st.level[k + 1]);
 			if (segAt) segAt[q] = k;
+			if (plusAt) {
+				if (chute.has(k)) {
+					const up = st.level ? st.level[k] : st.bed[k];
+					if (levelAt) levelAt[q] = Math.max(st.level[k + 1], Math.min(up, bedAt[q] + st.level[k + 1] - st.bed[k + 1]));
+					plusAt[q] = up + plus[k] - (levelAt ? levelAt[q] : bedAt[q]);
+				} else plusAt[q] = plus[k] + t * (plus[k + 1] - plus[k]);
+			}
 			const outer = sideAt[q] * bendAt[q] < 0, b = Math.abs(bendAt[q]);
 			reachAt[q] = halfAt[q] + (st.bank[k] + t * (st.bank[k + 1] - st.bank[k])) * (outer ? 1 - .55 * b : 1 + .7 * b);
 		}, true);
@@ -28420,9 +28494,9 @@
 				if (d === Infinity || h <= 0 || d < halfAt[q]) continue;
 				const inner = sideAt[q] * bendAt[q] > 0;
 				const edge = Math.max(st.floor, st.sill, bedAt[q] + (inner ? barAt[q] : 0));
-				const full = Math.max(bedAt[q] + h, orig[q]);
+				const over = plusAt ? plusAt[q] : 0, full = Math.max(bedAt[q] + h + over, orig[q]);
 				const s = sAt[q], up = fanUp ? smoothstep(0, fan, s) : 1, down = fanDown ? smoothstep(0, fan, course - s) : 1;
-				const head = zHead[sideAt[q] > 0 ? 0 : 1], aim = head + (bedAt[q] + h - head) * up;
+				const head = zHead[sideAt[q] > 0 ? 0 : 1], aim = head + (bedAt[q] + h + over - head) * up;
 				const top = Math.max(Math.min(edge, full), orig[q] + Math.max(0, aim - orig[q]) * (pastEnd[q] === 1 ? 0 : down));
 				const pull = Math.min(down, full > edge ? Math.max(0, Math.min(1, (top - edge) / (full - edge))) : 1);
 				const deg = 45 + 42 * pull;
@@ -28447,7 +28521,7 @@
 		if (st.levee) for (let q = 0; q < data.length; q++) {
 			const d = dist[q];
 			if (d === Infinity || pastEnd && pastEnd[q]) continue;
-			const h = halfAt[q], crest = bedAt[q] + st.levee;
+			const h = halfAt[q], crest = bedAt[q] + st.levee + (plusAt ? plusAt[q] : 0);
 			let t;
 			if (d < h) {
 				const b = Math.abs(bendAt[q]), inner = sideAt[q] * bendAt[q] > 0, v = (inner ? 1 : -1) * (d / h);
@@ -28480,7 +28554,7 @@
 		for (let q = 0; q < data.length; q++) {
 			const d = dist[q];
 			if (d === Infinity || inlet[q]) continue;
-			const top_ = levelAt ? levelAt[q] + st.resin.guard : top, level_ = levelAt ? levelAt[q] : level;
+			const over = plusAt ? plusAt[q] : 0, top_ = (levelAt ? levelAt[q] + st.resin.guard : top) + over, level_ = levelAt ? levelAt[q] : level;
 			const x = q % nx * step, y = Math.floor(q / nx) * step;
 			const atEdge = st.resin.closed && d < reachAt[q] && (pe ? -pe.f[q] >= pe.at && -pe.f[q] < pe.at + dam : x < dam || y < dam || x > W - dam || y > D - dam);
 			if (st.wide && levelAt && d < halfAt[q] && bedAt[q] >= level_ + REACH_SILL - .01 && data[q] < bedAt[q]) {
@@ -28497,19 +28571,24 @@
 			}
 			if (d < halfAt[q] && !atEdge) continue;
 			if (shared && shared[q] && !atEdge) continue;
-			const wall = 1.5 * (top_ - bedAt[q]) / STEP_SLOPE;
+			const low = top_ - over;
+			const wall = Math.max(1.5 * (low - bedAt[q]) / STEP_SLOPE, over > 0 ? 1.5 * (top_ - bedAt[q]) / ROC_BERGE : 0);
+			const edge = over > 0 ? Math.max(reachAt[q], halfAt[q] + wall) : reachAt[q];
 			let t;
 			if (d < halfAt[q]) t = data[q];
 			else if (d < halfAt[q] + wall) t = bedAt[q] + (top_ - bedAt[q]) * smoothstep(halfAt[q], halfAt[q] + wall, d);
-			else if (d < reachAt[q]) t = top_;
-			else t = top_ - (top_ - cfg.base) * smoothstep(reachAt[q], reachAt[q] + ramp, d);
+			else if (d < edge) t = top_;
+			else t = top_ - (top_ - cfg.base) * smoothstep(edge, edge + ramp, d);
 			if (atEdge) t = Math.max(t, top_);
 			else if (gTop && gTop[q] >= top_) t = -Infinity;
 			if (t > data[q] + .05) {
 				raised++;
 				if (raisedBy) raisedBy[Math.max(0, reachOf[segAt[q]])]++;
 			}
-			if (t > data[q]) data[q] = t;
+			if (t > data[q]) {
+				data[q] = t;
+				if (over > 0 && d < halfAt[q] + wall && t > low) surf[q] = SURFACE.roche;
+			}
 			if (data[q] < level_ && d < reachAt[q]) surf[q] = SURFACE.eau;
 		}
 		st.raised = raised * step * step;
@@ -29613,7 +29692,7 @@
 		const L = [], ok = r.tiles.filter((x) => !x.capped).map((x) => x.tile), cap = r.tiles.filter((x) => x.capped).map((x) => x.tile);
 		if (ok.length) L.push(say(`- Roche réelle taillée sur ${ok.join(", ")} : fichiers plus lourds, imprimable sans support (surplomb de 45° au plus, calculé).`, `- Real rock carved on ${ok.join(", ")}: heavier files, printable without supports (overhang 45° at most, calculated).`), say("  Couches de 0,12 mm conseillées. Motifs : scans Poly Haven, domaine public (CC0) : « Namaqualand Cliff 02 », « Marble Cliff 01 » et « 06 », « Cliff Side », « Mountainside ».", "  0.12 mm layers recommended. Patterns: Poly Haven scans, public domain (CC0): “Namaqualand Cliff 02”, “Marble Cliff 01” and “06”, “Cliff Side”, “Mountainside”."));
 		if (cap.length) L.push(say(`- ${cap.join(", ")} : trop de roche réelle, paroi laissée sans elle (plafond de triangles atteint).`, `- ${cap.join(", ")}: too much real rock, face left without it (triangle cap reached).`));
-		if (r.perdus) L.push(say(`- Roche réelle : ${r.perdus} tampon(s) ne touchent aucune paroi de roche raide, rien n'est taillé pour eux.`, `- Real rock: ${r.perdus} stamp(s) touch no steep rock face, nothing is carved for them.`));
+		if (r.perdus) L.push(say(`- Roche réelle : ${r.perdus} tampon(s) ne touchent aucune face raide, rien n'est taillé pour eux.`, `- Real rock: ${r.perdus} stamp(s) touch no steep face, nothing is carved for them.`));
 		return L;
 	}
 	var solNotice = (faits) => {
@@ -65076,11 +65155,11 @@ var EN$1 = {
 	"Tourne le motif par rapport à la place, en degrés.": "Rotates the pattern relative to the square, in degrees.",
 	"Tourne le motif par rapport au sens de la route, en degrés. À 0, les planches sont en travers ; à 90, en long.": "Rotates the pattern relative to the direction of the road, in degrees. At 0, planks lie across; at 90, lengthwise.",
 	"Tourne le motif par rapport au sens du chemin, en degrés. À 0, les planches sont en travers ; à 90, en long.": "Rotates the pattern relative to the direction of the path, in degrees. At 0, planks lie across; at 90, lengthwise.",
-	"Cliquer sur une paroi de roche : un morceau de vraie falaise scannée y est taillé, à l’écran comme à l’export": "Click a rock face: a piece of a real scanned cliff is carved into it, on screen and on export",
+	"Cliquer sur une face raide (falaise, berge, terrain sculpté) : un morceau de vraie falaise scannée y est taillé, à l’écran comme à l’export": "Click a steep face (cliff, bank, sculpted ground): a piece of a real scanned cliff is carved into it, on screen and on export",
 	"vraie falaise scannée, sur une paroi": "real scanned cliff, on a rock face",
 	"Un morceau de vraie falaise scannée, pour les parois raides. Il reste un élément : on le déplace, on le règle, on l’annule.": "A piece of a real scanned cliff, for steep faces. It stays an element: move it, adjust it, undo it.",
-	"Roche réelle : cliquer sur une paroi de roche raide (falaise, rocher, rebord de plateau).": "Real rock: click a steep rock face (cliff, rock, mesa rim).",
-	"Aucune paroi de roche raide à moins de 15 mm : ce tampon ne taille rien. Le glisser sur une falaise.": "No steep rock face within 15 mm: this stamp carves nothing. Drag it onto a cliff.",
+	"Roche réelle : cliquer sur une face raide, à 32° ou plus et haute d’au moins 4 mm (falaise, berge, terrain sculpté).": "Real rock: click a steep face, 32° or more and at least 4 mm high (cliff, bank, sculpted ground).",
+	"Aucune face raide à moins de 15 mm : ce tampon ne taille rien. Le glisser sur une falaise.": "No steep face within 15 mm: this stamp carves nothing. Drag it onto a cliff.",
 	"Glisser le tampon le long de la paroi, tirer la poignée pour l’élargir. Deux tampons qui se croisent se fondent.": "Drag the stamp along the face, pull the handle to widen it. Two overlapping stamps blend together.",
 	"Motif": "Pattern",
 	"Blocs": "Blocks",
@@ -81068,6 +81147,47 @@ function placeRoche(c, x, y, z) {
 	const dx = x - c.r.x, dy = y - c.r.y, u = -dx * c.ey + dy * c.ex, v = z - c.r.z, w = dx * c.ex + dy * c.ey;
 	return Math.min(c.W / 2 - Math.abs(u * c.ci + v * c.si), c.H / 2 - Math.abs(-u * c.si + v * c.ci), c.H * .6 + 8 - Math.abs(w));
 }
+var HAUT_FACE = 4;
+var TERRE = /* @__PURE__ */ new Set([
+	SURFACE.herbe,
+	SURFACE.chemin,
+	SURFACE.zone
+]);
+var memoFaces = /* @__PURE__ */ new WeakMap();
+function faceRaide(hf, surface) {
+	const m = memoFaces.get(hf.data);
+	if (m?.surface === surface) return m.f;
+	const { nx, ny, step: s, data } = hf, tan = Math.tan(32 * Math.PI / 180), tanMin = Math.tan(40 * Math.PI / 180);
+	const K = new Uint8Array(nx * ny), R = Math.max(1, Math.round(6 / s));
+	const pente = (q, d) => {
+		const a = surface[q - d] === 255 ? q : q - d, b = surface[q + d] === 255 ? q : q + d;
+		return a === b ? 0 : (data[b] - data[a]) / ((b - a) / d * s);
+	};
+	const f = (i, j) => {
+		if (i < 1 || j < 1 || i > nx - 2 || j > ny - 2) return false;
+		const q = j * nx + i, k = surface[q];
+		if (K[q]) return K[q] === 1;
+		let ok = false;
+		if (k === SURFACE.roche) ok = Math.hypot((data[q + 1] - data[q - 1]) / (2 * s), (data[q + nx] - data[q - nx]) / (2 * s)) >= tan;
+		else if ((TERRE.has(k) || k === SURFACE.caillou) && Math.hypot(pente(q, 1), pente(q, nx)) >= (k === SURFACE.caillou ? tanMin : tan)) {
+			let bas = data[q], haut = data[q];
+			for (let v = Math.max(0, j - R); v <= Math.min(ny - 1, j + R); v++) for (let u = Math.max(0, i - R); u <= Math.min(nx - 1, i + R); u++) {
+				const p = v * nx + u;
+				if ((u - i) ** 2 + (v - j) ** 2 > R * R || surface[p] === 255) continue;
+				bas = Math.min(bas, data[p]);
+				haut = Math.max(haut, data[p]);
+			}
+			ok = haut - bas >= HAUT_FACE;
+		}
+		K[q] = ok ? 1 : 2;
+		return ok;
+	};
+	memoFaces.set(data, {
+		surface,
+		f
+	});
+	return f;
+}
 var memoPoids = /* @__PURE__ */ new WeakMap();
 function poidsParoi(hf, surface) {
 	const m = memoPoids.get(hf.data);
@@ -81078,15 +81198,17 @@ function poidsParoi(hf, surface) {
 		const t = Math.min(1, Math.max(0, v));
 		return t * t * (3 - 2 * t);
 	};
+	const face = faceRaide(hf, surface), douce = Math.tan(20 * Math.PI / 180);
 	const R = Math.max(1, Math.round(6 / s)), K = new Uint8Array(hf.nx * hf.ny), raide = Math.tan(40 * Math.PI / 180);
 	const paroi = (i, j) => {
 		const q = hf.idx(i, j), k = surface[q];
 		if (k === SURFACE.roche) return true;
-		if (k !== SURFACE.herbe && k !== SURFACE.chemin && k !== SURFACE.caillou) return false;
+		const terre = TERRE.has(k);
+		if (!terre && k !== SURFACE.caillou) return false;
 		if (K[q]) return K[q] === 1;
 		const a = ci(i - 1), b = ci(i + 1), e = cj(j - 1), f = cj(j + 1);
 		let ok = false;
-		if (Math.hypot((hf.get(b, j) - hf.get(a, j)) / ((b - a) * s), (hf.get(i, f) - hf.get(i, e)) / ((f - e) * s)) >= raide) for (let v = cj(j - R); v <= cj(j + R) && !ok; v++) for (let u = ci(i - R); u <= ci(i + R) && !ok; u++) ok = surface[hf.idx(u, v)] === SURFACE.roche && Math.hypot(u - i, v - j) <= R;
+		if (Math.hypot((hf.get(b, j) - hf.get(a, j)) / ((b - a) * s), (hf.get(i, f) - hf.get(i, e)) / ((f - e) * s)) >= (terre ? douce : raide)) for (let v = cj(j - R); v <= cj(j + R) && !ok; v++) for (let u = ci(i - R); u <= ci(i + R) && !ok; u++) ok = Math.hypot(u - i, v - j) <= R && (surface[hf.idx(u, v)] === SURFACE.roche || face(u, v));
 		K[q] = ok ? 1 : 2;
 		return ok;
 	};
@@ -81120,9 +81242,8 @@ function poidsParoi(hf, surface) {
 var borne$3 = (v, [a, b]) => Math.min(b, Math.max(a, v));
 function calerRoche(hf, surface, e, portee = 15) {
 	if (!surface) return null;
-	const s = hf.step, tan = Math.tan(40 * Math.PI / 180);
+	const s = hf.step, raide = faceRaide(hf, surface);
 	const pente = (i, j) => [(hf.get(i + 1, j) - hf.get(i - 1, j)) / (2 * s), (hf.get(i, j + 1) - hf.get(i, j - 1)) / (2 * s)];
-	const raide = (i, j) => i > 0 && j > 0 && i < hf.nx - 1 && j < hf.ny - 1 && surface[hf.idx(i, j)] === SURFACE.roche && Math.hypot(...pente(i, j)) >= tan;
 	const R = Math.ceil(portee / s), ci = Math.round(e.x / s), cj = Math.round(e.y / s);
 	let bi = -1, bj = -1, best = portee * portee + 1e-9;
 	for (let j = cj - R; j <= cj + R; j++) for (let i = ci - R; i <= ci + R; i++) {
@@ -81578,10 +81699,13 @@ var STREAM_R4 = {
 var STEP_SLOPE = Math.tan(60 * Math.PI / 180);
 var FACE_SLOPE = Math.tan(85 * Math.PI / 180);
 var VASQUE = 1.5;
+var VASQUE_OUVRE = .35;
 var VASQUE_LEN = 1.2;
 var STEP_MIN = .5;
 var MAX_STEPS = 12;
 var WALL_SLOPE = Math.tan(65 * Math.PI / 180);
+var CHUTE_BERGE = .87;
+var ROC_BERGE = Math.tan(75 * Math.PI / 180);
 var LEVEE_SLOPE = Math.tan(30 * Math.PI / 180);
 var INNER = 1.7;
 var SOFT_BANK = .5;
@@ -82134,7 +82258,9 @@ function shapeFalls(s, g, falls, len) {
 		let k = lip + 1;
 		for (; k < n && pos[k] - foot <= Lv; k++) {
 			const w = 1 - smoothstep$1(.35 * Lv, Lv, pos[k] - foot);
-			g.half[k] = Math.max(g.half[k], g.half0[k] + (wide - g.half0[k]) * (g.own ? w * (1 - g.own[k]) : w));
+			const e = w * smoothstep$1(0, VASQUE_OUVRE * Lv, pos[k] - foot) * (g.own ? 1 - g.own[k] : 1);
+			const lip0 = g.half[lip] + (g.half0[k] - g.half[lip]) * smoothstep$1(0, VASQUE_OUVRE * Lv, pos[k] - foot);
+			g.half[k] = Math.max(Math.min(g.half[k], lip0), lip0 + (wide - lip0) * e);
 			g.pool[k] += dv * w;
 			g.bar[k] *= 1 - w;
 		}
@@ -82834,6 +82960,26 @@ function carveStream(hf, surf, st, cfg) {
 	const ramp = st.resin ? 1.5 * Math.max(0, top - cfg.base) / LEVEE_SLOPE : st.levee ? (Math.max(...st.bed) + st.levee - cfg.base) / LEVEE_SLOPE + 1 : 0;
 	const levelAt = st.level ? new Float32Array(data.length) : null;
 	const segAt = st.reaches ? new Int32Array(data.length) : null;
+	const chutes = st.sharp ? P.slice(1).map((_, k) => k).filter((k) => faceU.has(k) || st.bed[k] - st.bed[k + 1] > STEP_SLOPE * Math.hypot(P[k + 1][0] - P[k][0], P[k + 1][1] - P[k][1])) : [];
+	const chute = new Set(chutes), plus = chutes.length ? P.map(() => 0) : null;
+	if (plus) {
+		for (const f of chutes) {
+			const h = st.level ? st.level[f] - st.level[f + 1] : st.bed[f] - st.bed[f + 1], L = CHUTE_BERGE * h;
+			let s = 0;
+			for (let k = f + 1; k < P.length && s < L; k++) {
+				if (k > f + 1) s += Math.hypot(P[k][0] - P[k - 1][0], P[k][1] - P[k - 1][1]);
+				plus[k] = Math.max(plus[k], h * (1 - smoothstep$1(0, L, s)));
+			}
+		}
+		const crete = (k) => st.level ? st.level[k] : st.bed[k];
+		for (let k = 1; k < P.length; k++) if (chute.has(k - 1)) for (let i = k, s = 0; i < P.length; i++) {
+			if (i > k) s += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
+			const h = crete(k - 1) + plus[k - 1] - crete(i), L = CHUTE_BERGE * (crete(k - 1) + plus[k - 1] - crete(k));
+			if (s >= L) break;
+			if (h > 0) plus[i] = Math.max(plus[i], h * (1 - smoothstep$1(0, L, s)));
+		}
+	}
+	const plusAt = plus ? new Float32Array(data.length) : null;
 	const G = st.gorge;
 	const gorgeAt = G ? new Float32Array(data.length) : null;
 	const pastEnd = G ? new Uint8Array(data.length) : null;
@@ -82899,6 +83045,13 @@ function carveStream(hf, surf, st, cfg) {
 		barAt[q] = st.bar[k] + s * (st.bar[k + 1] - st.bar[k]);
 		if (levelAt) levelAt[q] = Math.max(st.level[k], st.level[k + 1]);
 		if (segAt) segAt[q] = k;
+		if (plusAt) {
+			if (chute.has(k)) {
+				const up = st.level ? st.level[k] : st.bed[k];
+				if (levelAt) levelAt[q] = Math.max(st.level[k + 1], Math.min(up, bedAt[q] + st.level[k + 1] - st.bed[k + 1]));
+				plusAt[q] = up + plus[k] - (levelAt ? levelAt[q] : bedAt[q]);
+			} else plusAt[q] = plus[k] + t * (plus[k + 1] - plus[k]);
+		}
 		const outer = sideAt[q] * bendAt[q] < 0, b = Math.abs(bendAt[q]);
 		reachAt[q] = halfAt[q] + (st.bank[k] + t * (st.bank[k + 1] - st.bank[k])) * (outer ? 1 - .55 * b : 1 + .7 * b);
 	}, true);
@@ -82948,9 +83101,9 @@ function carveStream(hf, surf, st, cfg) {
 			if (d === Infinity || h <= 0 || d < halfAt[q]) continue;
 			const inner = sideAt[q] * bendAt[q] > 0;
 			const edge = Math.max(st.floor, st.sill, bedAt[q] + (inner ? barAt[q] : 0));
-			const full = Math.max(bedAt[q] + h, orig[q]);
+			const over = plusAt ? plusAt[q] : 0, full = Math.max(bedAt[q] + h + over, orig[q]);
 			const s = sAt[q], up = fanUp ? smoothstep$1(0, fan, s) : 1, down = fanDown ? smoothstep$1(0, fan, course - s) : 1;
-			const head = zHead[sideAt[q] > 0 ? 0 : 1], aim = head + (bedAt[q] + h - head) * up;
+			const head = zHead[sideAt[q] > 0 ? 0 : 1], aim = head + (bedAt[q] + h + over - head) * up;
 			const top = Math.max(Math.min(edge, full), orig[q] + Math.max(0, aim - orig[q]) * (pastEnd[q] === 1 ? 0 : down));
 			const pull = Math.min(down, full > edge ? Math.max(0, Math.min(1, (top - edge) / (full - edge))) : 1);
 			const deg = 45 + 42 * pull;
@@ -82975,7 +83128,7 @@ function carveStream(hf, surf, st, cfg) {
 	if (st.levee) for (let q = 0; q < data.length; q++) {
 		const d = dist[q];
 		if (d === Infinity || pastEnd && pastEnd[q]) continue;
-		const h = halfAt[q], crest = bedAt[q] + st.levee;
+		const h = halfAt[q], crest = bedAt[q] + st.levee + (plusAt ? plusAt[q] : 0);
 		let t;
 		if (d < h) {
 			const b = Math.abs(bendAt[q]), inner = sideAt[q] * bendAt[q] > 0, v = (inner ? 1 : -1) * (d / h);
@@ -83008,7 +83161,7 @@ function carveStream(hf, surf, st, cfg) {
 	for (let q = 0; q < data.length; q++) {
 		const d = dist[q];
 		if (d === Infinity || inlet[q]) continue;
-		const top_ = levelAt ? levelAt[q] + st.resin.guard : top, level_ = levelAt ? levelAt[q] : level;
+		const over = plusAt ? plusAt[q] : 0, top_ = (levelAt ? levelAt[q] + st.resin.guard : top) + over, level_ = levelAt ? levelAt[q] : level;
 		const x = q % nx * step, y = Math.floor(q / nx) * step;
 		const atEdge = st.resin.closed && d < reachAt[q] && (pe ? -pe.f[q] >= pe.at && -pe.f[q] < pe.at + dam : x < dam || y < dam || x > W - dam || y > D - dam);
 		if (st.wide && levelAt && d < halfAt[q] && bedAt[q] >= level_ + REACH_SILL - .01 && data[q] < bedAt[q]) {
@@ -83025,19 +83178,24 @@ function carveStream(hf, surf, st, cfg) {
 		}
 		if (d < halfAt[q] && !atEdge) continue;
 		if (shared && shared[q] && !atEdge) continue;
-		const wall = 1.5 * (top_ - bedAt[q]) / STEP_SLOPE;
+		const low = top_ - over;
+		const wall = Math.max(1.5 * (low - bedAt[q]) / STEP_SLOPE, over > 0 ? 1.5 * (top_ - bedAt[q]) / ROC_BERGE : 0);
+		const edge = over > 0 ? Math.max(reachAt[q], halfAt[q] + wall) : reachAt[q];
 		let t;
 		if (d < halfAt[q]) t = data[q];
 		else if (d < halfAt[q] + wall) t = bedAt[q] + (top_ - bedAt[q]) * smoothstep$1(halfAt[q], halfAt[q] + wall, d);
-		else if (d < reachAt[q]) t = top_;
-		else t = top_ - (top_ - cfg.base) * smoothstep$1(reachAt[q], reachAt[q] + ramp, d);
+		else if (d < edge) t = top_;
+		else t = top_ - (top_ - cfg.base) * smoothstep$1(edge, edge + ramp, d);
 		if (atEdge) t = Math.max(t, top_);
 		else if (gTop && gTop[q] >= top_) t = -Infinity;
 		if (t > data[q] + .05) {
 			raised++;
 			if (raisedBy) raisedBy[Math.max(0, reachOf[segAt[q]])]++;
 		}
-		if (t > data[q]) data[q] = t;
+		if (t > data[q]) {
+			data[q] = t;
+			if (over > 0 && d < halfAt[q] + wall && t > low) surf[q] = SURFACE.roche;
+		}
 		if (data[q] < level_ && d < reachAt[q]) surf[q] = SURFACE.eau;
 	}
 	st.raised = raised * step * step;
@@ -95302,8 +95460,8 @@ function accessEdgeNote(cfg, e) {
 }
 // src/core/version.ts
 var APP_VERSION = "0.1.0";
-var APP_COMMIT = "c48c48f";
-var APP_DATE = "2026-12-25";
+var APP_COMMIT = "855d69d";
+var APP_DATE = "2026-12-26";
 var APP_STAGE = "bêta";
 var APP_STAGE_EN = "beta";
 var versionLabel = (lang = "fr") => [APP_VERSION, lang === "en" ? APP_STAGE_EN : APP_STAGE].filter(Boolean).join(" ");
@@ -97819,7 +97977,7 @@ function couvrirParoi(hf, sol, modele, els) {
 	};
 }
 // src/ui/RocheNote.tsx
-var ROCHE_HORS_PAROI = "Roche réelle : cliquer sur une paroi de roche raide (falaise, rocher, rebord de plateau).";
+var ROCHE_HORS_PAROI = "Roche réelle : cliquer sur une face raide, à 32° ou plus et haute d’au moins 4 mm (falaise, berge, terrain sculpté).";
 var grilleApercu = (g) => new Heightfield(g.nx, g.ny, g.step, g.heights);
 var calerSurApercu = (e, g, els, portee) => calerRoche(grilleApercu(g), g.surface && surfaceRoche(g, g.surface, els), e, portee);
 function direCouverture(c) {
@@ -97871,7 +98029,7 @@ function RocheNote({ el, elements, preview, onCouvrir, onRetirer, onRetirerParoi
 		className: "warn",
 		role: "status",
 		"data-testid": "roche-perdue",
-		children: "Aucune paroi de roche raide à moins de 15 mm : ce tampon ne taille rien. Le glisser sur une falaise."
+		children: "Aucune face raide à moins de 15 mm : ce tampon ne taille rien. Le glisser sur une falaise."
 	}), retirer && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 		className: "inspector-actions",
 		children: retirer
@@ -186349,7 +186507,7 @@ var TOOLS = [
 	{
 		id: "rocheReelle",
 		name: "Roche réelle",
-		hint: "Cliquer sur une paroi de roche : un morceau de vraie falaise scannée y est taillé, à l’écran comme à l’export"
+		hint: "Cliquer sur une face raide (falaise, berge, terrain sculpté) : un morceau de vraie falaise scannée y est taillé, à l’écran comme à l’export"
 	},
 	{
 		id: "talusHerbe",
@@ -188368,7 +188526,7 @@ function App({ boot }) {
 				setProjectMsg(ROCHE_HORS_PAROI);
 				return;
 			}
-			setProjectMsg((m) => m === "Roche réelle : cliquer sur une paroi de roche raide (falaise, rocher, rebord de plateau)." ? null : m);
+			setProjectMsg((m) => m === "Roche réelle : cliquer sur une face raide, à 32° ou plus et haute d’au moins 4 mm (falaise, berge, terrain sculpté)." ? null : m);
 			neuf = {
 				...neuf,
 				x: r.x,
