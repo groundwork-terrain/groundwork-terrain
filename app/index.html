@@ -26569,16 +26569,26 @@
 			const q = hf.idx(i, j);
 			if (N[q] >= 0) return N[q];
 			if (surface[q] === 255) return N[q] = 0;
-			const a = ci(i - d), b = ci(i + d), e = cj(j - d), f = cj(j + d);
-			const pente = Math.atan(Math.hypot((hf.get(b, j) - hf.get(a, j)) / ((b - a) * s), (hf.get(i, f) - hf.get(i, e)) / ((f - e) * s))) * 180 / Math.PI;
+			const mouille = surface[q] === SURFACE.eau;
+			const lu = (u, v, m) => {
+				let k = m;
+				while (k > 0 && surface[hf.idx(i + u * k, j + v * k)] === 255) k--;
+				return k;
+			};
+			const a = i - lu(-1, 0, Math.min(d, i)), b = i + lu(1, 0, Math.min(d, hf.nx - 1 - i)), e = j - lu(0, -1, Math.min(d, j)), f = j + lu(0, 1, Math.min(d, hf.ny - 1 - j));
+			const pente = Math.atan(Math.hypot((hf.get(b, j) - hf.get(a, j)) / (Math.max(1, b - a) * s), (hf.get(i, f) - hf.get(i, e)) / (Math.max(1, f - e) * s))) * 180 / Math.PI;
 			let w = doux((pente - 20) / 12);
 			if (w > 0) {
 				let r = 0, n = 0;
-				for (let v = e; v <= f; v++) for (let u = a; u <= b; u++) if (surface[hf.idx(u, v)] !== 255) {
-					n++;
-					if (paroi(u, v)) r++;
+				for (let v = cj(j - d); v <= cj(j + d); v++) for (let u = ci(i - d); u <= ci(i + d); u++) {
+					const k = surface[hf.idx(u, v)];
+					if (k === 255 || k === SURFACE.eau && !mouille) continue;
+					if (paroi(u, v)) {
+						r++;
+						n++;
+					} else if (mouille || !TERRE$1.has(k)) n++;
 				}
-				w *= doux((r / n - .4) / .6);
+				w *= !n ? 0 : mouille ? doux(r / n / .5) : doux((r / n - .4) / .6);
 			}
 			return N[q] = w;
 		};
@@ -38191,9 +38201,40 @@
 	}
 	var MAILLE$1 = 1;
 	var MAILLE_GESTE = 2;
-	function affine(g, maille) {
-		const k = Math.ceil(g.step / maille - 1e-9);
-		if (k <= 1) return g;
+	function sansMurs(g, murs) {
+		if (murs === g.surface) return g.heights;
+		const { nx, ny } = g, H = Float32Array.from(g.heights), su = new Uint8Array(nx * ny);
+		let reste = [];
+		for (let q = 0; q < murs.length; q++) if (murs[q] === 255) reste.push(q);
+		else su[q] = 1;
+		while (reste.length) {
+			const pose = [], suite = [];
+			for (const q of reste) {
+				const i = q % nx, j = Math.floor(q / nx);
+				let z = 0, n = 0;
+				for (let b = Math.max(0, j - 1); b <= Math.min(ny - 1, j + 1); b++) for (let a = Math.max(0, i - 1); a <= Math.min(nx - 1, i + 1); a++) if (su[b * nx + a]) {
+					z += H[b * nx + a];
+					n++;
+				}
+				if (n) pose.push([q, z / n]);
+				else suite.push(q);
+			}
+			if (!pose.length) break;
+			for (const [q, z] of pose) {
+				H[q] = z;
+				su[q] = 1;
+			}
+			reste = suite;
+		}
+		return H;
+	}
+	function affine(g0, maille, murs) {
+		const k = Math.ceil(g0.step / maille - 1e-9);
+		if (k <= 1) return g0;
+		const g = {
+			...g0,
+			heights: sansMurs(g0, murs)
+		};
 		const nx = (g.nx - 1) * k + 1, ny = (g.ny - 1) * k + 1, demi = new Float32Array(nx * g.ny), heights = new Float32Array(nx * ny), surface = new Uint8Array(nx * ny);
 		const W = Array.from({ length: k }, (_, n) => {
 			const t = n / k, a = t * t, b = a * t;
@@ -38212,7 +38253,28 @@
 		};
 		for (let j = 0; j < g.ny; j++) passe(g.heights, demi, g.nx, j * g.nx, 1, j * nx, 1);
 		for (let i = 0; i < nx; i++) passe(demi, heights, g.ny, i, nx, i, nx);
-		for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) surface[j * nx + i] = g.surface[Math.round(j / k) * g.nx + Math.round(i / k)];
+		for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+			const S = g.surface, i0 = Math.min(g.nx - 2, Math.floor(i / k)), j0 = Math.min(g.ny - 2, Math.floor(j / k)), pres = S[Math.round(j / k) * g.nx + Math.round(i / k)];
+			let eau = -1, sec = -1, de = Infinity, ds = Infinity;
+			for (const q of [
+				j0 * g.nx + i0,
+				j0 * g.nx + i0 + 1,
+				(j0 + 1) * g.nx + i0,
+				(j0 + 1) * g.nx + i0 + 1
+			]) {
+				const d = (i - q % g.nx * k) ** 2 + (j - Math.floor(q / g.nx) * k) ** 2;
+				if (S[q] === SURFACE.eau) {
+					if (d < de) {
+						de = d;
+						eau = q;
+					}
+				} else if (d < ds) {
+					ds = d;
+					sec = q;
+				}
+			}
+			surface[j * nx + i] = eau < 0 || sec < 0 || !(de && ds) ? pres : heights[j * nx + i] <= g.heights[eau] + .01 ? SURFACE.eau : S[sec];
+		}
 		return {
 			...g,
 			nx,
@@ -38223,9 +38285,22 @@
 			surface
 		};
 	}
+	var grilles = /* @__PURE__ */ new WeakMap();
+	function grilleRoche(vue, els, maille = MAILLE$1) {
+		if (!vue.surface) return vue;
+		const autres = els.filter((e) => e.kind !== "rocheReelle"), m = grilles.get(vue);
+		if (m && m.maille === maille && m.els.length === autres.length && m.els.every((e, k) => e === autres[k])) return m.g;
+		const g = affine(vue, maille, surfaceRoche(vue, vue.surface, autres));
+		grilles.set(vue, {
+			maille,
+			els: autres,
+			g
+		});
+		return g;
+	}
 	function rochesVue(vue, cfg, els, geste) {
 		if (!vue.surface || !els?.some((e) => e.kind === "rocheReelle")) return null;
-		const a = affine(vue, geste ? MAILLE_GESTE : MAILLE$1), g = {
+		const a = grilleRoche(vue, els, geste ? MAILLE_GESTE : MAILLE$1), g = {
 			...a,
 			surface: surfaceRoche(a, a.surface, els)
 		};
@@ -45368,7 +45443,7 @@
 	var pente = (hf, i, j) => Math.hypot(hf.get(i + 1, j) - hf.get(i - 1, j), hf.get(i, j + 1) - hf.get(i, j - 1)) / (2 * hf.step);
 	function outilsParoi(hf, surface) {
 		const s = hf.step, poids = poidsParoi(hf, surface), L = Math.max(1, Math.round(LIEN / s));
-		const raide = (i, j) => i > 0 && j > 0 && i < hf.nx - 1 && j < hf.ny - 1 && poids(i * s, j * s) >= .5;
+		const raide = (i, j) => i > 0 && j > 0 && i < hf.nx - 1 && j < hf.ny - 1 && surface[hf.idx(i, j)] !== SURFACE.eau && poids(i * s, j * s) >= .5;
 		const germe = (r) => {
 			const ci = Math.round(r.x / s), cj = Math.round(r.y / s);
 			let pres = Infinity, g = null;
@@ -81216,16 +81291,26 @@ function poidsParoi(hf, surface) {
 		const q = hf.idx(i, j);
 		if (N[q] >= 0) return N[q];
 		if (surface[q] === 255) return N[q] = 0;
-		const a = ci(i - d), b = ci(i + d), e = cj(j - d), f = cj(j + d);
-		const pente = Math.atan(Math.hypot((hf.get(b, j) - hf.get(a, j)) / ((b - a) * s), (hf.get(i, f) - hf.get(i, e)) / ((f - e) * s))) * 180 / Math.PI;
+		const mouille = surface[q] === SURFACE.eau;
+		const lu = (u, v, m) => {
+			let k = m;
+			while (k > 0 && surface[hf.idx(i + u * k, j + v * k)] === 255) k--;
+			return k;
+		};
+		const a = i - lu(-1, 0, Math.min(d, i)), b = i + lu(1, 0, Math.min(d, hf.nx - 1 - i)), e = j - lu(0, -1, Math.min(d, j)), f = j + lu(0, 1, Math.min(d, hf.ny - 1 - j));
+		const pente = Math.atan(Math.hypot((hf.get(b, j) - hf.get(a, j)) / (Math.max(1, b - a) * s), (hf.get(i, f) - hf.get(i, e)) / (Math.max(1, f - e) * s))) * 180 / Math.PI;
 		let w = doux((pente - 20) / 12);
 		if (w > 0) {
 			let r = 0, n = 0;
-			for (let v = e; v <= f; v++) for (let u = a; u <= b; u++) if (surface[hf.idx(u, v)] !== 255) {
-				n++;
-				if (paroi(u, v)) r++;
+			for (let v = cj(j - d); v <= cj(j + d); v++) for (let u = ci(i - d); u <= ci(i + d); u++) {
+				const k = surface[hf.idx(u, v)];
+				if (k === 255 || k === SURFACE.eau && !mouille) continue;
+				if (paroi(u, v)) {
+					r++;
+					n++;
+				} else if (mouille || !TERRE.has(k)) n++;
 			}
-			w *= doux((r / n - .4) / .6);
+			w *= !n ? 0 : mouille ? doux(r / n / .5) : doux((r / n - .4) / .6);
 		}
 		return N[q] = w;
 	};
@@ -95460,7 +95545,7 @@ function accessEdgeNote(cfg, e) {
 }
 // src/core/version.ts
 var APP_VERSION = "0.1.0";
-var APP_COMMIT = "855d69d";
+var APP_COMMIT = "16e2954";
 var APP_DATE = "2026-12-26";
 var APP_STAGE = "bêta";
 var APP_STAGE_EN = "beta";
@@ -97790,7 +97875,7 @@ var tamponsCouverture = (els, e) => els.filter((x) => x.kind === "rocheReelle" &
 var pente = (hf, i, j) => Math.hypot(hf.get(i + 1, j) - hf.get(i - 1, j), hf.get(i, j + 1) - hf.get(i, j - 1)) / (2 * hf.step);
 function outilsParoi(hf, surface) {
 	const s = hf.step, poids = poidsParoi(hf, surface), L = Math.max(1, Math.round(LIEN / s));
-	const raide = (i, j) => i > 0 && j > 0 && i < hf.nx - 1 && j < hf.ny - 1 && poids(i * s, j * s) >= .5;
+	const raide = (i, j) => i > 0 && j > 0 && i < hf.nx - 1 && j < hf.ny - 1 && surface[hf.idx(i, j)] !== SURFACE.eau && poids(i * s, j * s) >= .5;
 	const germe = (r) => {
 		const ci = Math.round(r.x / s), cj = Math.round(r.y / s);
 		let pres = Infinity, g = null;
@@ -97976,10 +98061,116 @@ function couvrirParoi(hf, sol, modele, els) {
 		plafond: ajouts.length >= 80 && fait < ASSEZ * total
 	};
 }
+// src/view/rocheVue.ts
+var MAILLE = 1;
+function sansMurs(g, murs) {
+	if (murs === g.surface) return g.heights;
+	const { nx, ny } = g, H = Float32Array.from(g.heights), su = new Uint8Array(nx * ny);
+	let reste = [];
+	for (let q = 0; q < murs.length; q++) if (murs[q] === 255) reste.push(q);
+	else su[q] = 1;
+	while (reste.length) {
+		const pose = [], suite = [];
+		for (const q of reste) {
+			const i = q % nx, j = Math.floor(q / nx);
+			let z = 0, n = 0;
+			for (let b = Math.max(0, j - 1); b <= Math.min(ny - 1, j + 1); b++) for (let a = Math.max(0, i - 1); a <= Math.min(nx - 1, i + 1); a++) if (su[b * nx + a]) {
+				z += H[b * nx + a];
+				n++;
+			}
+			if (n) pose.push([q, z / n]);
+			else suite.push(q);
+		}
+		if (!pose.length) break;
+		for (const [q, z] of pose) {
+			H[q] = z;
+			su[q] = 1;
+		}
+		reste = suite;
+	}
+	return H;
+}
+function affine(g0, maille, murs) {
+	const k = Math.ceil(g0.step / maille - 1e-9);
+	if (k <= 1) return g0;
+	const g = {
+		...g0,
+		heights: sansMurs(g0, murs)
+	};
+	const nx = (g.nx - 1) * k + 1, ny = (g.ny - 1) * k + 1, demi = new Float32Array(nx * g.ny), heights = new Float32Array(nx * ny), surface = new Uint8Array(nx * ny);
+	const W = Array.from({ length: k }, (_, n) => {
+		const t = n / k, a = t * t, b = a * t;
+		return [
+			(-b + 2 * a - t) / 2,
+			(3 * b - 5 * a + 2) / 2,
+			(-3 * b + 4 * a + t) / 2,
+			(b - a) / 2
+		];
+	});
+	const passe = (src, dst, n, o, pas, od, pasD) => {
+		for (let q = 0; q < (n - 1) * k + 1; q++) {
+			const i = Math.floor(q / k), w = W[q % k], at = (m) => src[o + pas * Math.min(n - 1, Math.max(0, m))];
+			dst[od + pasD * q] = q % k ? w[0] * at(i - 1) + w[1] * at(i) + w[2] * at(i + 1) + w[3] * at(i + 2) : at(i);
+		}
+	};
+	for (let j = 0; j < g.ny; j++) passe(g.heights, demi, g.nx, j * g.nx, 1, j * nx, 1);
+	for (let i = 0; i < nx; i++) passe(demi, heights, g.ny, i, nx, i, nx);
+	for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+		const S = g.surface, i0 = Math.min(g.nx - 2, Math.floor(i / k)), j0 = Math.min(g.ny - 2, Math.floor(j / k)), pres = S[Math.round(j / k) * g.nx + Math.round(i / k)];
+		let eau = -1, sec = -1, de = Infinity, ds = Infinity;
+		for (const q of [
+			j0 * g.nx + i0,
+			j0 * g.nx + i0 + 1,
+			(j0 + 1) * g.nx + i0,
+			(j0 + 1) * g.nx + i0 + 1
+		]) {
+			const d = (i - q % g.nx * k) ** 2 + (j - Math.floor(q / g.nx) * k) ** 2;
+			if (S[q] === SURFACE.eau) {
+				if (d < de) {
+					de = d;
+					eau = q;
+				}
+			} else if (d < ds) {
+				ds = d;
+				sec = q;
+			}
+		}
+		surface[j * nx + i] = eau < 0 || sec < 0 || !(de && ds) ? pres : heights[j * nx + i] <= g.heights[eau] + .01 ? SURFACE.eau : S[sec];
+	}
+	return {
+		...g,
+		nx,
+		ny,
+		step: g.step / k,
+		cellsPerTile: g.cellsPerTile * k,
+		heights,
+		surface
+	};
+}
+var grilles = /* @__PURE__ */ new WeakMap();
+function grilleRoche(vue, els, maille = MAILLE) {
+	if (!vue.surface) return vue;
+	const autres = els.filter((e) => e.kind !== "rocheReelle"), m = grilles.get(vue);
+	if (m && m.maille === maille && m.els.length === autres.length && m.els.every((e, k) => e === autres[k])) return m.g;
+	const g = affine(vue, maille, surfaceRoche(vue, vue.surface, autres));
+	grilles.set(vue, {
+		maille,
+		els: autres,
+		g
+	});
+	return g;
+}
 // src/ui/RocheNote.tsx
 var ROCHE_HORS_PAROI = "Roche réelle : cliquer sur une face raide, à 32° ou plus et haute d’au moins 4 mm (falaise, berge, terrain sculpté).";
 var grilleApercu = (g) => new Heightfield(g.nx, g.ny, g.step, g.heights);
-var calerSurApercu = (e, g, els, portee) => calerRoche(grilleApercu(g), g.surface && surfaceRoche(g, g.surface, els), e, portee);
+var calerSurApercu = (e, vue, els, portee) => {
+	const g = grilleRoche(vue, els);
+	return calerRoche(grilleApercu(g), g.surface && surfaceRoche(g, g.surface, els), e, portee);
+};
+var couvrirSurApercu = (e, vue, els) => {
+	const g = grilleRoche(vue, els);
+	return couvrirParoi(grilleApercu(g), g.surface, e, els);
+};
 function direCouverture(c) {
 	if (!c) return ROCHE_HORS_PAROI;
 	const part = Math.floor(c.part * 100), n = c.ajouts.length;
@@ -97992,7 +98183,10 @@ function direRetrait(n, modele) {
 	return `${n} tampon${un ? "" : "s"} de la couverture retiré${un ? "" : "s"}${modele ? " ; le tampon de départ reste" : ""}. Ctrl+Z ${un ? "le remet" : "les remet d’un coup"}.`;
 }
 var direRetraitParoi = (n) => `${n} tampons de roche retirés de cette paroi. Ctrl+Z les remet d’un coup.`;
-var rochesSurApercu = (e, g, els) => rochesParoi(grilleApercu(g), g.surface, e, els);
+var rochesSurApercu = (e, vue, els) => {
+	const g = grilleRoche(vue, els);
+	return rochesParoi(grilleApercu(g), g.surface, e, els);
+};
 function RetirerParoi({ el, elements, preview, onRetirer }) {
 	return (0, import_react.useMemo)(() => rochesSurApercu(el, preview, elements).length, [
 		el,
@@ -188471,7 +188665,7 @@ function App({ boot }) {
 	const couvrirRoche = (e) => {
 		const g = built?.preview;
 		if (!g) return;
-		const c = couvrirParoi(grilleApercu(g), g.surface, e, elements);
+		const c = couvrirSurApercu(e, g, elements);
 		if (c?.ajouts.length && !commit([...elements, ...c.ajouts])) return;
 		setProjectMsg(direCouverture(c));
 	};
