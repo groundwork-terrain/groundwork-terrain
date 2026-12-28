@@ -1945,12 +1945,42 @@
 			end: false
 		};
 	}
+	var crumbleOf = (e) => pick(e.crumble, PILLARS.length);
+	function crumbleEnds(e, len) {
+		const p = crumbleOf(e);
+		if (!p || wallClosed(e) || wallMode(e) === "soutenement" || typeof e.terraceParapet === "number" || e.ctrl.length < 2) return [];
+		const pil = pillarsOn(e, len), ends = [p !== 2 && !pil.start, p >= 2 && !pil.end], n = ends.filter(Boolean).length, out = [];
+		ends.forEach((on, i) => {
+			if (!on) return;
+			const H = wallHeightAtPoint(e, i ? e.ctrl.length - 1 : 0);
+			const chute = H * (.8 + .2 * ((Math.imul((e.seed >>> 0) + 1 + i, 2654435761) >>> 0) % 1e3 / 1e3)), tas = .7 * H, k = Math.min(1, (n > 1 ? .42 : .7) * len / (chute + tas));
+			if (k >= .5) out.push({
+				fin: i === 1,
+				H,
+				chute: k * chute,
+				tas: k * tas,
+				etal: Math.min(20, Math.max(5, .83 * H))
+			});
+		});
+		return out;
+	}
+	var crumbleTop = (b, s) => b.H * (s >= b.tas ? Math.min(1, .36 + .64 * (s - b.tas) / b.chute) : .2 + .16 * Math.max(0, s) / b.tas);
+	var crumbleReach = (e, len) => Math.max(0, ...crumbleEnds(e, len).map((b) => b.etal));
+	function crumbleZone(e, t) {
+		const bs = crumbleEnds(e, t.len);
+		if (!bs.length) return null;
+		return (x, y) => {
+			const f = frameOf$2(t, x, y);
+			return bs.some((b) => f.d <= e.thickness / 2 + b.etal && (b.fin ? t.len - f.a : f.a) <= b.tas + b.chute);
+		};
+	}
 	var nextSeed = (s) => Math.imul(s >>> 0 || 1, 2654435761) + 2654435769 >>> 0 || 1;
 	var WALL_MODE_ABSENT = "avant";
 	var wallMode = (e) => e.retain === true ? "soutenement" : e.retain === false ? "sol" : WALL_MODE_ABSENT;
 	var CUT_SLOPE = 1;
 	var CUT_REACH$1 = 60;
 	var benchOf = (e) => optional(e.bench, clampWall(e).thickness, 0, 60);
+	var solEn = (hf, x, y) => at$3(hf, x, y);
 	var at$3 = (hf, x, y) => hf.get(Math.min(hf.nx - 1, Math.max(0, Math.round(x / hf.step))), Math.min(hf.ny - 1, Math.max(0, Math.round(y / hf.step))));
 	function wallFoot(hf, e, t = wallTrack(e), high = false, side = 0) {
 		const P = t.pts, n = P.length, foot = new Float64Array(n), r = e.thickness / 2 + OUT;
@@ -2166,6 +2196,15 @@
 				choices: [...PILLARS],
 				def: 0,
 				when: (e) => !wallClosed(e)
+			},
+			{
+				key: "crumble",
+				expert: true,
+				label: "Bout écroulé",
+				type: "choice",
+				choices: [...PILLARS],
+				def: 0,
+				when: (e) => !wallClosed(e) && e.retain !== true
 			}
 		],
 		actions: [{
@@ -2193,6 +2232,7 @@
 			readOptional(raw, out, "variation", 0, 1);
 			readOptional(raw, out, "copingStyle", 0, COPING_STYLES.length - 1);
 			readOptional(raw, out, "pillars", 0, PILLARS.length - 1);
+			readOptional(raw, out, "crumble", 0, PILLARS.length - 1);
 			readOptional(raw, out, "batter", BATTER_BOUNDS[0], BATTER_BOUNDS[1]);
 			if (raw.closed === true) out.closed = true;
 			return readCtrl(raw, out);
@@ -2303,8 +2343,15 @@
 			Math.min(P[k][1], P[k + 1][1]) - R,
 			Math.max(P[k][1], P[k + 1][1]) + R
 		]);
+		const ecr = crumbleEnds(sane, t.len), marge = ecr.length && !full ? copingSpan(sane) + 1.5 : 0;
 		const topOf = (x, y) => {
 			const f = frameOf$2(t, x, y);
+			for (const b of ecr) {
+				const s = b.fin ? t.len - f.a : f.a;
+				if (s >= b.tas + b.chute + marge) continue;
+				if (!full || f.over > 0 || f.d > half) return -Infinity;
+				return low[Math.min(low.length - 1, lowerIndex(t.cum, f.a))] + Math.min(crumbleTop(b, s), topAt ? topAt[Math.min(low.length - 1, lowerIndex(t.cum, f.a))] : top);
+			}
 			const pl = inPillar(f.a);
 			if (f.over > 0 || f.d > (pl ? pHalf : half) || !t.loop && (f.a < inset || f.a > t.len - inset)) return -Infinity;
 			if (crest !== null) {
@@ -8150,11 +8197,15 @@
 		};
 	}
 	var BORDS_SOL = /* @__PURE__ */ new WeakMap();
-	function noteSol(ctx, sol, bord) {
+	var BORDS_EXT = /* @__PURE__ */ new WeakMap();
+	var PARTAGES_SOL = /* @__PURE__ */ new WeakMap();
+	function noteSol(ctx, sol, bord, ext, partage) {
 		const c = ctx.sols;
 		if (!c) return null;
 		const s = sol(), k = s ? c.sols.push(s) : 0;
-		if (s && bord) BORDS_SOL.set(s, bord);
+		if (s && bord) BORDS_SOL.set(s, partage?.propre ?? bord);
+		if (s && partage) PARTAGES_SOL.set(s, partage);
+		if (s && ext) BORDS_EXT.set(s, ext);
 		return (q) => {
 			c.masque[q] = k;
 		};
@@ -9048,6 +9099,182 @@
 			return demi - Math.max(Math.abs(r.v), r.avant);
 		};
 	}
+	// src/core/operators/raccord.ts
+	var EPS$1 = 1e-6;
+	var ENTRE = 1;
+	var distanceA = (ctrl, droit, pas) => {
+		if (droit) {
+			const plat = ctrl.flat(), f = bordOnglet(plat, 0), g = repereOnglet(plat);
+			return {
+				d: (x, y) => -f(x, y),
+				cote: (x, y) => g(x, y).v
+			};
+		}
+		const t = track(ctrl, pas, false);
+		return {
+			d: (x, y) => frameOf$2(t, x, y).d,
+			cote: (x, y) => frameOf$2(t, x, y).s
+		};
+	};
+	var bouts = (P) => {
+		const n = P.length - 1;
+		if (Math.hypot(P[0][0] - P[n][0], P[0][1] - P[n][1]) < .5) return [];
+		return [[0, 1], [n, n - 1]].map(([a, b]) => {
+			const dx = P[a][0] - P[b][0], dy = P[a][1] - P[b][1], l = Math.hypot(dx, dy) || 1;
+			return {
+				p: P[a],
+				u: [dx / l, dy / l]
+			};
+		});
+	};
+	function planRaccords(els, bande, pas) {
+		const out = /* @__PURE__ */ new Map(), L = els.filter((e) => e.ctrl.length >= 2 && Math.hypot(...bornes(e.ctrl)) > EPS$1);
+		if (!L.some((e) => e.raccord)) return out;
+		const R = L.map((e) => {
+			const half = e.width / 2, top = half + bande(e), P = e.straight ? e.ctrl : track(e.ctrl, pas, false).pts;
+			const X = P.map((p) => p[0]), Y = P.map((p) => p[1]), m = 2 * top;
+			return {
+				e,
+				half,
+				top,
+				P,
+				bouts: bouts(P),
+				allonge: [0, 0],
+				...distanceA(e.ctrl, e.straight, pas),
+				box: [
+					Math.min(...X) - m,
+					Math.min(...Y) - m,
+					Math.max(...X) + m,
+					Math.max(...Y) + m
+				]
+			};
+		});
+		const pres = (a, b) => a !== b && (a.e.raccord || b.e.raccord) && a.box[0] < b.box[2] && b.box[0] < a.box[2] && a.box[1] < b.box[3] && b.box[1] < a.box[3];
+		const front = (r, k, s) => {
+			const { p, u } = r.bouts[k], a = r.half + s;
+			return [
+				-1,
+				-.5,
+				0,
+				.5,
+				1
+			].map((f) => [p[0] + u[0] * a - u[1] * f * r.half, p[1] + u[1] * a + u[0] * f * r.half]);
+		};
+		for (const a of R) a.bouts.forEach(({ p, u }, k) => {
+			for (const b of R) {
+				if (!pres(a, b) || b.d(p[0], p[1]) <= b.half + EPS$1 || !front(a, k, 0).some(([x, y]) => b.d(x, y) <= b.top + a.top - a.half + EPS$1)) continue;
+				const maxi = b.top - b.half + a.top + a.half;
+				let vise = false;
+				for (let s = 0; s <= maxi + a.half + b.half && !vise; s += .5) vise = b.d(p[0] + u[0] * s, p[1] + u[1] * s) <= b.half;
+				for (let s = 0; vise && s <= maxi; s += .5) if (front(a, k, s).every(([x, y]) => b.d(x, y) <= b.half - ENTRE)) {
+					a.allonge[k] = Math.max(a.allonge[k], s);
+					break;
+				}
+			}
+		});
+		const F = R.map((r) => {
+			if (!r.allonge[0] && !r.allonge[1]) return r;
+			const c = r.e.ctrl.map((p) => [...p]), n = c.length - 1;
+			r.bouts.forEach(({ p, u }, k) => {
+				if (r.allonge[k]) {
+					const q = [p[0] + u[0] * r.allonge[k], p[1] + u[1] * r.allonge[k]];
+					if (r.e.straight) c[k ? n : 0] = q;
+					else if (k) c.push(q);
+					else c.unshift(q);
+				}
+			});
+			const e = {
+				...r.e,
+				ctrl: c
+			}, P = r.e.straight ? c : track(c, pas, false).pts;
+			return {
+				...r,
+				e,
+				P,
+				bouts: bouts(P),
+				...distanceA(c, r.e.straight, pas)
+			};
+		});
+		const touche = (a, b) => {
+			const vu = (x, y, dx, dy) => [
+				-a.top,
+				-a.half,
+				0,
+				a.half,
+				a.top
+			].some((o) => b.d(x - dy * o, y + dx * o) <= (Math.abs(o) > a.half + EPS$1 ? b.half : b.top) + EPS$1);
+			for (let k = 0; k + 1 < a.P.length; k++) {
+				const [ax, ay] = a.P[k], ex = a.P[k + 1][0] - ax, ey = a.P[k + 1][1] - ay, l = Math.hypot(ex, ey), n = Math.max(1, Math.ceil(l / 2));
+				if (l > 0) {
+					for (let q = 0; q <= n; q++) if (vu(ax + ex * q / n, ay + ey * q / n, ex / l, ey / l)) return true;
+				}
+			}
+			return a.bouts.some((_, k) => front(a, k, 0).some(([x, y]) => b.d(x, y) <= b.top + EPS$1));
+		};
+		const finit = (a, b, k) => {
+			const { p, u } = a.bouts[k];
+			return b.d(p[0], p[1]) <= b.half + EPS$1 || b.d(p[0] + u[0] * a.half, p[1] + u[1] * a.half) <= b.half + EPS$1;
+		};
+		const dans = (a, b) => a.bouts.some((_, k) => finit(a, b, k));
+		const perdu = (a, b) => {
+			const l = a.bouts.flatMap(({ p, u }, k) => {
+				if (!finit(a, b, k)) return [];
+				let s = 0;
+				while (s < 4 * b.top && b.d(p[0] - u[0] * s, p[1] - u[1] * s) <= b.half + .5) s += .5;
+				return s < 4 * b.top ? [{
+					p,
+					u,
+					c: Math.sign(b.cote(p[0] - u[0] * s, p[1] - u[1] * s))
+				}] : [];
+			});
+			return l.length ? (x, y) => {
+				for (const { p, u, c } of l) {
+					const o = (x - p[0]) * u[0] + (y - p[1]) * u[1];
+					if (o > 0 && o < 2 * a.top && Math.hypot(x - p[0], y - p[1]) < 2 * a.top && b.d(x, y) > b.half && Math.sign(b.cote(x, y)) !== c) return 1;
+				}
+				return -1;
+			} : null;
+		};
+		const S = F.map((r) => ({
+			ctrl: r.e.ctrl,
+			half: r.half,
+			top: r.top,
+			d: r.d,
+			voisins: [],
+			apres: null
+		}));
+		F.forEach((a, i) => F.forEach((b, j) => {
+			if (j <= i || !pres(a, b) || !(touche(a, b) || touche(b, a))) return;
+			const ab = dans(a, b), ba = dans(b, a);
+			S[i].voisins.push({
+				r: S[j],
+				d: b.d,
+				perdu: ab && !ba ? perdu(a, b) : null
+			});
+			S[j].voisins.push({
+				r: S[i],
+				d: a.d,
+				perdu: ba && !ab ? perdu(b, a) : null
+			});
+			if (ab && !ba) S[i].apres = S[j];
+		}));
+		S.forEach((r, k) => {
+			if (r.voisins.length) out.set(F[k].e.id, r);
+		});
+		return out;
+	}
+	var bornes = (P) => [Math.max(...P.map((p) => p[0])) - Math.min(...P.map((p) => p[0])), Math.max(...P.map((p) => p[1])) - Math.min(...P.map((p) => p[1]))];
+	var chantiers = /* @__PURE__ */ new WeakMap();
+	function chantier(ctx) {
+		let c = chantiers.get(ctx);
+		if (!c) chantiers.set(ctx, c = {
+			els: [],
+			plan: null,
+			posees: /* @__PURE__ */ new Map(),
+			attente: /* @__PURE__ */ new Map()
+		});
+		return c;
+	}
 	var KERB_MIN = 1.6;
 	var SAMPLE$2 = 3;
 	var street = {
@@ -9071,7 +9298,8 @@
 			kerb: 1,
 			grade: deg$2(6),
 			bank: deg$2(35),
-			straight: true
+			straight: true,
+			raccord: true
 		}),
 		fields: [
 			{
@@ -9089,6 +9317,12 @@
 				key: "sidewalk",
 				label: "Trottoir",
 				unit: "mm"
+			},
+			{
+				key: "raccord",
+				label: "Raccorder aux autres routes",
+				type: "bool",
+				def: false
 			},
 			...champsTexture(),
 			{
@@ -9124,6 +9358,8 @@
 		help: (e) => `Chaussée plane en travers, pente en long ≤ ${(e.grade * 180 / Math.PI).toFixed(0)}° ; ${e.sidewalk >= 1.6 ? `trottoirs de ${e.sidewalk} mm` : `bordure de ${KERB_MIN} mm`}. ${pinGradeHelp(e)}${PIN_HELP} ${LINE_HELP}`,
 		read: (raw, out) => {
 			if (typeof raw.straight !== "boolean") out.straight = false;
+			if (typeof raw.raccord === "boolean") out.raccord = raw.raccord;
+			else delete out.raccord;
 			readOptional(raw, out, "raise", -30, 30);
 			lireTexture(raw, out);
 			return readCtrl(raw, out);
@@ -9137,6 +9373,7 @@
 			rank: 2,
 			run: (ctx, e) => {
 				if (e.ctrl.length < 2) return;
+				chantier(ctx).els.push(e);
 				const t = track(e.ctrl, SAMPLE$2, e.straight), reach = e.width / 2 + band(e) + 3;
 				ctx.reserved.push((x, y) => {
 					const [x0, x1, y0, y1] = t.box;
@@ -9148,7 +9385,7 @@
 		stages: [{
 			phase: "trace",
 			rank: 1,
-			run: applyStreet
+			run: poserRue
 		}]
 	};
 	function pinGrades(e) {
@@ -9225,11 +9462,56 @@
 		const u = (a - c[lo]) / (c[hi] - c[lo] || 1);
 		return level[lo] + (level[hi] - level[lo]) * u;
 	}
-	function applyStreet(ctx, e) {
+	function poserRue(ctx, e) {
+		if (e.ctrl.length < 2) return;
+		const c = chantier(ctx), r = (c.plan ??= planRaccords(c.els, (r) => band(r), SAMPLE$2)).get(e.id);
+		if (!r) return applyStreet(ctx, e);
+		if (r.apres && !c.posees.has(r.apres)) {
+			c.attente.set(r.apres, [...c.attente.get(r.apres) ?? [], e]);
+			return;
+		}
+		applyStreet(ctx, {
+			...e,
+			ctrl: r.ctrl,
+			...e.pointZ ? { pointZ: pointsCales(e, r.ctrl) } : {}
+		}, r);
+		for (const a of c.attente.get(r) ?? []) poserRue(ctx, a);
+	}
+	var pointsCales = (e, ctrl) => ctrl.length === e.ctrl.length ? e.pointZ : ctrl.map((p) => {
+		const k = e.ctrl.findIndex((o) => o[0] === p[0] && o[1] === p[1]);
+		return k < 0 ? null : e.pointZ[k] ?? null;
+	});
+	var RAMPE = 40;
+	var portee = (ctx, p, R, top) => p.e.straight ? nearestMitre(ctx.hf, p.e.ctrl, R, top) : nearest(ctx.hf, p.t, R);
+	function accroches(ctx, e, r, t, level) {
+		const posees = chantier(ctx).posees, out = [], rangs = [...posees.keys()];
+		for (const { r: v, d } of r.voisins) {
+			const p = posees.get(v);
+			if (!p) continue;
+			let ecart = 0;
+			t.pts.forEach(([x, y], k) => {
+				if (d(x, y) <= v.top + r.top) ecart = Math.max(ecart, Math.abs(levelAt(p.t, p.level, frameOf$2(p.t, x, y).a) - level[k]));
+			});
+			const rampe = Math.min(150, Math.max(RAMPE, widthFor(ecart, e.grade))), { dist, along } = portee(ctx, p, v.top + rampe, v.top);
+			out.push({
+				rang: rangs.indexOf(v),
+				half: v.half,
+				top: v.top,
+				kerb: p.e.kerb,
+				rampe,
+				dist,
+				niveau: (q) => levelAt(p.t, p.level, along.get(q)),
+				sol: !!motifDe(p.e)
+			});
+		}
+		return out.sort((a, b) => b.rang - a.rang);
+	}
+	function applyStreet(ctx, e, route) {
 		if (e.ctrl.length < 2) return;
 		const { data } = ctx.hf;
 		const { t, level } = streetProfile(ctx.hf, e);
-		const half = e.width / 2, top = half + band(e);
+		if (route && e.straight) paliers(e.ctrl, t, level, route.top);
+		const half = e.width / 2, b = band(e), top = half + b;
 		let worst = 0;
 		const P = t.pts;
 		for (let k = 0; k < P.length; k++) {
@@ -9244,6 +9526,15 @@
 		const R = top + skirt + 1;
 		const { dist, along } = e.straight ? nearestMitre(ctx.hf, e.ctrl, R, top) : nearest(ctx.hf, t, R);
 		const aa = ctx.hf.step;
+		const A = route ? accroches(ctx, e, route, t, level) : null;
+		if (route) chantier(ctx).posees.set(route, {
+			e,
+			t,
+			level
+		});
+		const dedans = e.straight ? bordOnglet(e.ctrl.flat(), half) : (x, y) => half - frameOf$2(t, x, y).d;
+		const dehors = e.straight ? bordOnglet(e.ctrl.flat(), top) : (x, y) => top - frameOf$2(t, x, y).d;
+		const perdus = (route?.voisins ?? []).flatMap((v) => v.perdu && chantier(ctx).posees.has(v.r) ? [v.perdu] : []), hors = perdus.length ? (x, y) => perdus.some((f) => f(x, y) > 0) ? -9 : dehors(x, y) : dehors;
 		const note = noteSol(ctx, () => solDe(e, {
 			x: 0,
 			y: 0,
@@ -9251,14 +9542,36 @@
 			trace: (e.straight ? e.ctrl : t.pts).flat(),
 			portee: 2 * top,
 			...e.straight ? { onglet: true } : {}
-		}), e.straight ? bordOnglet(e.ctrl.flat(), half) : (x, y) => half - frameOf$2(t, x, y).d);
+		}), dedans, b > 0 ? hors : void 0, route && partage(ctx, route, dedans));
+		const nx = ctx.hf.nx;
 		dist.forEach((d, q) => {
 			if (d >= R) return;
-			const L = levelAt(t, level, along.get(q));
-			const walk = L + e.kerb;
+			let L = levelAt(t, level, along.get(q)), kerb = e.kerb, u = Math.min(1, Math.max(0, (d - half) / aa + .5));
+			if (A) {
+				if (perdus.length && perdus.some((f) => f(q % nx * aa, Math.floor(q / nx) * aa) > 0)) return;
+				let reste = false;
+				for (const v of A) {
+					const dv = v.dist.get(q);
+					if (dv === void 0) continue;
+					if (dv <= v.half) {
+						if (d <= top) data[q] = Math.min(data[q], v.niveau(q) + v.kerb * Math.min(u, Math.max(0, (dv - v.half) / aa + .5)));
+						reste = true;
+						continue;
+					}
+					if (dv <= v.top && d > top) {
+						reste = true;
+						continue;
+					}
+					const w = smoothstep(0, v.rampe, dv - v.top), n = v.niveau(q);
+					L = n + (L - n) * w;
+					kerb = v.kerb + (kerb - v.kerb) * w;
+					u = Math.min(u, Math.max(0, (dv - v.half) / aa + .5));
+				}
+				if (reste) return;
+			}
+			const walk = L + kerb;
 			if (d <= top) {
-				const u = Math.min(1, Math.max(0, (d - half) / aa + .5));
-				data[q] = L + e.kerb * u;
+				data[q] = L + kerb * u;
 				ctx.surf[q] = d <= half ? SURFACE.pave : SURFACE.trottoir;
 				if (d <= half) note?.(q);
 				return;
@@ -9274,6 +9587,71 @@
 			reach: top + 4,
 			ramp: Math.tan(e.grade)
 		});
+	}
+	function paliers(ctrl, t, level, top) {
+		const a = ctrlAbscissas(ctrl, SAMPLE$2, t.cum), n = ctrl.length - 1, boucle = n > 2 && Math.hypot(ctrl[0][0] - ctrl[n][0], ctrl[0][1] - ctrl[n][1]) < .5, avant = level.slice();
+		const dir = (k) => Math.atan2(ctrl[k + 1][1] - ctrl[k][1], ctrl[k + 1][0] - ctrl[k][0]);
+		const large = (k, k2) => {
+			let v = Math.abs(dir(k2) - dir(k)) % (2 * Math.PI);
+			if (v > Math.PI) v = 2 * Math.PI - v;
+			return top * Math.tan(Math.min(v, 2.6) / 2);
+		};
+		const P = [];
+		const bout = boucle ? (levelAt(t, avant, 0) + levelAt(t, avant, t.len)) / 2 : 0;
+		if (boucle) P.push({
+			a: 0,
+			w: large(n - 1, 0),
+			z: bout
+		});
+		for (let k = 1; k < n; k++) P.push({
+			a: a[k],
+			w: large(k - 1, k),
+			z: levelAt(t, avant, a[k])
+		});
+		if (boucle) P.push({
+			a: t.len,
+			w: large(n - 1, 0),
+			z: bout
+		});
+		P.forEach((p, k) => {
+			const reste = Math.min(k ? p.a - P[k - 1].a : Infinity, k + 1 < P.length ? P[k + 1].a - p.a : Infinity);
+			p.w = p.w < .1 ? 0 : Math.min(p.w + SAMPLE$2, .45 * reste);
+		});
+		const Q = P.filter((p) => p.w > 0);
+		t.cum.forEach((c, k) => {
+			const j = Q.findIndex((p) => p.a + p.w > c), s = j < 0 ? null : Q[j], g = j < 0 ? Q[Q.length - 1] : Q[j - 1];
+			if (s && c >= s.a - s.w) {
+				level[k] = s.z;
+				return;
+			}
+			const eg = g ? g.z - levelAt(t, avant, g.a + g.w) : 0, es = s ? s.z - levelAt(t, avant, s.a - s.w) : 0, x0 = g ? g.a + g.w : 0, x1 = s ? s.a - s.w : t.len, u = x1 > x0 ? (c - x0) / (x1 - x0) : 0;
+			level[k] = avant[k] + (g ? eg * (s ? 1 - u : Math.max(0, 1 - (c - x0) / 60)) : 0) + (s ? es * (g ? u : Math.max(0, 1 - (x1 - c) / 60)) : 0);
+		});
+	}
+	function partage(ctx, r, dedans) {
+		const posees = chantier(ctx).posees, V = r.voisins.map((v) => ({
+			...v,
+			pave: () => {
+				const p = posees.get(v.r);
+				return !!p && !!motifDe(p.e);
+			}
+		}));
+		const avant = V.filter((v) => posees.has(v.r));
+		const nu = (x, y, l) => {
+			let d = dedans(x, y);
+			for (const v of l) d = Math.min(d, v.d(x, y) - v.r.half);
+			return avant.some((v) => v.perdu && v.perdu(x, y) > 0) ? -9 : d;
+		};
+		const nues = avant.filter((v) => !v.pave());
+		return {
+			propre: (x, y) => nu(x, y, avant),
+			plein: (x, y) => nu(x, y, nues),
+			voisin: (x, y) => {
+				let d = -Infinity;
+				for (const v of V) if (v.pave()) d = Math.max(d, v.r.half - v.d(x, y));
+				return d;
+			}
+		};
 	}
 	function nearestMitre(hf, ctrl, R, limit) {
 		const dist = /* @__PURE__ */ new Map(), along = /* @__PURE__ */ new Map();
@@ -11327,7 +11705,7 @@
 		if (!f) faits$1.set(t, f = { v: calcule(t) });
 		return f.v;
 	}
-	function calcule(t) {
+	function solsBruts(t) {
 		const L = t.landscape;
 		if (!L) return null;
 		const { nx, ny, step } = t.height, S = L.surface, fige = L.sols?.traces, neuves = [];
@@ -11349,6 +11727,61 @@
 				if (Math.hypot((D[q + b] - D[q - a]) / ((a + b) * step), (D[q + d * nx] - D[q - c * nx]) / ((c + d) * step)) > 1) M[q] = 0;
 			}
 		}
+		return {
+			M,
+			X,
+			traces,
+			textures
+		};
+	}
+	function retraitsDe(t, step) {
+		const out = [], els = t.landscape?.elements ?? [];
+		for (const e0 of wallsOf(els)) {
+			if (e0.ctrl.length < 2) continue;
+			const { w, R, boite } = piedMur(e0);
+			out.push({
+				boite,
+				d: (x, y) => {
+					const f = frameOf$2(w, x, y);
+					return w.loop ? f.d - R : Math.max(f.d - R, f.over - MARGE$3);
+				}
+			});
+		}
+		for (const e of els) {
+			if (e.kind !== "decor") continue;
+			const d = e;
+			if (!anchored(d) && !estAccessoire(d)) continue;
+			const R = Math.max(anchored(d) ? shieldExtent(d, step) : 0, rayonPied(d)) + MARGE$3, coins = !d.round && !isBridge(d);
+			out.push({
+				boite: [
+					d.x - R,
+					d.y - R,
+					d.x + R,
+					d.y + R
+				],
+				d: (x, y) => Math.min(footSdf(d, x, y) - MARGE$3, coins ? rectSdf(d, x, y) - MARGE$3 : Infinity, anchored(d) ? shieldSdf(d, x, y, step) - SHIELD_FADE : Infinity)
+			});
+		}
+		return out;
+	}
+	function piedMur(e0) {
+		const e = clampWall(e0), w = wallTrack(e), p = pillarsOn(e, w.len), pw = pillarWidth(e), R = Math.max(e.thickness, p.start || p.end ? pw : 0) / 2 + (e.terracePillar?.out ?? 0) + MARGE$3;
+		const [x0, x1, y0, y1] = w.box;
+		return {
+			w,
+			R,
+			boite: [
+				x0 - R,
+				y0 - R,
+				x1 + R,
+				y1 + R
+			]
+		};
+	}
+	function calcule(t) {
+		const b = solsBruts(t);
+		if (!b) return null;
+		const L = t.landscape, { nx, ny, step } = t.height, { M, X, traces, textures } = b;
 		const vide = (x0, y0, x1, y1, dedans) => {
 			const i0 = Math.max(0, Math.floor(x0 / step)), i1 = Math.min(nx - 1, Math.ceil(x1 / step)), j0 = Math.max(0, Math.floor(y0 / step)), j1 = Math.min(ny - 1, Math.ceil(y1 / step));
 			for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
@@ -11361,9 +11794,8 @@
 		};
 		for (const e0 of wallsOf(L.elements)) {
 			if (e0.ctrl.length < 2) continue;
-			const e = clampWall(e0), w = wallTrack(e), p = pillarsOn(e, w.len), pw = pillarWidth(e), R = Math.max(e.thickness, p.start || p.end ? pw : 0) / 2 + (e.terracePillar?.out ?? 0) + MARGE$3;
-			const [x0, x1, y0, y1] = w.box;
-			vide(x0 - R, y0 - R, x1 + R, y1 + R, (x, y) => {
+			const { w, R, boite: [x0, y0, x1, y1] } = piedMur(e0);
+			vide(x0, y0, x1, y1, (x, y) => {
 				const f = frameOf$2(w, x, y);
 				return f.d <= R && (w.loop || f.over <= MARGE$3);
 			});
@@ -11435,6 +11867,7 @@
 			const q = j * n + i, a = ajouts?.masque[q] ?? 0;
 			masque[q] = a ? K + a : ajoute(q) ? 0 : fige.masque[Math.round(Math.min(last, j * step / step0)) * n0 + Math.round(Math.min(last, i * step / step0))];
 		}
+		fige.sols.forEach((s, k) => BORDS_SOL.set(s, bordFige(fige.masque, n0, step0, k + 1)));
 		const t = fige.traces, X = t?.interdit, au = (k) => Math.round(Math.min(last, k * step / step0));
 		const traces = t && {
 			traces: t.traces,
@@ -11444,6 +11877,15 @@
 			sols: [...fige.sols, ...ajouts?.sols ?? []],
 			masque,
 			...traces ? { traces } : {}
+		};
+	}
+	function bordFige(M, n, step, k) {
+		const R = Math.ceil(3 / step);
+		return (x, y) => {
+			const a = Math.min(n - 1, Math.max(0, x / step)), b = Math.min(n - 1, Math.max(0, y / step)), i = Math.round(a), j = Math.round(b), dedans = M[j * n + i] === k;
+			let d = R;
+			for (let q = Math.max(0, j - R); q <= Math.min(n - 1, j + R); q++) for (let p = Math.max(0, i - R); p <= Math.min(n - 1, i + R); p++) if (M[q * n + p] === k !== dedans) d = Math.min(d, Math.hypot(p - a, q - b));
+			return (dedans ? 1 : -1) * Math.max(.01, d - .5) * step;
 		};
 	}
 	function plages(M) {
@@ -16855,6 +17297,230 @@
 		for (let k = 0; k < 64; k++) t.set(morceauRoche(k), k * 168 * 168);
 		return t;
 	}
+	// src/core/muretEcroule.ts
+	function ecrouler(e, t, hf, stones, copings, foot, bas) {
+		const L = t.len, D = e.thickness, bouts = crumbleEnds(e, L);
+		if (!bouts.length) return null;
+		const out = {
+			retirees: /* @__PURE__ */ new Set(),
+			nues: [],
+			tetes: [],
+			seules: [],
+			rocs: [],
+			ancres: [],
+			noyau: [0, L]
+		};
+		const cops = new Set(copings.map((c) => c.i));
+		for (const b of bouts) bout(b);
+		return out;
+		function bout(b) {
+			const r = mulberry32((Math.imul(e.seed >>> 0 || 1, 2654435761) ^ (b.fin ? 1540483477 : 461845907)) >>> 0 || 1);
+			const R = (x, y) => x + (y - x) * r();
+			const Z = b.tas + b.chute, H = b.H, BURY = wallBury(e);
+			const k = (s) => {
+				const a = b.fin ? L - s : s;
+				let q = 0;
+				while (q + 1 < t.cum.length && t.cum[q + 1] <= a) q++;
+				return Math.min(foot.length - 1, q);
+			};
+			const pied = (s) => foot[k(s)];
+			const lieu = (s, v) => {
+				const q = Math.min(t.pts.length - 2, k(Math.max(0, s))), [ax, ay] = t.pts[q], [bx, by] = t.pts[q + 1], l = Math.hypot(bx - ax, by - ay) || 1;
+				const tx = (bx - ax) / l, ty = (by - ay) / l, d = (b.fin ? L - s : s) - t.cum[q];
+				return [ax + tx * d - ty * v, ay + ty * d + tx * v];
+			};
+			const blocs = [];
+			stones.forEach((p, i) => {
+				const o = {
+					i,
+					s0: Infinity,
+					s1: -Infinity,
+					v0: Infinity,
+					v1: -Infinity,
+					z0: Infinity,
+					z1: -Infinity,
+					cop: cops.has(i)
+				};
+				for (const [x, y, z] of p) {
+					const f = frameOf$2(t, x, y), s = (b.fin ? L - f.a : f.a) - f.over;
+					o.s0 = Math.min(o.s0, s);
+					o.s1 = Math.max(o.s1, s);
+					o.v0 = Math.min(o.v0, f.s);
+					o.v1 = Math.max(o.v1, f.s);
+					o.z0 = Math.min(o.z0, z);
+					o.z1 = Math.max(o.z1, z);
+				}
+				if (o.s0 < Z + 25) blocs.push(o);
+			});
+			blocs.sort((p, q) => p.z0 - q.z0 || p.i - q.i);
+			const reste = [], enTravers = (p, q) => Math.min(p.v1, q.v1) - Math.max(p.v0, q.v0) > .6;
+			for (const o of blocs) {
+				const jeu = (r() - .5) * .16 * H;
+				let garde = true;
+				if (o.cop) garde = o.s0 >= Z - .2;
+				else if (o.s0 < Z) {
+					const s = o.s0 + .35 * (o.s1 - o.s0), h = o.z1 - o.z0;
+					garde = o.z1 - pied(s) <= crumbleTop(b, s) + .3 * h + jeu * Math.min(1, (Z - s) / (.2 * H));
+				}
+				if (garde && o.s0 < Z && o.z0 > pied(o.s0) + .6) {
+					const s = o.s0 + .9;
+					garde = reste.some((q) => q.s0 <= s && q.s1 > s && q.z1 >= o.z0 - 1 && q.z0 < o.z0 && enTravers(o, q));
+				}
+				if (garde) reste.push(o);
+				else out.retirees.add(o.i);
+			}
+			const der = reste.filter((o) => o.cop).sort((p, q) => p.s0 - q.s0)[0], fin = der ? der.s0 + Math.min(1, .33 * (der.s1 - der.s0)) : Z + 1;
+			if (b.fin) out.noyau[1] = L - fin;
+			else out.noyau[0] = fin;
+			for (const o of reste) {
+				if (o.s0 < fin + 1 && !reste.some((q) => q !== o && q.s0 < o.s0 - .8 && q.s1 > o.s0 - .8 && Math.min(q.z1, o.z1) - Math.max(q.z0, o.z0) > .7 * (o.z1 - o.z0) && enTravers(o, q))) out.tetes.push(o.i);
+				if (o.s0 >= fin + 3 || o.cop) continue;
+				const m = (o.s0 + o.s1) / 2, cote = o.v0 > -1 ? 1 : o.v1 < 1 ? -1 : 0, zm = (o.z0 + o.z1) / 2;
+				const seule = cote !== 0 && o.s0 < fin && [
+					.15,
+					.5,
+					.85
+				].some((p) => {
+					const s = o.s0 + p * (o.s1 - o.s0);
+					return s < fin && !reste.some((q) => q !== o && q.s0 - .6 <= s && q.s1 + .6 >= s && q.z0 - .6 <= zm && q.z1 + .6 >= zm && (cote > 0 ? q.v0 < -1 : q.v1 > 1));
+				});
+				if (seule) out.seules.push(o.i);
+				boite(o, bas[k(m)] - BURY - .5, lieu, seule);
+				if (o.s0 < fin && !reste.some((q) => q !== o && q.s0 < m && q.s1 > m && q.z0 > o.z1 - .8 && enTravers(o, q))) out.nues.push(o.i);
+			}
+			const T = Math.max(3, STONE_MEAN * stoneScale(e)), W = (hf.nx - 1) * hf.step, V = (hf.ny - 1) * hf.step;
+			const poses = [];
+			const roc = (s, v, taille, libre, haut) => {
+				const [x, y] = lieu(s, v), lx = taille / 2, ly = lx * R(.62, .88), ang = haut === void 0 ? R(0, Math.PI) : R(-.6, .6) + Math.atan2(lieu(0, 0)[1] - lieu(4, 0)[1], lieu(0, 0)[0] - lieu(4, 0)[0]);
+				if (x < lx + .5 || y < lx + .5 || x > W - lx - .5 || y > V - lx - .5) return false;
+				if (libre && poses.some((q) => Math.hypot(q.x - x, q.y - y) < libre * (q.r + lx))) return false;
+				let bz = Infinity, hz = -Infinity;
+				const f0 = pied(Math.max(0, s));
+				if (Math.abs(v) < D / 2 + 1 && s > -1.5) {
+					bz = bas[k(Math.max(0, s))];
+					hz = f0;
+				} else for (const [dx, dy] of [
+					[0, 0],
+					[lx, 0],
+					[-lx, 0],
+					[0, lx],
+					[0, -lx]
+				]) {
+					const z = solEn(hf, x + dx, y + dy);
+					bz = Math.min(bz, z);
+					hz = Math.max(hz, z);
+				}
+				if (hz - bz > .6 * taille || Math.abs(bz - f0) > 1.5 + .7 * Math.max(0, Math.abs(v) - D / 2, -s)) return false;
+				let h = taille * R(.5, .72), zb = bz;
+				if (haut !== void 0) {
+					let sup = hz;
+					for (const q of reste) if (!q.cop && q.s0 < s && q.s1 > s && q.v0 < v + .5 && q.v1 > v - .5) sup = Math.max(sup, q.z1);
+					for (const q of poses) if (Math.hypot(q.x - x, q.y - y) < .7 * (q.r + lx)) sup = Math.max(sup, q.top);
+					zb = sup - .3 * h;
+					h = Math.min(h, hz + haut - zb);
+					if (h < 1.6 || hz + haut - sup < .7) return false;
+				}
+				const c = Math.cos(ang), d = Math.sin(ang), px = R(-.3, .3) * h / lx, py = R(-.3, .3) * h / ly, pts = [];
+				const fait = [
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7
+				].map((q) => {
+					const a = q * Math.PI / 4 + R(-.25, .25), m = Math.min(1.25, 1 / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a)))) * R(.86, 1.02);
+					return [
+						Math.cos(a) * m,
+						Math.sin(a) * m,
+						R(.6, .82),
+						R(-.08, .08)
+					];
+				});
+				const anneau = (z, m, pente) => {
+					for (const q of fait) {
+						const u = q[0] * lx * m(q), w = q[1] * ly * m(q);
+						pts.push([
+							x + u * c - w * d,
+							y + u * d + w * c,
+							z + pente * (px * u + py * w + q[3] * h)
+						]);
+					}
+				};
+				const pose = zb > bz + .05;
+				anneau(pose ? zb : zb - 1.2, () => .97, 0);
+				anneau(zb + .45 * h, () => 1, .4);
+				anneau(zb + .86 * h, (q) => q[2], 1);
+				if (pose) {
+					anneau(zb - .5 * ly, () => .5, 0);
+					ancre(pts, .45, bz - BURY - .5);
+				}
+				out.rocs.push(pts);
+				poses.push({
+					x,
+					y,
+					r: lx,
+					top: zb + .8 * h
+				});
+				return true;
+			};
+			const taille = () => T * R(.85, 1.4), essais = (n, f) => {
+				for (let q = 0, m = 0; q < 14 * n && m < n; q++) if (f()) m++;
+			};
+			for (const c of [-1, 1]) for (let s = R(-.1, .1) * H; s < b.tas + .8 * b.chute; s += R(.8, 1.25) * T) if (r() < .85) {
+				const q = taille();
+				roc(s, c * (D / 2 + R(.05, .4) * q), q, .45);
+			}
+			for (let s = -.25 * T; s < b.tas + .35 * b.chute; s += R(.55, .85) * T) for (const c of [-1, 1]) {
+				const q = taille();
+				roc(s + R(-.2, .2) * T, c * R(.12, .32) * D, q, 0, Math.min(.42 * H, 1.2 * crumbleTop(b, Math.max(0, s))));
+			}
+			const ciel = (s) => Math.max(0, ...reste.filter((o) => o.s0 <= s && o.s1 >= s).map((o) => o.z1 - pied(s)));
+			for (let s = .5 * b.tas; s < Z + 1; s += .5) {
+				const z = ciel(s), saut = ciel(s + .5) - z;
+				if (saut > .26 * H) {
+					const q = T * R(.9, 1.15);
+					roc(s + .25 - .42 * q, R(-.12, .12) * D, q, 0, z + Math.min(.5 * saut, .25 * H));
+				}
+			}
+			for (const c of [-1, 1]) essais(r() < .5 ? 3 : 4, () => {
+				const q = taille(), u = r();
+				return roc(R(-.3 * b.etal, b.tas + .8 * b.chute), c * (D / 2 + .9 * q + u * u * Math.max(0, b.etal - 1.5 * q)), q, 1.05);
+			});
+			essais(r() < .5 ? 2 : 3, () => {
+				const q = taille(), u = r();
+				return roc(-(.7 * q + u * u * Math.max(0, b.etal - 1.25 * q)), R(-.5, .5) * D, q, 1);
+			});
+		}
+		function boite(o, sol, lieu, seule) {
+			const n = out.ancres.length, m = Math.min(1, .3 * (o.s1 - o.s0)) + .011 * (n % 7), w = .75 + .012 * (n % 5), dedans = seule ? -Math.max(0, o.v0, -o.v1) - .5 : .05 + .007 * (n % 6);
+			const v0 = o.v0 < -1 ? o.v0 + w : -dedans, v1 = o.v1 > 1 ? o.v1 - w : dedans, pts = [];
+			if (v1 - v0 < .4) {
+				ancre(stones[o.i], .6, sol);
+				return;
+			}
+			for (const s of [o.s0 + m, o.s1 - m]) for (const v of [v0, v1]) for (const z of [sol - .013 * (n % 5), o.z0 + .6 * (o.z1 - o.z0)]) pts.push([...lieu(s, v), z]);
+			out.ancres.push(pts);
+		}
+		function ancre(p, m, sol) {
+			let x = 0, y = 0, z0 = Infinity, z1 = -Infinity;
+			for (const q of p) {
+				x += q[0] / p.length;
+				y += q[1] / p.length;
+				z0 = Math.min(z0, q[2]);
+				z1 = Math.max(z1, q[2]);
+			}
+			const m1 = m - .011 * (out.ancres.length % 7), pts = [];
+			for (const q of p) for (const z of [sol - .013 * (out.ancres.length % 5), z0 + .6 * (z1 - z0)]) pts.push([
+				x + (q[0] - x) * m1,
+				y + (q[1] - y) * m1,
+				z
+			]);
+			out.ancres.push(pts);
+		}
+	}
 	// src/core/stoneWall.ts
 	var CORE_INSET = .7;
 	var CORE_LAP = .3;
@@ -17006,6 +17672,7 @@
 		if (crestBody !== null) for (let q = 0; q < foot.length; q++) footLow = Math.min(footLow, foot[q]);
 		const topBody = crestBody !== null ? Math.max(1, crestBody - footLow) : bodyAt ? Math.max(body, ...e.ctrl.map((_, i) => wallHeightAtPoint(e0, i) - cop)) : body;
 		const stones = [], core = [];
+		const cordes = [];
 		if (L < 2 || e.ctrl.length < 2) return {
 			stones,
 			core,
@@ -17102,6 +17769,11 @@
 				}
 			}
 			stones.push(pts);
+			cordes.push([
+				a0,
+				a1,
+				v0 >= 0 ? 1 : v1 <= 0 ? -1 : 0
+			]);
 		};
 		const dry = isDry(e0), niveau = crestBody !== null, pied = (x) => niveau ? footLow : baseOf(x - 2, x + 2);
 		const pierreSeche = (p, sg, plein) => {
@@ -17146,6 +17818,11 @@
 				}
 			}
 			stones.push(pts);
+			cordes.push([
+				p0,
+				p1,
+				plein ? 0 : sg
+			]);
 		};
 		if (dry) {
 			const size = 5.5 * k;
@@ -17411,6 +18088,10 @@
 				a = nb;
 			}
 		}
+		const ecr = ecrouler(e, t, hf, stones, copings, foot, lo ?? foot);
+		if (ecr) {
+			for (let q = copings.length - 1; q >= 0; q--) if (ecr.retirees.has(copings[q].i)) copings.splice(q, 1);
+		}
 		const C0 = pil.start ? A0 - PILLAR_LAP : 0, C1 = pil.end ? A1 + PILLAR_LAP : L, CL = C1 - C0;
 		const n = Math.max(1, Math.ceil(CL / 4)), hv = D / 2 - CORE_INSET;
 		const cut = [];
@@ -17423,8 +18104,40 @@
 			];
 			for (let s = 0; s + 1 < lim.length; s++) cut.push(...splitAt(cs, lim[s], lim[s + 1]));
 		}
+		if (ecr) {
+			const [m0, m1] = ecr.noyau, garde = cut.filter(([a, b]) => b > m0 + .3 && a < m1 - .3).map(([a, b, p, q]) => [
+				Math.max(a, m0),
+				Math.min(b, m1),
+				a < m0 ? void 0 : p,
+				b > m1 ? void 0 : q
+			]);
+			cut.splice(0, cut.length, ...garde);
+		}
 		const coreTops = [];
-		const N0 = dry && !pil.start ? CORE_INSET : 0, N1 = dry && !pil.end ? L - CORE_INSET : L;
+		const rentre = (a0, a1, sg) => {
+			let g = 0;
+			for (const [s0, s1, cote] of cordes) for (const tour of t.loop ? [
+				-L,
+				0,
+				L
+			] : [0]) {
+				const p = s0 + tour, q = s1 + tour, b0 = Math.max(a0, p), b1 = Math.min(a1, q);
+				if (cote && cote !== sg || b1 - b0 < .05) continue;
+				const A = frameAt(t, p + .01), B = frameAt(t, q - .01), l = Math.hypot(B[0] - A[0], B[1] - A[1]);
+				if (l < .5) continue;
+				const nx = -(B[1] - A[1]) / l, ny = (B[0] - A[0]) / l, face = D / 2 * Math.min(A[2] * nx + A[3] * ny, B[2] * nx + B[3] * ny);
+				for (const s of [
+					b0 + .01,
+					(b0 + b1) / 2,
+					b1 - .01
+				]) {
+					const F = frameAt(t, s), v = (F[0] - A[0]) * nx + (F[1] - A[1]) * ny + sg * hv * (F[2] * nx + F[3] * ny);
+					g = Math.max(g, sg * v - face + CORE_INSET);
+				}
+			}
+			return g > .39999999999999997 ? Math.min(Math.ceil(g / .25) * .25, hv - .4) : 0;
+		};
+		const N0 = Math.max(ecr?.noyau[0] ?? 0, dry && !pil.start ? CORE_INSET : 0), N1 = Math.min(ecr?.noyau[1] ?? L, dry && !pil.end ? L - CORE_INSET : L);
 		for (const [a0, a1, q0, q1] of cut) {
 			const base = footMin(t, foot, a0 - 2, a1 + 2), under = lo ? base - footMin(t, lo, a0 - 2, a1 + 2) : 0;
 			let zt = crestBody !== null ? crestBody - base + .5 : lowBody(a0 - 6, a1 + 6) + .5;
@@ -17435,6 +18148,7 @@
 			coreTops.push(base + zt);
 			const pts = [];
 			const LAP = dry ? .43 : CORE_LAP, e0 = closed ? a0 - LAP : Math.max(N0, a0 - CORE_LAP), e1 = closed ? a1 + LAP : Math.min(N1, a1 + CORE_LAP);
+			const recul = [rentre(e0, e1, -1), rentre(e0, e1, 1)];
 			for (const [a, c, start] of [[
 				e0,
 				q0,
@@ -17447,7 +18161,7 @@
 				const [px, py, nx, ny, qx, qy] = c ? endOf(a, start, c) : endOf(a, start);
 				const o = c ? start ? -.3 : CORE_LAP : 0;
 				for (const v of [-hw, hw]) for (const zz of [-BURY - .5 - under, zt]) {
-					const vv = lean(v, base + zz, base, a);
+					const vv = lean(v, base + zz, base, a) + (v < 0 ? recul[0] : -recul[1]);
 					pts.push([
 						px + qx * o + nx * vv,
 						py + qy * o + ny * vv,
@@ -17571,13 +18285,32 @@
 			}
 			core.push(pts);
 		}
+		if (ecr) {
+			const reste = stones.filter((p, i) => !ecr.retirees.has(i)), rang = new Map(reste.map((p, i) => [p, i]));
+			const [nues, tetes, seules] = [
+				ecr.nues,
+				ecr.tetes,
+				ecr.seules
+			].map((l) => new Set(l.map((i) => rang.get(stones[i]))));
+			return {
+				stones: [...reste, ...ecr.rocs],
+				core: [...core, ...ecr.ancres],
+				count: reste.length + ecr.rocs.length,
+				bouts: {
+					rocs: ecr.rocs.length,
+					nues,
+					tetes,
+					seules
+				}
+			};
+		}
 		return {
 			stones,
 			core,
 			count: stones.length
 		};
 	}
-	function stoneFaces(e0, stones) {
+	function stoneFaces(e0, stones, bouts) {
 		const e = clampWall(e0), t = wallTrack(e), tours = cornersOf(e, t), W = pillarWidth(e0) + 2;
 		return stones.map((p, i) => {
 			let x = 0, y = 0;
@@ -17594,15 +18327,29 @@
 				u1 = Math.max(u1, Math.abs((px - ox) * ny - (py - oy) * nx));
 				z1 = Math.max(z1, pz);
 			}
-			const cote = v0 < -1 && v1 > 1 ? 0 : v1 > -v0 ? 1 : -1;
-			const tete = !t.loop && (a < W || a > t.len - W), bout = tete || cote === 0 && tours.some((c) => Math.abs(c.a - a) < e.thickness);
+			const roc = !!bouts && i >= stones.length - bouts.rocs;
+			if (bouts && (roc || bouts.seules.has(i))) {
+				const V = p.map((q) => (q[0] - ox) * nx + (q[1] - oy) * ny), U = p.map((q) => (q[0] - ox) * ny - (q[1] - oy) * nx), bas = Math.min(...p.map((q) => q[2]));
+				const va = Math.min(...V), vb = Math.max(...V), ua = Math.min(...U), ub = Math.max(...U), v = (vb - va) / 2, u = (ub - ua) / 2, vm = (va + vb) / 2, um = (ua + ub) / 2;
+				return {
+					o: [ox + vm * nx + um * ny, oy + vm * ny - um * nx],
+					n: [nx, ny],
+					cote: 0,
+					v0: roc ? .55 * v - .6 : v - .8,
+					u0: roc ? .55 * u - .6 : bouts.tetes.has(i) ? u - .8 : Infinity,
+					h0: roc ? z1 - 1 - Math.max(1.2, .6 * (z1 - bas)) : bouts.nues.has(i) ? z1 - 1.6 : Infinity,
+					g: e.seed % 65536 * 31 + i * 17
+				};
+			}
+			const cote = v0 < -1 && v1 > 1 ? 0 : v1 > -v0 ? 1 : -1, nue = !!bouts?.nues.has(i);
+			const tete = !t.loop && (a < W || a > t.len - W), bout = !!bouts?.tetes.has(i) || tete || cote === 0 && tours.some((c) => Math.abs(c.a - a) < e.thickness);
 			return {
 				o: [ox, oy],
 				n: [nx, ny],
 				cote,
 				v0: Math.max(v1, -v0) - .8,
 				u0: bout ? u1 - .8 : Infinity,
-				h0: cote === 0 ? z1 - 1.6 : Infinity,
+				h0: cote === 0 || nue ? z1 - 1.6 : Infinity,
 				...tete && e0.terraceOpen ? { creux: true } : {},
 				g: e.seed % 65536 * 31 + i * 17
 			};
@@ -17618,7 +18365,7 @@
 		const { Manifold, Mesh } = await manifoldModule();
 		const parts = wallParts(e, hf), all = [];
 		if (amp > 0) {
-			const faces = stoneFaces(e, parts.stones);
+			const faces = stoneFaces(e, parts.stones, parts.bouts);
 			parts.stones.forEach((p, i) => {
 				if (zone && (p.every((q) => q[0] < zone[0]) || p.every((q) => q[0] > zone[1]) || p.every((q) => q[1] < zone[2]) || p.every((q) => q[1] > zone[3]))) return;
 				const h = Manifold.hull(p), g = h.getMesh(), r = releverPierre({
@@ -17645,7 +18392,7 @@
 		} else for (const p of parts.stones) all.push(Manifold.hull(p));
 		for (const p of parts.core) all.push(Manifold.hull(p));
 		let u = Manifold.union(all);
-		if (amp > 0) {
+		if (amp > 0 || parts.bouts) {
 			const net = u.simplify(SOUDE);
 			u.delete();
 			u = net;
@@ -18459,7 +19206,7 @@
 	}
 	var WALL_CUT_INSET = .05;
 	function wallTouches(w, x0, y0, T) {
-		const [a0, a1, b0, b1] = wallTrack(w).box, r = w.thickness / 2 + 2;
+		const t = wallTrack(w), [a0, a1, b0, b1] = t.box, r = w.thickness / 2 + 2 + crumbleReach(w, t.len);
 		return a1 + r >= x0 && a0 - r <= x0 + T && b1 + r >= y0 && b0 - r <= y0 + T;
 	}
 	var wasm = null;
@@ -18678,6 +19425,16 @@
 			chamfer = pr.chamfer;
 			volumeBefore = solid.volume();
 		}
+		const ecroule = walls.some((w) => crumbleReach(w, wallTrack(w).len) > 0);
+		const sansFlottant = () => {
+			const parts = solid.decompose(), pied = solid.boundingBox().min[2] + .01, garde = parts.filter((p) => p.boundingBox().min[2] <= pied);
+			if (garde.length < parts.length) {
+				const next = m.Manifold.compose(garde);
+				solid.delete();
+				solid = next;
+			}
+			for (const p of parts) p.delete();
+		};
 		const rim = piece && walls.length ? pieceWallCutter(m, cfg, WALL_CUT_INSET) : null;
 		for (const w of walls) {
 			const whole = toManifold(await wallMesh(w, hf, [
@@ -18717,6 +19474,7 @@
 			solid = next;
 		}
 		rim?.delete();
+		if (ecroule) sansFlottant();
 		let accessoires = 0, flottants = 0;
 		const refuses = [];
 		if (accs.length) {
@@ -18795,6 +19553,7 @@
 			tool.delete();
 			solid.delete();
 			solid = next;
+			if (ecroule) sansFlottant();
 			volumeBefore = solid.volume();
 		}
 		for (const h of cut?.pins ?? []) {
@@ -20970,6 +21729,7 @@
 		"non": "no",
 		"Vue : cadrage, affichage, écartement, rendu, repères d'échelle": "View: framing, display, spread, rendering, scale guides",
 		"· dalles écartées": "· tiles spread",
+		"· fichiers exportés": "· exported files",
 		"· repères": "· guides",
 		"Dessus": "Top",
 		"Face": "Front",
@@ -21600,6 +22360,12 @@
 		"Repères d'échelle : grille, silhouette, mesure": "Scale markers: grid, figure, measure",
 		"Repères d'échelle": "Scale markers",
 		"Grille au sol": "Ground grid",
+		"Numéros des dalles": "Tile labels",
+		"Aperçu ou fichiers exportés": "Preview or exported files",
+		"Fichiers exportés": "Exported files",
+		"La table telle qu'on la modifie : relief simplifié, calculé tout de suite.": "The table as you edit it: simplified relief, computed right away.",
+		"Toute la table avec les fichiers qui seront imprimés, dalle par dalle à mesure du calcul. Rien ne s'y modifie ; un décor non imprimé n'y est pas.": "The whole table with the files that will be printed, tile by tile as they are computed. Nothing can be edited there; a prop that is not printed is not shown.",
+		"Noms A1, B2… posés sur les dalles dans la vue 3D, avec « aperçu » ou « fichier exporté » quand elles sont écartées. Jamais dans l'export.": "Names A1, B2… shown on the tiles in the 3D view, with “preview” or “exported file” when they are spread apart. Never in the export.",
 		"Aucune": "None",
 		"Pouces (1 / 6)": "Inches (1 / 6)",
 		"Silhouette": "Figure",
@@ -21916,6 +22682,8 @@
 		"Variation des pierres": "Stone variation",
 		"Forme du couronnement": "Coping shape",
 		"Pilier en bout": "End pillar",
+		"Bout écroulé": "Collapsed end",
+		"Le bout du muret s’écroule : son haut descend pierre par pierre, avec un tas et des pierres tombées au pied. Rien ne flotte : tout est soudé au sol. Sans effet sur un bout à pilier ou un tracé trop court. « Autre agencement des pierres » en tire un autre.": "The end of the wall collapses: its top steps down stone by stone, with a heap and fallen stones at the foot. Nothing floats: everything is welded to the ground. No effect on an end with a pillar or on a track that is too short. “Another stone layout” draws a different one.",
 		"De chant": "On edge",
 		"Dalle plate": "Flat slab",
 		"Arrondi": "Rounded",
@@ -23058,6 +23826,7 @@
 		"Inverser le sens du courant": "Reverse the flow direction",
 		"Largeur de chaussée": "Roadway width",
 		"Trottoir": "Sidewalk",
+		"Raccorder aux autres routes": "Join other roads",
 		"Pente maxi en long": "Max lengthwise slope",
 		"Paliers": "Levels",
 		"Hauteur d’un mur": "Wall height",
@@ -23231,6 +24000,7 @@
 		"Largeur de la bordure de pierre autour de la place ; 0 = sans bordure.": "Width of the stone kerb around the square; 0 = no kerb.",
 		"Hauteur de la place au-dessus du terrain (négatif : en contrebas).": "Height of the square above the terrain (negative: sunken).",
 		"Largeur de la chaussée, entre les trottoirs.": "Width of the roadway, between the sidewalks.",
+		"Là où elle touche une autre route, le trottoir s’ouvre, les pavés se touchent et les hauteurs se rejoignent. Il suffit de cocher une des deux. Décoché : chaque route garde son trottoir tout autour d’elle.": "Where it touches another road, the sidewalk opens, the cobbles meet and the heights line up. Ticking either road is enough. Unchecked: each road keeps its sidewalk all around it.",
 		"Largeur de chaque trottoir ; 0 = sans trottoir.": "Width of each sidewalk; 0 = no sidewalk.",
 		"Pente la plus forte permise le long de la route : le terrain est raboté ou remblayé pour la tenir.": "Steepest slope allowed along the road: the terrain is cut or filled to hold it.",
 		"Nombre de paliers plats.": "Number of flat levels.",
@@ -23968,6 +24738,7 @@
 		[/^Fichiers exportés : (\d+) sur (\d+), calcul en cours…$/, (m) => `Exported files: ${m[1]} of ${m[2]}, computing…`],
 		[/^Fichiers exportés : (\d+) sur (\d+), calcul interrompu ; les autres montrent l'aperçu\.$/, (m) => `Exported files: ${m[1]} of ${m[2]}, computation stopped; the others show the preview.`],
 		[/^Fichiers exportés : (\d+) sur (\d+) ; les autres, trop lourdes pour la vue, montrent l'aperçu\.$/, (m) => `Exported files: ${m[1]} of ${m[2]}; the others, too heavy for the view, show the preview.`],
+		[/^Fichiers exportés : (\d+) sur (\d+)\. C'est ce qui sera imprimé\.$/, (m) => `Exported files: ${m[1]} of ${m[2]}. This is what will be printed.`],
 		[/^Fichiers exportés : en attente de la table exacte…$/, () => "Exported files: waiting for the exact table…"],
 		[/^Calcul du fichier de (.+)…$/, (m) => `Computing the file of ${m[1]}…`],
 		[new RegExp("^(?:" + AUTO_SRC + ")$"), (m) => autoNameEn(m[0]) ?? m[0]],
@@ -27498,7 +28269,7 @@
 		}), note = noteSol(ctx, () => sol && {
 			...sol,
 			pente: true
-		}, (x, y) => -contourSd(s, x, y, 20));
+		}, (x, y) => -contourSdAny(s, x, y, 10));
 		forBox(hf, s.box.x0, s.box.x1, s.box.y0, s.box.y1, (q, x, y) => {
 			if (GARDE.has(surf[q]) || contourSd(s, x, y, 1) >= 0) return;
 			const i = q % nx, j = (q - i) / nx, a = i > 0 ? 1 : 0, b = i < nx - 1 ? 1 : 0, c = j > 0 ? 1 : 0, d = j < ny - 1 ? 1 : 0;
@@ -27709,7 +28480,7 @@
 			x: b.x,
 			y: b.y,
 			angle: e.form === 1 ? 0 : e.angle
-		}), (x, y) => -border - sdf(x, y));
+		}), (x, y) => -border - sdf(x, y), border > 0 ? (x, y) => -sdf(x, y) : void 0);
 		forBox(ctx.hf, b.x - R, b.x + R, b.y - R, b.y + R, (q, x, y) => {
 			const sd = sdf(x, y);
 			if (sd >= skirt) return;
@@ -32411,6 +33182,8 @@
 				const q = frameOf$2(w, x, y);
 				return q.d <= R && (w.loop || q.over <= MARGE$2);
 			});
+			const eb = crumbleZone(e, w), m = R + crumbleReach(e, w.len);
+			if (eb) garde(x0 - m, y0 - m, x1 + m, y1 + m, eb);
 		}
 		for (const e of els) {
 			if (e.kind !== "decor") continue;
@@ -39710,20 +40483,276 @@
 		});
 		return out;
 	}
+	var PAS_FIN = .5;
+	var PAS_GESTE = 1;
+	var AUTOUR = 60;
+	var ECART = .08;
+	var PILE = .001;
+	var NUS = /* @__PURE__ */ new Set([
+		SURFACE.herbe,
+		SURFACE.roche,
+		SURFACE.zone,
+		SURFACE.pave,
+		SURFACE.chemin
+	]);
+	var code = (d) => {
+		const v = Math.round(Math.min(2, Math.max(-2, d)) / 2 * 127.5 + 127.5);
+		return d > 0 ? Math.max(128, v) : Math.min(127, v);
+	};
+	var decode = (v) => (v / 127.5 - 1) * 2;
+	var pasBords = (step, geste) => Math.max(1, Math.ceil(step / (geste ? PAS_GESTE : PAS_FIN) - 1e-9));
+	function bordsDe(t, pas) {
+		const b = solsBruts(t);
+		if (!b) return null;
+		const { nx, ny, step } = t.height, { M } = b, S = t.landscape.surface, N = nx * ny, L = t.landscape.sols?.sols ?? [], retraits = retraitsDe(t, pas);
+		const portee = 2 + 1.5 * step, r = Math.ceil(portee / step);
+		const retrait = pris(retraits, portee);
+		const libres = L.map((s, k) => ({
+			k: k + 1,
+			f: s.pente ? BORDS_SOL.get(s) : void 0
+		})).filter((o) => o.f).reverse(), m0 = 1.5 * step;
+		if (libres.length) for (const { boite: B } of retraits) for (let j = Math.max(0, Math.ceil((B[1] - m0) / step)); j <= Math.min(ny - 1, Math.floor((B[3] + m0) / step)); j++) for (let i = Math.max(0, Math.ceil((B[0] - m0) / step)); i <= Math.min(nx - 1, Math.floor((B[2] + m0) / step)); i++) {
+			const q = j * nx + i;
+			if (M[q] || !NUS.has(S[q])) continue;
+			const o = libres.find((l) => l.f(i * step, j * step) > 0);
+			if (o && retrait(i * step, j * step) < m0) M[q] = o.k;
+		}
+		const pres = (v, [i0, j0, i1, j1]) => {
+			const P = new Uint8Array(N);
+			const marque = (q) => {
+				const i = q % nx, j = (q - i) / nx;
+				for (let y = Math.max(0, j - r); y <= Math.min(ny - 1, j + r); y++) P.fill(1, y * nx + Math.max(0, i - r), y * nx + Math.min(nx - 1, i + r) + 1);
+			};
+			for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+				const q = j * nx + i, a = v(q);
+				if (i + 1 < nx && v(q + 1) !== a || j + 1 < ny && v(q + nx) !== a) marque(q);
+			}
+			return P;
+		};
+		const champ = (exact, dans, z) => {
+			const P = pres(dans, z), noeud = new Float32Array(N).fill(-portee), sur = new Uint8Array(N).fill(1);
+			for (let j = z[1]; j <= z[3]; j++) for (let i = z[0]; i <= z[2]; i++) {
+				const q = j * nx + i, ici = dans(q);
+				if (!P[q]) {
+					noeud[q] = ici ? portee : -portee;
+					continue;
+				}
+				const d = exact ? exact(q % nx * step, Math.floor(q / nx) * step) : 0;
+				if (exact && Math.abs(d) < PILE) noeud[q] = ici ? PILE : -.001;
+				else if (exact && d > 0 === ici) noeud[q] = Math.min(portee, Math.max(-portee, d));
+				else {
+					noeud[q] = ici ? exact ? .01 : step / 2 : -step / 2;
+					sur[q] = 0;
+				}
+			}
+			return {
+				noeud,
+				sur,
+				exact
+			};
+		};
+		const boites = L.map(() => [
+			Infinity,
+			Infinity,
+			-Infinity,
+			-Infinity
+		]), touche = L.map(() => /* @__PURE__ */ new Set());
+		for (let q = 0; q < N; q++) {
+			const k = M[q];
+			if (!k) continue;
+			const i = q % nx, j = (q - i) / nx, B = boites[k - 1];
+			B[0] = Math.min(B[0], i * step);
+			B[1] = Math.min(B[1], j * step);
+			B[2] = Math.max(B[2], i * step);
+			B[3] = Math.max(B[3], j * step);
+			for (const o of [i + 1 < nx ? M[q + 1] : 0, j + 1 < ny ? M[q + nx] : 0]) if (o && o !== k) touche[Math.min(o, k) - 1].add(Math.max(o, k));
+		}
+		const zone = (l) => {
+			const m = r + 1 + Math.ceil(AUTOUR / step);
+			return [
+				Math.max(0, Math.round(Math.min(...l.map((B) => B[0])) / step) - m),
+				Math.max(0, Math.round(Math.min(...l.map((B) => B[1])) / step) - m),
+				Math.min(nx - 1, Math.round(Math.max(...l.map((B) => B[2])) / step) + m),
+				Math.min(ny - 1, Math.round(Math.max(...l.map((B) => B[3])) / step) + m)
+			];
+		};
+		const vus = L.map((_, k) => k + 1).filter((k) => boites[k - 1][0] <= boites[k - 1][2]), faits = /* @__PURE__ */ new Map();
+		const motif = (k) => {
+			let c = faits.get(k);
+			if (c) return c;
+			const f = BORDS_SOL.get(L[k - 1]), apres = [...touche[k - 1]].map((o) => BORDS_SOL.get(L[o - 1])).filter((g) => g !== void 0);
+			const seul = f ? (x, y) => {
+				let d = f(x, y);
+				for (const g of apres) d = Math.min(d, -g(x, y));
+				return d;
+			} : null, P = PARTAGES_SOL.get(L[k - 1]);
+			const nu = seul && P ? (x, y) => {
+				const d = seul(x, y), v = P.voisin(x, y);
+				return d > -.001 ? Math.max(d, v, P.plein(x, y)) : v > PILE ? -portee : d;
+			} : seul;
+			c = champ(nu, (q) => M[q] === k, zone([boites[k - 1]]));
+			const n = c.noeud;
+			for (const { boite: [x0, y0, x1, y1] } of retraits) for (let j = Math.max(0, Math.floor((y0 - portee) / step)); j <= Math.min(ny - 1, Math.ceil((y1 + portee) / step)); j++) for (let i = Math.max(0, Math.floor((x0 - portee) / step)); i <= Math.min(nx - 1, Math.ceil((x1 + portee) / step)); i++) {
+				const q = j * nx + i;
+				if (n[q] > -portee) n[q] = Math.max(-portee, Math.min(n[q], retrait(i * step, j * step)));
+			}
+			faits.set(k, c = {
+				...c,
+				exact: nu && ((x, y) => Math.min(nu(x, y), retrait(x, y)))
+			});
+			return c;
+		};
+		const PLEINS = { get: (s) => PARTAGES_SOL.get(s)?.plein };
+		const union = (l) => {
+			const F = vus.map((k) => ({
+				B: boites[k - 1],
+				f: l.map((m) => m.get(L[k - 1])).find((g) => g !== void 0)
+			}));
+			if (F.some((o) => !o.f)) return null;
+			return (x, y) => {
+				let d = -portee;
+				for (const { B, f } of F) if (x > B[0] - AUTOUR && y > B[1] - AUTOUR && x < B[2] + AUTOUR && y < B[3] + AUTOUR) d = Math.max(d, f(x, y));
+				return d;
+			};
+		};
+		const tout = vus.length ? zone(vus.map((k) => boites[k - 1])) : [
+			0,
+			0,
+			-1,
+			-1
+		], dedans = champ(union([PLEINS, BORDS_SOL]), (q) => M[q] > 0, tout);
+		const ext = vus.some((k) => BORDS_EXT.has(L[k - 1])) ? union([
+			BORDS_EXT,
+			PLEINS,
+			BORDS_SOL
+		]) : null;
+		const dansExt = (q) => M[q] > 0 || S[q] === SURFACE.trottoir && ext(q % nx * step, Math.floor(q / nx) * step) > -.001;
+		let dehors = null;
+		const classe = new Uint8Array(N);
+		if (ext) {
+			const E = Uint8Array.from({ length: N }, (_, q) => dansExt(q) ? 1 : 0);
+			dehors = champ(ext, (q) => E[q] > 0, tout);
+		}
+		for (let q = 0; q < N; q++) classe[q] = M[q] ? 2 : dehors && dehors.noeud[q] > 0 ? 1 : 0;
+		const present = (k, src, n) => {
+			if (!vus.includes(k)) return false;
+			for (let q = 0; q < n; q++) if (M[src(q)] === k) return true;
+			return false;
+		};
+		return {
+			nx,
+			ny,
+			step,
+			demi: pas / 2,
+			sols: L,
+			present,
+			motif,
+			retrait,
+			dedans,
+			dehors,
+			classe,
+			...step <= pas + 1e-9 ? {
+				traces: solsDe(t)?.traces,
+				retraitTraces: () => 1
+			} : {
+				traces: b.traces.length ? {
+					traces: b.traces,
+					...b.X ? { interdit: b.X } : {}
+				} : void 0,
+				retraitTraces: (x, y) => retrait(x, y) + pas / 2
+			}
+		};
+	}
+	function pris(l, portee) {
+		return (x, y) => {
+			let d = portee;
+			for (const { boite: B, d: f } of l) if (x > B[0] - portee && y > B[1] - portee && x < B[2] + portee && y < B[3] + portee) d = Math.min(d, f(x, y));
+			return d;
+		};
+	}
+	function repereDalle(nx, i0, j0, n, vers) {
+		if (!vers) return (a, b) => [i0 + a, j0 + b];
+		const P = (q) => [vers[q] % nx, Math.floor(vers[q] / nx)], [ox, oy] = P(0), [ax, ay] = P(1), [bx, by] = P(n);
+		return (a, b) => [ox + a * (ax - ox) + b * (bx - ox), oy + a * (ay - oy) + b * (by - oy)];
+	}
+	function carteChamp(b, f, R, c, F, px, par = 1, dec = 0, plus = 0) {
+		const n = c * F + 1, { nx, step } = b, diag = step * Math.SQRT2, V = new Float32Array((c + 1) ** 2), sur = new Uint8Array(V.length);
+		for (let j = 0; j <= c; j++) for (let i = 0; i <= c; i++) {
+			const [x, y] = R(i, j), q = y * nx + x;
+			V[j * (c + 1) + i] = f.noeud[q];
+			sur[j * (c + 1) + i] = f.sur[q];
+		}
+		for (let j = 0; j < c; j++) for (let i = 0; i < c; i++) {
+			const a = j * (c + 1) + i, v = [
+				V[a],
+				V[a + 1],
+				V[a + c + 1],
+				V[a + c + 2]
+			], lit = (u, w) => (v[0] * (1 - u) + v[1] * u) * (1 - w) + (v[2] * (1 - u) + v[3] * u) * w;
+			const lo = Math.min(...v), hi = Math.max(...v), U = i === c - 1 ? F : F - 1, W = j === c - 1 ? F : F - 1;
+			if (lo >= 2 + diag / 2 || hi <= -2 - diag / 2) {
+				if (lo > 0) for (let y = 0; y <= W; y++) for (let x = 0; x <= U; x++) px[par * ((j * F + y) * n + i * F + x) + dec] = 255;
+				continue;
+			}
+			const vrai = f.exact && sur[a] && sur[a + 1] && sur[a + c + 1] && sur[a + c + 2] && lo < 1 + diag && hi > -diag ? (u, w) => {
+				const [x, y] = R(i + u, j + w);
+				return f.exact(x * step, y * step);
+			} : null;
+			const fin = vrai && [
+				[.5, .5],
+				[.25, .25],
+				[.75, .25],
+				[.25, .75],
+				[.75, .75]
+			].some(([u, w]) => Math.abs(vrai(u, w) - lit(u, w)) > ECART) ? vrai : lit;
+			for (let y = 0; y <= W; y++) for (let x = 0; x <= U; x++) px[par * ((j * F + y) * n + i * F + x) + dec] = code(fin(x / F, y / F) + plus);
+		}
+	}
+	function bordsDalle(b, R, c, F) {
+		const n = c * F + 1;
+		let lo = Infinity, hi = -Infinity;
+		for (let j = 0; j <= c; j++) for (let i = 0; i <= c; i++) {
+			const [x, y] = R(i, j), q = y * b.nx + x;
+			lo = Math.min(lo, b.dedans.noeud[q]);
+			hi = Math.max(hi, b.dedans.noeud[q], b.dehors?.noeud[q] ?? -Infinity);
+		}
+		if (hi <= -2 || lo >= 2) return null;
+		const px = new Uint8Array(2 * n * n);
+		carteChamp(b, b.dedans, R, c, F, px, 2, 0);
+		if (b.dehors) carteChamp(b, b.dehors, R, c, F, px, 2, 1);
+		else for (let q = 0; q < n * n; q++) px[2 * q + 1] = px[2 * q];
+		return {
+			n,
+			px
+		};
+	}
+	var lireBord = (px, n, F, a, b, par = 1, dec = 0) => {
+		const x = Math.min(n - 1, Math.max(0, a * F)), y = Math.min(n - 1, Math.max(0, b * F)), i = Math.min(n - 2, Math.floor(x)), j = Math.min(n - 2, Math.floor(y)), u = x - i, w = y - j, p = (q) => px[par * q + dec];
+		return decode((p(j * n + i) * (1 - u) + p(j * n + i + 1) * u) * (1 - w) + (p((j + 1) * n + i) * (1 - u) + p((j + 1) * n + i + 1) * u) * w);
+	};
 	// src/view/solVue.ts
 	var TRACE_VUE = .25;
 	var TRACE_GESTE = .5;
-	function dalle$1(fin, s, M, nx, step, i0, j0, n, tx, ty, dehors, vers) {
-		const ny = M.length / nx, N = n * n, src = (q) => vers ? vers[q] : (j0 + Math.floor(q / n)) * nx + i0 + q % n, out = [], vus = /* @__PURE__ */ new Set();
-		for (let q = 0; q < N; q++) {
-			const k = M[src(q)];
-			if (k) vus.add(k);
-		}
+	function dalle$1(geste, B, i0, j0, n, tx, ty, dehors, vers) {
+		const { nx, step, sols: s } = B, N = n * n, F = pasBords(step, geste), nf = (n - 1) * F + 1, R = repereDalle(nx, i0, j0, n, vers), src = (q) => vers ? vers[q] : (j0 + Math.floor(q / n)) * nx + i0 + q % n, out = [], vus = /* @__PURE__ */ new Set();
+		for (let k = 1; k <= s.length; k++) if (B.present(k, src, N)) vus.add(k);
 		for (const k of vus) {
 			const o = s[k - 1], mm = SOL_MOTIFS[o.motif].mm * o.echelle, part = new Uint8Array(N), lu = new Uint8Array(N), ix = [];
-			for (let q = 0; q < N; q++) if (M[src(q)] === k) part[q] = 1;
+			const V = B.motif(k).noeud, fin = new Uint8Array(nf * nf);
+			for (let q = 0; q < N; q++) if (V[src(q)] > 0) part[q] = 1;
+			carteChamp(B, B.motif(k), R, n - 1, F, fin, 1, 0, B.demi);
+			const creuse = (i, j) => {
+				for (let y = 0; y <= F; y++) for (let x = 0; x <= F; x++) if (fin[(j * F + y) * nf + i * F + x] > 127) return true;
+				return false;
+			};
 			for (let j = 0; j + 1 < n; j++) for (let i = 0; i + 1 < n; i++) {
-				const a = j * n + i;
+				const a = j * n + i, m = [
+					a,
+					a + 1,
+					a + n,
+					a + n + 1
+				].map((q) => V[src(q)]);
+				if (Math.max(...m) <= -step || !creuse(i, j)) continue;
 				for (const t of [[
 					a,
 					a + 1,
@@ -39733,7 +40762,7 @@
 					a + n + 1,
 					a + n
 				]]) {
-					if (!t.some((q) => part[q]) || dehors && t.some((q) => dehors[src(q)] >= 0)) continue;
+					if (dehors && t.some((q) => dehors[src(q)] >= 0)) continue;
 					for (const q of t) {
 						ix.push(q);
 						lu[q] = 1;
@@ -39758,21 +40787,8 @@
 				uv[2 * q] = u / mm;
 				uv[2 * q + 1] = -v / mm;
 			}
-			const f = BORDS_SOL.get(o), bord = new Float32Array(N), LOIN = 2 * step;
-			const seul = (g) => {
-				const i = g % nx, j = (g - i) / nx;
-				for (let y = Math.max(0, j - 1); y <= Math.min(ny - 1, j + 1); y++) for (let x = Math.max(0, i - 1); x <= Math.min(nx - 1, i + 1); x++) if (M[y * nx + x] !== k) return true;
-				return false;
-			};
-			for (let q = 0; q < N; q++) if (lu[q]) {
-				const g = src(q), dedans = M[g] === k;
-				if (dedans && !seul(g)) {
-					bord[q] = LOIN;
-					continue;
-				}
-				const d = f ? f(g % nx * step, Math.floor(g / nx) * step) : 0;
-				bord[q] = dedans ? Math.min(LOIN, d > 0 ? d : f ? .01 : step / 2) : Math.max(-LOIN, d < 0 ? d : -step / 2);
-			}
+			const bord = new Float32Array(N), LOIN = 2 * step;
+			for (let q = 0; q < N; q++) if (lu[q]) bord[q] = Math.min(LOIN, Math.max(-LOIN, V[src(q)]));
 			const saute = (t) => t.some((p, a) => {
 				const q = t[(a + 1) % 3], g = src(p), h = src(q);
 				return Math.hypot(uv[2 * p] - uv[2 * q], uv[2 * p + 1] - uv[2 * q + 1]) * mm > SAUT * step * Math.hypot(g % nx - h % nx, Math.floor(g / nx) - Math.floor(h / nx));
@@ -39794,6 +40810,10 @@
 				uv,
 				part,
 				bord,
+				fin: {
+					n: nf,
+					px: fin
+				},
 				indices: Uint32Array.from(net)
 			});
 			if (sauts.length) out.push({
@@ -39803,19 +40823,25 @@
 				profondeur: o.profondeur,
 				part: part.slice(),
 				indices: Uint32Array.from(sauts),
-				...carteSauts(fin, o, sauts, bord, n, step, vers ? 0 : i0, vers ? 0 : j0, boite, src, nx)
+				...carteSauts(geste ? TRACE_GESTE : TRACE_VUE, o, sauts, inverse(fin, nf, F, R, n - 1, vers ? 0 : i0, vers ? 0 : j0), n, step, vers ? 0 : i0, vers ? 0 : j0, boite, src, nx)
 			});
 		}
 		return out;
 	}
+	function inverse(px, n, F, R, c, i0, j0) {
+		const [ox, oy] = R(0, 0), [ax, ay] = R(1, 0), [bx, by] = R(0, 1);
+		return (a, b) => {
+			const x = i0 + a - ox, y = j0 + b - oy;
+			return lireBord(px, n, F, Math.min(c, x * (ax - ox) + y * (ay - oy)), Math.min(c, x * (bx - ox) + y * (by - oy)));
+		};
+	}
 	var SAUT = 1.4;
 	function carteSauts(fin, o, ix, bord, n1, s, i0, j0, boite, src, nx) {
-		const c = n1 - 1, F = Math.max(1, Math.ceil(s / fin - 1e-9)), n = c * F + 1, px = new Uint8Array(n * n).fill(255), relief = reliefSol(o, boite), uv = new Float32Array(2 * n1 * n1), W = new Float32Array(n1 * n1), cases = /* @__PURE__ */ new Set();
+		const c = n1 - 1, F = Math.max(1, Math.ceil(s / fin - 1e-9)), n = c * F + 1, px = new Uint8Array(n * n).fill(255), relief = reliefSol(o, boite), uv = new Float32Array(2 * n1 * n1), cases = /* @__PURE__ */ new Set();
 		for (let q = 0; q < n1 * n1; q++) {
 			const g = src(q), i = g % nx - i0, j = Math.floor(g / nx) - j0;
 			uv[2 * q] = (i * F + .5) / n;
 			uv[2 * q + 1] = (j * F + .5) / n;
-			W[j * n1 + i] = bord[q];
 		}
 		for (let a = 0; a < ix.length; a += 3) {
 			const P = [
@@ -39826,9 +40852,9 @@
 			for (let y = Math.max(0, j - 1); y <= Math.min(c - 1, j + 1); y++) for (let x = Math.max(0, i - 1); x <= Math.min(c - 1, i + 1); x++) cases.add(y * c + x);
 		}
 		for (const k of cases) {
-			const i = k % c, j = (k - i) / c, a = j * n1 + i;
+			const i = k % c, j = (k - i) / c;
 			for (let y = 0; y <= F; y++) for (let x = 0; x <= F; x++) {
-				const u = x / F, v = y / F, w = Math.min(1, (W[a] * (1 - u) + W[a + 1] * u) * (1 - v) + (W[a + n1] * (1 - u) + W[a + n1 + 1] * u) * v);
+				const u = x / F, v = y / F, w = Math.min(1, bord(i + u, j + v));
 				if (w > 0) px[(j * F + y) * n + i * F + x] = Math.round(255 * (1 - Math.min(1, w * relief((i0 + i + u) * s, (j0 + j + v) * s) / o.profondeur)));
 			}
 		}
@@ -39874,7 +40900,7 @@
 		});
 		return b;
 	}
-	function traces(fin, t, hf, i0, j0, c, tx, ty, dehors, vers) {
+	function traces(fin, t, retrait, hf, i0, j0, c, tx, ty, dehors, vers) {
 		if (!t?.traces.length) return [];
 		const s = hf.step, n1 = c + 1, F = Math.max(1, Math.ceil(s / fin - 1e-9)), pas = s / F, n = c * F + 1, px = new Uint8Array(n * n).fill(255), prof = Math.max(...t.traces.map((x) => x.profondeur));
 		const b = creuxBruts(t.traces, pas, i0 * s, j0 * s, c * s);
@@ -39882,9 +40908,9 @@
 		const P = poidsTraces(hf, i0, j0, n1, t.interdit), vu = new Uint8Array(c * c);
 		for (let k = 0; k < b.q.length; k++) {
 			const i = b.q[k] % n, j = (b.q[k] - i) / n, e = b.e[k], p = Math.min(c - 1, Math.floor(i / F)), q = Math.min(c - 1, Math.floor(j / F)), u = i / F - p, v = j / F - q, o = q * n1 + p;
-			const w = (P[o] * (1 - u) + P[o + 1] * u) * (1 - v) + (P[o + n1] * (1 - u) + P[o + n1 + 1] * u) * v;
-			if (!(w > 0)) continue;
-			px[j * n + i] = Math.round(255 * (1 - Math.min(1, e * w / prof)));
+			const w = (P[o] * (1 - u) + P[o + 1] * u) * (1 - v) + (P[o + n1] * (1 - u) + P[o + n1 + 1] * u) * v, W = w > 0 ? w * Math.min(1, retrait((i0 + p + u) * s, (j0 + q + v) * s)) : 0;
+			if (!(W > 0)) continue;
+			px[j * n + i] = Math.round(255 * (1 - Math.min(1, e * W / prof)));
 			vu[q * c + p] = 1;
 		}
 		const N = n1 * n1, src = (q) => vers ? vers[q] : q, hors = (q) => !!dehors && dehors[(j0 + Math.floor(q / n1)) * hf.nx + i0 + q % n1] >= 0, ix = [], uv = new Float32Array(2 * N);
@@ -39925,22 +40951,55 @@
 			indices: Uint32Array.from(ix)
 		}] : [];
 	}
-	function solsVue(t, g, cfg, geste = false) {
+	function solsVue(t, g, cfg, geste = false, pas = g.step, couleur) {
 		const s = g.factor === 1 ? solsDe(t) : null, c = g.cellsPerTile, out = [];
-		if (!s) return null;
+		const b = s && bordsDe(t, pas);
+		if (!b) return null;
+		const bords = {
+			classe: b.classe,
+			dalles: []
+		}, F = pasBords(g.step, geste);
 		const dehors = cfg.piece ? pieceField(cfg.piece.footprint, g.nx, g.ny, g.step) : null;
-		for (let ty = 0; ty < cfg.tilesY; ty++) for (let tx = 0; tx < cfg.tilesX; tx++) out.push(...dalle$1(geste ? TRACE_GESTE : TRACE_VUE, s.sols, s.masque, g.nx, g.step, tx * c, ty * c, c + 1, tx, ty, dehors), ...traces(geste ? TRACE_GESTE : TRACE_VUE, s.traces, t.height, tx * c, ty * c, c, tx, ty, dehors));
+		for (let ty = 0; ty < cfg.tilesY; ty++) for (let tx = 0; tx < cfg.tilesX; tx++) {
+			const m = couleur && bordsDalle(b, repereDalle(g.nx, tx * c, ty * c, c + 1), c, F);
+			if (m) bords.dalles.push({
+				tx,
+				ty,
+				...m
+			});
+			out.push(...dalle$1(geste, b, tx * c, ty * c, c + 1, tx, ty, dehors), ...traces(geste ? TRACE_GESTE : TRACE_VUE, b.traces, b.retraitTraces, t.height, tx * c, ty * c, c, tx, ty, dehors));
+		}
+		if (bords.dalles.length) couleur?.(bords);
 		return out.length ? out : null;
 	}
-	function solsVueKit(comp, cache, step, g) {
-		const out = [], n = g.cellsPerTile + 1;
+	function solsVueKit(comp, cache, step, g, pas = g.step, couleur) {
+		const out = [], n = g.cellsPerTile + 1, c = n - 1, F = pasBords(g.step, false), bords = {
+			classe: new Uint8Array(g.nx * g.ny),
+			dalles: []
+		}, faits = /* @__PURE__ */ new Map();
 		comp.conf.cells.forEach((cell, k) => {
 			const m = cell && comp.modules.find((x) => x.id === cell.module), t = m ? cache.get(m, step).table : null, s = t && solsDe(t);
 			if (!cell || !t || !s || g.factor !== 1) return;
 			const vers = rotateCells(Float32Array.from({ length: n * n }, (_, q) => q), n, cell.rot);
 			const tx = k % comp.conf.cols, ty = Math.floor(k / comp.conf.cols);
-			out.push(...dalle$1(TRACE_VUE, s.sols, s.masque, n, g.step, 0, 0, n, tx, ty, null, vers), ...traces(TRACE_VUE, s.traces, t.height, 0, 0, n - 1, tx, ty, null, vers));
+			let b = faits.get(t);
+			if (b === void 0) faits.set(t, b = bordsDe(t, pas));
+			if (!b) return;
+			const z = couleur && bordsDalle(b, repereDalle(n, 0, 0, n, vers), c, F);
+			if (z) {
+				bords.dalles.push({
+					tx,
+					ty,
+					...z
+				});
+				for (let q = 0; q < n * n; q++) {
+					const p = (ty * c + Math.floor(q / n)) * g.nx + tx * c + q % n;
+					bords.classe[p] = Math.max(bords.classe[p], b.classe[vers[q]]);
+				}
+			}
+			out.push(...dalle$1(false, b, 0, 0, n, tx, ty, null, vers), ...traces(TRACE_VUE, b.traces, b.retraitTraces, t.height, 0, 0, n - 1, tx, ty, null, vers));
 		});
+		if (bords.dalles.length) couleur?.(bords);
 		return out.length ? out : null;
 	}
 	function marquerCrayon(f, g, sols) {
@@ -41837,8 +42896,8 @@
 	];
 	var TEINTE = .1;
 	var CREUX0 = .25;
-	var RELIEF = .85;
-	var BORNE = .55;
+	var RELIEF = .2;
+	var BORNE = .12;
 	function teinteDe(g) {
 		let h = Math.imul(g ^ 2654435769, 2246822507);
 		h ^= h >>> 13;
@@ -41847,9 +42906,9 @@
 		return 1 + TEINTE * (2 * ((h >>> 0) / 4294967295) - 1);
 	}
 	function pierreDe(f, positions, indices) {
-		const P = [], p = positions;
-		for (let t = 0; t < indices.length; t += 3) {
-			const a = indices[t] * 3, b = indices[t + 1] * 3, c = indices[t + 2] * 3;
+		const P = [], p = positions, suite = typeof indices === "number", at = (k) => (suite ? k : indices[k]) * 3;
+		for (let t = 0, n = suite ? indices : indices.length; t < n; t += 3) {
+			const a = at(t), b = at(t + 1), c = at(t + 2);
 			const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], wx = p[c] - p[a], wy = p[c + 1] - p[a + 1], wz = p[c + 2] - p[a + 2];
 			let x = uy * wz - uz * wy, y = uz * wx - ux * wz, z = ux * wy - uy * wx;
 			const l = Math.hypot(x, y, z);
@@ -41877,9 +42936,17 @@
 		const v = (x - o[0]) * n[0] + (y - o[1]) * n[1], u = (x - o[0]) * n[1] - (y - o[1]) * n[0];
 		return Math.min(v0 + .8 - (cote ? cote * v : Math.abs(v)), u0 + .8 - Math.abs(u), h0 + 1.6 - z);
 	}
+	function retraitVu({ f, plans: P }, x, y, z) {
+		let m = retrait(f, x, y, z);
+		for (let q = 0; q < P.length && m > CREUX0; q += 4) {
+			const c = P[q] * f.n[0] + P[q + 1] * f.n[1];
+			if ((f.cote ? f.cote * c : Math.abs(c)) > .75) m = Math.min(m, P[q + 3] - P[q] * x - P[q + 1] * y - P[q + 2] * z);
+		}
+		return m;
+	}
 	function clarte(p, amp, x, y, z, e = amp > 0 ? ecart(p, x, y, z) : 0) {
-		const r = Math.max(0, Math.min(1, (retrait(p.f, x, y, z) - CREUX0) / .7)), joint = 1 - .88 * r * r * (3 - 2 * r);
-		const b = amp > 0 ? Math.max(-.55, Math.min(BORNE, RELIEF * e / amp)) : 0;
+		const r = Math.max(0, Math.min(1, (retraitVu(p, x, y, z) - CREUX0) / .7)), joint = 1 - .55 * r * r * (3 - 2 * r);
+		const b = amp > 0 ? Math.max(-.12, Math.min(BORNE, RELIEF * e / amp)) : 0;
 		return p.teinte * joint * (1 + b * (1 - r));
 	}
 	// src/view/dalleStl.ts
@@ -41887,9 +42954,9 @@
 	async function clartePierres(s, tx, ty) {
 		const T = s.cfg.tileSize, cases = /* @__PURE__ */ new Map(), hf = new Heightfield(s.nx, s.ny, s.step, s.data);
 		for (const e of s.walls) {
-			const X = e.ctrl.map((p) => p[0]), Y = e.ctrl.map((p) => p[1]), m = e.thickness + 5;
+			const X = e.ctrl.map((p) => p[0]), Y = e.ctrl.map((p) => p[1]), m = e.thickness + 5 + (e.crumble ? crumbleReach(e, wallTrack(e).len) : 0);
 			if (e.ctrl.length < 2 || Math.max(...X) < tx * T - m || Math.min(...X) > (tx + 1) * T + m || Math.max(...Y) < ty * T - m || Math.min(...Y) > (ty + 1) * T + m) continue;
-			const { Manifold } = await manifoldModule(), { stones } = wallParts(e, hf), F = stoneFaces(e, stones), amp = reliefMm(e);
+			const { Manifold } = await manifoldModule(), { stones, bouts } = wallParts(e, hf), F = stoneFaces(e, stones, bouts), amp = reliefMm(e);
 			stones.forEach((q, i) => {
 				const x = q.map((v) => v[0]), y = q.map((v) => v[1]), z = q.map((v) => v[2]), b = [
 					Math.min(...x) - 1,
@@ -41947,6 +43014,10 @@
 			const q = frameOf$2(w, x, y);
 			return q.d <= R && (w.loop || q.over <= 1);
 		});
+		const eboulis = s.dalle.walls.flatMap((w0) => {
+			const e = clampWall(w0);
+			return e.crumble && crumbleZone(e, wallTrack(e)) || [];
+		});
 		const H = s.dalle.data, pose = (a, b, z) => {
 			if (!s.dalle.accessoires?.length) return false;
 			for (let v = Math.max(0, b - 1); v <= Math.min(ny - 1, b + 1); v++) for (let u = Math.max(0, a - 1); u <= Math.min(nx - 1, a + 1); u++) if (z < H[v * nx + u] + 1) return false;
@@ -41977,7 +43048,7 @@
 			}
 			const z = P[3 * v + 2], a = Math.min(nx - 1, Math.max(0, Math.round((P[3 * v] + tx * T) / step))), b = Math.min(ny - 1, Math.max(0, Math.round((P[3 * v + 1] + ty * T) / step)));
 			const x = P[3 * v] + tx * T, y = P[3 * v + 1] + ty * T, mur = murs.length > 0 && muret(x, y);
-			const k = mur && pierre ? pierre(x, y, z) : NaN;
+			const k = pierre && (mur || eboulis.some((f) => f(x, y))) ? pierre(x, y, z) : NaN;
 			if (k === k) {
 				teinte(v, PIERRE.map((c) => c * k));
 				couleurs[4 * v + 3] = 0;
@@ -48445,6 +49516,16 @@
 			.8,
 			1
 		],
+		"wall.crumble": [
+			0,
+			1,
+			2,
+			3,
+			0,
+			1,
+			2,
+			3
+		],
 		"wall.variation": lin$1(0, 1),
 		"wall.bury": lin$1(0, Math.min(8, BURY_MAX)),
 		"walledTerrace.laying": [
@@ -48605,7 +49686,7 @@
 		const { cfg } = sceneOf(), Y = 100;
 		const e0 = {
 			...createElement("wall", 1, 100, Y, cfg),
-			ctrl: [[30, Y], [170, Y]]
+			ctrl: field === "crumble" ? [[81, Y], [119, Y]] : [[30, Y], [170, Y]]
 		};
 		const { g, hf } = hfOf([]);
 		const sol = (u) => solAt(g, u, 88);
@@ -48639,7 +49720,7 @@
 			const e = {
 				...e0,
 				relief: v
-			}, parts = wallParts(e, hf), faces = stoneFaces(e, parts.stones), amp = reliefMm(e);
+			}, parts = wallParts(e, hf), faces = stoneFaces(e, parts.stones, parts.bouts), amp = reliefMm(e);
 			const pres = new Float32Array(nu * nv).fill(Infinity), clair = new Float32Array(nu * nv);
 			parts.stones.forEach((p, n) => {
 				if (faces[n].cote > 0 && faces[n].n[1] > 0 || p.every((q) => q[0] < fen.x0) || p.every((q) => q[0] > fen.x1)) return;
@@ -51062,6 +52143,22 @@
 			carte: rocherEssai(),
 			...BOITE_ROCHER
 		} },
+		"street.raccord": {
+			under: [{
+				kind: "street",
+				ctrl: [[10, 100], [190, 100]],
+				set: {
+					width: 40,
+					sidewalk: 12,
+					raccord: false
+				}
+			}],
+			set: {
+				ctrl: [[100, 195], [100, 100]],
+				width: 40,
+				sidewalk: 12
+			}
+		},
 		"path.fordSlabs": {
 			under: [GUE],
 			set: { ctrl: [[20, 100], [180, 100]] }
@@ -52554,7 +53651,11 @@ ${tete}${m.feuilles.map((f) => `<div class="p">${f.svg}</div>`).join("\n")}
 				const rivieres = (req.elements ?? []).filter((e) => e.kind === "stream");
 				const flows = streamFlows(t.landscape?.streams ?? [], rivieres), levels = streamLevels(t.landscape?.streams ?? [], rivieres);
 				const roches = req.comp ? null : rochesVue(preview, pc, t.landscape?.elements, req.coarse === true);
-				const sols = req.comp ? solsVueKit(req.comp, modules, pc.step, preview) : solsVue(t, preview, pc, req.coarse === true);
+				let solBords;
+				const pasExport = effectiveStep(req.cfg), couleur = (b) => {
+					solBords = b;
+				};
+				const sols = req.comp ? solsVueKit(req.comp, modules, pc.step, preview, pasExport, couleur) : solsVue(t, preview, pc, req.coarse === true, pasExport, couleur);
 				if (sols && crayon) marquerCrayon(crayon, preview, sols);
 				const motifs = [...new Set((sols ?? []).map((s) => s.motif))].filter((m) => m !== null).filter((m) => !motifsEnvoyes.has(m)).map((m) => {
 					motifsEnvoyes.add(m);
@@ -52566,6 +53667,7 @@ ${tete}${m.feuilles.map((f) => `<div class="p">${f.svg}</div>`).join("\n")}
 					preview,
 					...roches ? { roches } : {},
 					...sols ? { sols } : {},
+					...solBords ? { solBords } : {},
 					...motifs.length ? { motifs } : {},
 					sites: t.sites,
 					dropped: t.dropped,
@@ -52579,7 +53681,8 @@ ${tete}${m.feuilles.map((f) => `<div class="p">${f.svg}</div>`).join("\n")}
 					plancher: t.landscape?.plancher
 				};
 				const transfer = [preview.heights.buffer, base.buffer];
-				for (const s of sols ?? []) transfer.push(s.uv.buffer, s.part.buffer, s.indices.buffer, ...s.bord ? [s.bord.buffer] : [], ...s.carte ? [s.carte.px.buffer] : []);
+				if (solBords) transfer.push(solBords.classe.buffer, ...solBords.dalles.map((d) => d.px.buffer));
+				for (const s of sols ?? []) transfer.push(...s.fin ? [s.fin.px.buffer] : [], s.uv.buffer, s.part.buffer, s.indices.buffer, ...s.bord ? [s.bord.buffer] : [], ...s.carte ? [s.carte.px.buffer] : []);
 				for (const m of motifs) transfer.push(m.px.buffer);
 				if (preview.surface) transfer.push(preview.surface.buffer);
 				if (preview.water) transfer.push(preview.water.buffer);
@@ -64984,6 +66087,7 @@ var EN$1 = {
 	"non": "no",
 	"Vue : cadrage, affichage, écartement, rendu, repères d'échelle": "View: framing, display, spread, rendering, scale guides",
 	"· dalles écartées": "· tiles spread",
+	"· fichiers exportés": "· exported files",
 	"· repères": "· guides",
 	"Dessus": "Top",
 	"Face": "Front",
@@ -65614,6 +66718,12 @@ var EN$1 = {
 	"Repères d'échelle : grille, silhouette, mesure": "Scale markers: grid, figure, measure",
 	"Repères d'échelle": "Scale markers",
 	"Grille au sol": "Ground grid",
+	"Numéros des dalles": "Tile labels",
+	"Aperçu ou fichiers exportés": "Preview or exported files",
+	"Fichiers exportés": "Exported files",
+	"La table telle qu'on la modifie : relief simplifié, calculé tout de suite.": "The table as you edit it: simplified relief, computed right away.",
+	"Toute la table avec les fichiers qui seront imprimés, dalle par dalle à mesure du calcul. Rien ne s'y modifie ; un décor non imprimé n'y est pas.": "The whole table with the files that will be printed, tile by tile as they are computed. Nothing can be edited there; a prop that is not printed is not shown.",
+	"Noms A1, B2… posés sur les dalles dans la vue 3D, avec « aperçu » ou « fichier exporté » quand elles sont écartées. Jamais dans l'export.": "Names A1, B2… shown on the tiles in the 3D view, with “preview” or “exported file” when they are spread apart. Never in the export.",
 	"Aucune": "None",
 	"Pouces (1 / 6)": "Inches (1 / 6)",
 	"Silhouette": "Figure",
@@ -65930,6 +67040,8 @@ var EN$1 = {
 	"Variation des pierres": "Stone variation",
 	"Forme du couronnement": "Coping shape",
 	"Pilier en bout": "End pillar",
+	"Bout écroulé": "Collapsed end",
+	"Le bout du muret s’écroule : son haut descend pierre par pierre, avec un tas et des pierres tombées au pied. Rien ne flotte : tout est soudé au sol. Sans effet sur un bout à pilier ou un tracé trop court. « Autre agencement des pierres » en tire un autre.": "The end of the wall collapses: its top steps down stone by stone, with a heap and fallen stones at the foot. Nothing floats: everything is welded to the ground. No effect on an end with a pillar or on a track that is too short. “Another stone layout” draws a different one.",
 	"De chant": "On edge",
 	"Dalle plate": "Flat slab",
 	"Arrondi": "Rounded",
@@ -67072,6 +68184,7 @@ var EN$1 = {
 	"Inverser le sens du courant": "Reverse the flow direction",
 	"Largeur de chaussée": "Roadway width",
 	"Trottoir": "Sidewalk",
+	"Raccorder aux autres routes": "Join other roads",
 	"Pente maxi en long": "Max lengthwise slope",
 	"Paliers": "Levels",
 	"Hauteur d’un mur": "Wall height",
@@ -67245,6 +68358,7 @@ var EN$1 = {
 	"Largeur de la bordure de pierre autour de la place ; 0 = sans bordure.": "Width of the stone kerb around the square; 0 = no kerb.",
 	"Hauteur de la place au-dessus du terrain (négatif : en contrebas).": "Height of the square above the terrain (negative: sunken).",
 	"Largeur de la chaussée, entre les trottoirs.": "Width of the roadway, between the sidewalks.",
+	"Là où elle touche une autre route, le trottoir s’ouvre, les pavés se touchent et les hauteurs se rejoignent. Il suffit de cocher une des deux. Décoché : chaque route garde son trottoir tout autour d’elle.": "Where it touches another road, the sidewalk opens, the cobbles meet and the heights line up. Ticking either road is enough. Unchecked: each road keeps its sidewalk all around it.",
 	"Largeur de chaque trottoir ; 0 = sans trottoir.": "Width of each sidewalk; 0 = no sidewalk.",
 	"Pente la plus forte permise le long de la route : le terrain est raboté ou remblayé pour la tenir.": "Steepest slope allowed along the road: the terrain is cut or filled to hold it.",
 	"Nombre de paliers plats.": "Number of flat levels.",
@@ -67982,6 +69096,7 @@ var EN_PATTERNS = [
 	[/^Fichiers exportés : (\d+) sur (\d+), calcul en cours…$/, (m) => `Exported files: ${m[1]} of ${m[2]}, computing…`],
 	[/^Fichiers exportés : (\d+) sur (\d+), calcul interrompu ; les autres montrent l'aperçu\.$/, (m) => `Exported files: ${m[1]} of ${m[2]}, computation stopped; the others show the preview.`],
 	[/^Fichiers exportés : (\d+) sur (\d+) ; les autres, trop lourdes pour la vue, montrent l'aperçu\.$/, (m) => `Exported files: ${m[1]} of ${m[2]}; the others, too heavy for the view, show the preview.`],
+	[/^Fichiers exportés : (\d+) sur (\d+)\. C'est ce qui sera imprimé\.$/, (m) => `Exported files: ${m[1]} of ${m[2]}. This is what will be printed.`],
 	[/^Fichiers exportés : en attente de la table exacte…$/, () => "Exported files: waiting for the exact table…"],
 	[/^Calcul du fichier de (.+)…$/, (m) => `Computing the file of ${m[1]}…`],
 	[new RegExp("^(?:" + AUTO_SRC + ")$"), (m) => autoNameEn(m[0]) ?? m[0]],
@@ -71025,12 +72140,42 @@ function pillarsOn(e, len) {
 		end: false
 	};
 }
+var crumbleOf = (e) => pick(e.crumble, PILLARS.length);
+function crumbleEnds(e, len) {
+	const p = crumbleOf(e);
+	if (!p || wallClosed(e) || wallMode(e) === "soutenement" || typeof e.terraceParapet === "number" || e.ctrl.length < 2) return [];
+	const pil = pillarsOn(e, len), ends = [p !== 2 && !pil.start, p >= 2 && !pil.end], n = ends.filter(Boolean).length, out = [];
+	ends.forEach((on, i) => {
+		if (!on) return;
+		const H = wallHeightAtPoint(e, i ? e.ctrl.length - 1 : 0);
+		const chute = H * (.8 + .2 * ((Math.imul((e.seed >>> 0) + 1 + i, 2654435761) >>> 0) % 1e3 / 1e3)), tas = .7 * H, k = Math.min(1, (n > 1 ? .42 : .7) * len / (chute + tas));
+		if (k >= .5) out.push({
+			fin: i === 1,
+			H,
+			chute: k * chute,
+			tas: k * tas,
+			etal: Math.min(20, Math.max(5, .83 * H))
+		});
+	});
+	return out;
+}
+var crumbleTop = (b, s) => b.H * (s >= b.tas ? Math.min(1, .36 + .64 * (s - b.tas) / b.chute) : .2 + .16 * Math.max(0, s) / b.tas);
+var crumbleReach = (e, len) => Math.max(0, ...crumbleEnds(e, len).map((b) => b.etal));
+function crumbleZone(e, t) {
+	const bs = crumbleEnds(e, t.len);
+	if (!bs.length) return null;
+	return (x, y) => {
+		const f = frameOf$2(t, x, y);
+		return bs.some((b) => f.d <= e.thickness / 2 + b.etal && (b.fin ? t.len - f.a : f.a) <= b.tas + b.chute);
+	};
+}
 var nextSeed = (s) => Math.imul(s >>> 0 || 1, 2654435761) + 2654435769 >>> 0 || 1;
 var WALL_MODE_ABSENT = "avant";
 var wallMode = (e) => e.retain === true ? "soutenement" : e.retain === false ? "sol" : WALL_MODE_ABSENT;
 var CUT_SLOPE = 1;
 var CUT_REACH$1 = 60;
 var benchOf = (e) => optional(e.bench, clampWall(e).thickness, 0, 60);
+var solEn = (hf, x, y) => at$3(hf, x, y);
 var at$3 = (hf, x, y) => hf.get(Math.min(hf.nx - 1, Math.max(0, Math.round(x / hf.step))), Math.min(hf.ny - 1, Math.max(0, Math.round(y / hf.step))));
 function wallFoot(hf, e, t = wallTrack(e), high = false, side = 0) {
 	const P = t.pts, n = P.length, foot = new Float64Array(n), r = e.thickness / 2 + OUT;
@@ -71246,6 +72391,15 @@ var wall = {
 			choices: [...PILLARS],
 			def: 0,
 			when: (e) => !wallClosed(e)
+		},
+		{
+			key: "crumble",
+			expert: true,
+			label: "Bout écroulé",
+			type: "choice",
+			choices: [...PILLARS],
+			def: 0,
+			when: (e) => !wallClosed(e) && e.retain !== true
 		}
 	],
 	actions: [{
@@ -71273,6 +72427,7 @@ var wall = {
 		readOptional(raw, out, "variation", 0, 1);
 		readOptional(raw, out, "copingStyle", 0, COPING_STYLES.length - 1);
 		readOptional(raw, out, "pillars", 0, PILLARS.length - 1);
+		readOptional(raw, out, "crumble", 0, PILLARS.length - 1);
 		readOptional(raw, out, "batter", BATTER_BOUNDS[0], BATTER_BOUNDS[1]);
 		if (raw.closed === true) out.closed = true;
 		return readCtrl(raw, out);
@@ -71369,8 +72524,15 @@ function wallBody(hf, e, full) {
 		Math.min(P[k][1], P[k + 1][1]) - R,
 		Math.max(P[k][1], P[k + 1][1]) + R
 	]);
+	const ecr = crumbleEnds(sane, t.len), marge = ecr.length && !full ? copingSpan(sane) + 1.5 : 0;
 	const topOf = (x, y) => {
 		const f = frameOf$2(t, x, y);
+		for (const b of ecr) {
+			const s = b.fin ? t.len - f.a : f.a;
+			if (s >= b.tas + b.chute + marge) continue;
+			if (!full || f.over > 0 || f.d > half) return -Infinity;
+			return low[Math.min(low.length - 1, lowerIndex(t.cum, f.a))] + Math.min(crumbleTop(b, s), topAt ? topAt[Math.min(low.length - 1, lowerIndex(t.cum, f.a))] : top);
+		}
 		const pl = inPillar(f.a);
 		if (f.over > 0 || f.d > (pl ? pHalf : half) || !t.loop && (f.a < inset || f.a > t.len - inset)) return -Infinity;
 		if (crest !== null) {
@@ -77924,11 +79086,15 @@ function solDe(e, repere) {
 	};
 }
 var BORDS_SOL = /* @__PURE__ */ new WeakMap();
-function noteSol(ctx, sol, bord) {
+var BORDS_EXT = /* @__PURE__ */ new WeakMap();
+var PARTAGES_SOL = /* @__PURE__ */ new WeakMap();
+function noteSol(ctx, sol, bord, ext, partage) {
 	const c = ctx.sols;
 	if (!c) return null;
 	const s = sol(), k = s ? c.sols.push(s) : 0;
-	if (s && bord) BORDS_SOL.set(s, bord);
+	if (s && bord) BORDS_SOL.set(s, partage?.propre ?? bord);
+	if (s && partage) PARTAGES_SOL.set(s, partage);
+	if (s && ext) BORDS_EXT.set(s, ext);
 	return (q) => {
 		c.masque[q] = k;
 	};
@@ -78618,6 +79784,182 @@ function bordOnglet(t, demi) {
 		return demi - Math.max(Math.abs(r.v), r.avant);
 	};
 }
+// src/core/operators/raccord.ts
+var EPS$2 = 1e-6;
+var ENTRE = 1;
+var distanceA = (ctrl, droit, pas) => {
+	if (droit) {
+		const plat = ctrl.flat(), f = bordOnglet(plat, 0), g = repereOnglet(plat);
+		return {
+			d: (x, y) => -f(x, y),
+			cote: (x, y) => g(x, y).v
+		};
+	}
+	const t = track(ctrl, pas, false);
+	return {
+		d: (x, y) => frameOf$2(t, x, y).d,
+		cote: (x, y) => frameOf$2(t, x, y).s
+	};
+};
+var bouts = (P) => {
+	const n = P.length - 1;
+	if (Math.hypot(P[0][0] - P[n][0], P[0][1] - P[n][1]) < .5) return [];
+	return [[0, 1], [n, n - 1]].map(([a, b]) => {
+		const dx = P[a][0] - P[b][0], dy = P[a][1] - P[b][1], l = Math.hypot(dx, dy) || 1;
+		return {
+			p: P[a],
+			u: [dx / l, dy / l]
+		};
+	});
+};
+function planRaccords(els, bande, pas) {
+	const out = /* @__PURE__ */ new Map(), L = els.filter((e) => e.ctrl.length >= 2 && Math.hypot(...bornes(e.ctrl)) > EPS$2);
+	if (!L.some((e) => e.raccord)) return out;
+	const R = L.map((e) => {
+		const half = e.width / 2, top = half + bande(e), P = e.straight ? e.ctrl : track(e.ctrl, pas, false).pts;
+		const X = P.map((p) => p[0]), Y = P.map((p) => p[1]), m = 2 * top;
+		return {
+			e,
+			half,
+			top,
+			P,
+			bouts: bouts(P),
+			allonge: [0, 0],
+			...distanceA(e.ctrl, e.straight, pas),
+			box: [
+				Math.min(...X) - m,
+				Math.min(...Y) - m,
+				Math.max(...X) + m,
+				Math.max(...Y) + m
+			]
+		};
+	});
+	const pres = (a, b) => a !== b && (a.e.raccord || b.e.raccord) && a.box[0] < b.box[2] && b.box[0] < a.box[2] && a.box[1] < b.box[3] && b.box[1] < a.box[3];
+	const front = (r, k, s) => {
+		const { p, u } = r.bouts[k], a = r.half + s;
+		return [
+			-1,
+			-.5,
+			0,
+			.5,
+			1
+		].map((f) => [p[0] + u[0] * a - u[1] * f * r.half, p[1] + u[1] * a + u[0] * f * r.half]);
+	};
+	for (const a of R) a.bouts.forEach(({ p, u }, k) => {
+		for (const b of R) {
+			if (!pres(a, b) || b.d(p[0], p[1]) <= b.half + EPS$2 || !front(a, k, 0).some(([x, y]) => b.d(x, y) <= b.top + a.top - a.half + EPS$2)) continue;
+			const maxi = b.top - b.half + a.top + a.half;
+			let vise = false;
+			for (let s = 0; s <= maxi + a.half + b.half && !vise; s += .5) vise = b.d(p[0] + u[0] * s, p[1] + u[1] * s) <= b.half;
+			for (let s = 0; vise && s <= maxi; s += .5) if (front(a, k, s).every(([x, y]) => b.d(x, y) <= b.half - ENTRE)) {
+				a.allonge[k] = Math.max(a.allonge[k], s);
+				break;
+			}
+		}
+	});
+	const F = R.map((r) => {
+		if (!r.allonge[0] && !r.allonge[1]) return r;
+		const c = r.e.ctrl.map((p) => [...p]), n = c.length - 1;
+		r.bouts.forEach(({ p, u }, k) => {
+			if (r.allonge[k]) {
+				const q = [p[0] + u[0] * r.allonge[k], p[1] + u[1] * r.allonge[k]];
+				if (r.e.straight) c[k ? n : 0] = q;
+				else if (k) c.push(q);
+				else c.unshift(q);
+			}
+		});
+		const e = {
+			...r.e,
+			ctrl: c
+		}, P = r.e.straight ? c : track(c, pas, false).pts;
+		return {
+			...r,
+			e,
+			P,
+			bouts: bouts(P),
+			...distanceA(c, r.e.straight, pas)
+		};
+	});
+	const touche = (a, b) => {
+		const vu = (x, y, dx, dy) => [
+			-a.top,
+			-a.half,
+			0,
+			a.half,
+			a.top
+		].some((o) => b.d(x - dy * o, y + dx * o) <= (Math.abs(o) > a.half + EPS$2 ? b.half : b.top) + EPS$2);
+		for (let k = 0; k + 1 < a.P.length; k++) {
+			const [ax, ay] = a.P[k], ex = a.P[k + 1][0] - ax, ey = a.P[k + 1][1] - ay, l = Math.hypot(ex, ey), n = Math.max(1, Math.ceil(l / 2));
+			if (l > 0) {
+				for (let q = 0; q <= n; q++) if (vu(ax + ex * q / n, ay + ey * q / n, ex / l, ey / l)) return true;
+			}
+		}
+		return a.bouts.some((_, k) => front(a, k, 0).some(([x, y]) => b.d(x, y) <= b.top + EPS$2));
+	};
+	const finit = (a, b, k) => {
+		const { p, u } = a.bouts[k];
+		return b.d(p[0], p[1]) <= b.half + EPS$2 || b.d(p[0] + u[0] * a.half, p[1] + u[1] * a.half) <= b.half + EPS$2;
+	};
+	const dans = (a, b) => a.bouts.some((_, k) => finit(a, b, k));
+	const perdu = (a, b) => {
+		const l = a.bouts.flatMap(({ p, u }, k) => {
+			if (!finit(a, b, k)) return [];
+			let s = 0;
+			while (s < 4 * b.top && b.d(p[0] - u[0] * s, p[1] - u[1] * s) <= b.half + .5) s += .5;
+			return s < 4 * b.top ? [{
+				p,
+				u,
+				c: Math.sign(b.cote(p[0] - u[0] * s, p[1] - u[1] * s))
+			}] : [];
+		});
+		return l.length ? (x, y) => {
+			for (const { p, u, c } of l) {
+				const o = (x - p[0]) * u[0] + (y - p[1]) * u[1];
+				if (o > 0 && o < 2 * a.top && Math.hypot(x - p[0], y - p[1]) < 2 * a.top && b.d(x, y) > b.half && Math.sign(b.cote(x, y)) !== c) return 1;
+			}
+			return -1;
+		} : null;
+	};
+	const S = F.map((r) => ({
+		ctrl: r.e.ctrl,
+		half: r.half,
+		top: r.top,
+		d: r.d,
+		voisins: [],
+		apres: null
+	}));
+	F.forEach((a, i) => F.forEach((b, j) => {
+		if (j <= i || !pres(a, b) || !(touche(a, b) || touche(b, a))) return;
+		const ab = dans(a, b), ba = dans(b, a);
+		S[i].voisins.push({
+			r: S[j],
+			d: b.d,
+			perdu: ab && !ba ? perdu(a, b) : null
+		});
+		S[j].voisins.push({
+			r: S[i],
+			d: a.d,
+			perdu: ba && !ab ? perdu(b, a) : null
+		});
+		if (ab && !ba) S[i].apres = S[j];
+	}));
+	S.forEach((r, k) => {
+		if (r.voisins.length) out.set(F[k].e.id, r);
+	});
+	return out;
+}
+var bornes = (P) => [Math.max(...P.map((p) => p[0])) - Math.min(...P.map((p) => p[0])), Math.max(...P.map((p) => p[1])) - Math.min(...P.map((p) => p[1]))];
+var chantiers = /* @__PURE__ */ new WeakMap();
+function chantier(ctx) {
+	let c = chantiers.get(ctx);
+	if (!c) chantiers.set(ctx, c = {
+		els: [],
+		plan: null,
+		posees: /* @__PURE__ */ new Map(),
+		attente: /* @__PURE__ */ new Map()
+	});
+	return c;
+}
 var KERB_MIN = 1.6;
 var SAMPLE$1 = 3;
 var street = {
@@ -78641,7 +79983,8 @@ var street = {
 		kerb: 1,
 		grade: deg$1(6),
 		bank: deg$1(35),
-		straight: true
+		straight: true,
+		raccord: true
 	}),
 	fields: [
 		{
@@ -78659,6 +80002,12 @@ var street = {
 			key: "sidewalk",
 			label: "Trottoir",
 			unit: "mm"
+		},
+		{
+			key: "raccord",
+			label: "Raccorder aux autres routes",
+			type: "bool",
+			def: false
 		},
 		...champsTexture(),
 		{
@@ -78694,6 +80043,8 @@ var street = {
 	help: (e) => `Chaussée plane en travers, pente en long ≤ ${(e.grade * 180 / Math.PI).toFixed(0)}° ; ${e.sidewalk >= 1.6 ? `trottoirs de ${e.sidewalk} mm` : `bordure de ${KERB_MIN} mm`}. ${pinGradeHelp(e)}${PIN_HELP} ${LINE_HELP}`,
 	read: (raw, out) => {
 		if (typeof raw.straight !== "boolean") out.straight = false;
+		if (typeof raw.raccord === "boolean") out.raccord = raw.raccord;
+		else delete out.raccord;
 		readOptional(raw, out, "raise", -30, 30);
 		lireTexture(raw, out);
 		return readCtrl(raw, out);
@@ -78707,6 +80058,7 @@ var street = {
 		rank: 2,
 		run: (ctx, e) => {
 			if (e.ctrl.length < 2) return;
+			chantier(ctx).els.push(e);
 			const t = track(e.ctrl, SAMPLE$1, e.straight), reach = e.width / 2 + band(e) + 3;
 			ctx.reserved.push((x, y) => {
 				const [x0, x1, y0, y1] = t.box;
@@ -78718,7 +80070,7 @@ var street = {
 	stages: [{
 		phase: "trace",
 		rank: 1,
-		run: applyStreet
+		run: poserRue
 	}]
 };
 function pinGrades(e) {
@@ -78795,11 +80147,56 @@ function levelAt$1(t, level, a) {
 	const u = (a - c[lo]) / (c[hi] - c[lo] || 1);
 	return level[lo] + (level[hi] - level[lo]) * u;
 }
-function applyStreet(ctx, e) {
+function poserRue(ctx, e) {
+	if (e.ctrl.length < 2) return;
+	const c = chantier(ctx), r = (c.plan ??= planRaccords(c.els, (r) => band(r), SAMPLE$1)).get(e.id);
+	if (!r) return applyStreet(ctx, e);
+	if (r.apres && !c.posees.has(r.apres)) {
+		c.attente.set(r.apres, [...c.attente.get(r.apres) ?? [], e]);
+		return;
+	}
+	applyStreet(ctx, {
+		...e,
+		ctrl: r.ctrl,
+		...e.pointZ ? { pointZ: pointsCales(e, r.ctrl) } : {}
+	}, r);
+	for (const a of c.attente.get(r) ?? []) poserRue(ctx, a);
+}
+var pointsCales = (e, ctrl) => ctrl.length === e.ctrl.length ? e.pointZ : ctrl.map((p) => {
+	const k = e.ctrl.findIndex((o) => o[0] === p[0] && o[1] === p[1]);
+	return k < 0 ? null : e.pointZ[k] ?? null;
+});
+var RAMPE = 40;
+var portee = (ctx, p, R, top) => p.e.straight ? nearestMitre(ctx.hf, p.e.ctrl, R, top) : nearest(ctx.hf, p.t, R);
+function accroches(ctx, e, r, t, level) {
+	const posees = chantier(ctx).posees, out = [], rangs = [...posees.keys()];
+	for (const { r: v, d } of r.voisins) {
+		const p = posees.get(v);
+		if (!p) continue;
+		let ecart = 0;
+		t.pts.forEach(([x, y], k) => {
+			if (d(x, y) <= v.top + r.top) ecart = Math.max(ecart, Math.abs(levelAt$1(p.t, p.level, frameOf$2(p.t, x, y).a) - level[k]));
+		});
+		const rampe = Math.min(150, Math.max(RAMPE, widthFor(ecart, e.grade))), { dist, along } = portee(ctx, p, v.top + rampe, v.top);
+		out.push({
+			rang: rangs.indexOf(v),
+			half: v.half,
+			top: v.top,
+			kerb: p.e.kerb,
+			rampe,
+			dist,
+			niveau: (q) => levelAt$1(p.t, p.level, along.get(q)),
+			sol: !!motifDe(p.e)
+		});
+	}
+	return out.sort((a, b) => b.rang - a.rang);
+}
+function applyStreet(ctx, e, route) {
 	if (e.ctrl.length < 2) return;
 	const { data } = ctx.hf;
 	const { t, level } = streetProfile(ctx.hf, e);
-	const half = e.width / 2, top = half + band(e);
+	if (route && e.straight) paliers(e.ctrl, t, level, route.top);
+	const half = e.width / 2, b = band(e), top = half + b;
 	let worst = 0;
 	const P = t.pts;
 	for (let k = 0; k < P.length; k++) {
@@ -78814,6 +80211,15 @@ function applyStreet(ctx, e) {
 	const R = top + skirt + 1;
 	const { dist, along } = e.straight ? nearestMitre(ctx.hf, e.ctrl, R, top) : nearest(ctx.hf, t, R);
 	const aa = ctx.hf.step;
+	const A = route ? accroches(ctx, e, route, t, level) : null;
+	if (route) chantier(ctx).posees.set(route, {
+		e,
+		t,
+		level
+	});
+	const dedans = e.straight ? bordOnglet(e.ctrl.flat(), half) : (x, y) => half - frameOf$2(t, x, y).d;
+	const dehors = e.straight ? bordOnglet(e.ctrl.flat(), top) : (x, y) => top - frameOf$2(t, x, y).d;
+	const perdus = (route?.voisins ?? []).flatMap((v) => v.perdu && chantier(ctx).posees.has(v.r) ? [v.perdu] : []), hors = perdus.length ? (x, y) => perdus.some((f) => f(x, y) > 0) ? -9 : dehors(x, y) : dehors;
 	const note = noteSol(ctx, () => solDe(e, {
 		x: 0,
 		y: 0,
@@ -78821,14 +80227,36 @@ function applyStreet(ctx, e) {
 		trace: (e.straight ? e.ctrl : t.pts).flat(),
 		portee: 2 * top,
 		...e.straight ? { onglet: true } : {}
-	}), e.straight ? bordOnglet(e.ctrl.flat(), half) : (x, y) => half - frameOf$2(t, x, y).d);
+	}), dedans, b > 0 ? hors : void 0, route && partage(ctx, route, dedans));
+	const nx = ctx.hf.nx;
 	dist.forEach((d, q) => {
 		if (d >= R) return;
-		const L = levelAt$1(t, level, along.get(q));
-		const walk = L + e.kerb;
+		let L = levelAt$1(t, level, along.get(q)), kerb = e.kerb, u = Math.min(1, Math.max(0, (d - half) / aa + .5));
+		if (A) {
+			if (perdus.length && perdus.some((f) => f(q % nx * aa, Math.floor(q / nx) * aa) > 0)) return;
+			let reste = false;
+			for (const v of A) {
+				const dv = v.dist.get(q);
+				if (dv === void 0) continue;
+				if (dv <= v.half) {
+					if (d <= top) data[q] = Math.min(data[q], v.niveau(q) + v.kerb * Math.min(u, Math.max(0, (dv - v.half) / aa + .5)));
+					reste = true;
+					continue;
+				}
+				if (dv <= v.top && d > top) {
+					reste = true;
+					continue;
+				}
+				const w = smoothstep$1(0, v.rampe, dv - v.top), n = v.niveau(q);
+				L = n + (L - n) * w;
+				kerb = v.kerb + (kerb - v.kerb) * w;
+				u = Math.min(u, Math.max(0, (dv - v.half) / aa + .5));
+			}
+			if (reste) return;
+		}
+		const walk = L + kerb;
 		if (d <= top) {
-			const u = Math.min(1, Math.max(0, (d - half) / aa + .5));
-			data[q] = L + e.kerb * u;
+			data[q] = L + kerb * u;
 			ctx.surf[q] = d <= half ? SURFACE.pave : SURFACE.trottoir;
 			if (d <= half) note?.(q);
 			return;
@@ -78844,6 +80272,71 @@ function applyStreet(ctx, e) {
 		reach: top + 4,
 		ramp: Math.tan(e.grade)
 	});
+}
+function paliers(ctrl, t, level, top) {
+	const a = ctrlAbscissas(ctrl, SAMPLE$1, t.cum), n = ctrl.length - 1, boucle = n > 2 && Math.hypot(ctrl[0][0] - ctrl[n][0], ctrl[0][1] - ctrl[n][1]) < .5, avant = level.slice();
+	const dir = (k) => Math.atan2(ctrl[k + 1][1] - ctrl[k][1], ctrl[k + 1][0] - ctrl[k][0]);
+	const large = (k, k2) => {
+		let v = Math.abs(dir(k2) - dir(k)) % (2 * Math.PI);
+		if (v > Math.PI) v = 2 * Math.PI - v;
+		return top * Math.tan(Math.min(v, 2.6) / 2);
+	};
+	const P = [];
+	const bout = boucle ? (levelAt$1(t, avant, 0) + levelAt$1(t, avant, t.len)) / 2 : 0;
+	if (boucle) P.push({
+		a: 0,
+		w: large(n - 1, 0),
+		z: bout
+	});
+	for (let k = 1; k < n; k++) P.push({
+		a: a[k],
+		w: large(k - 1, k),
+		z: levelAt$1(t, avant, a[k])
+	});
+	if (boucle) P.push({
+		a: t.len,
+		w: large(n - 1, 0),
+		z: bout
+	});
+	P.forEach((p, k) => {
+		const reste = Math.min(k ? p.a - P[k - 1].a : Infinity, k + 1 < P.length ? P[k + 1].a - p.a : Infinity);
+		p.w = p.w < .1 ? 0 : Math.min(p.w + SAMPLE$1, .45 * reste);
+	});
+	const Q = P.filter((p) => p.w > 0);
+	t.cum.forEach((c, k) => {
+		const j = Q.findIndex((p) => p.a + p.w > c), s = j < 0 ? null : Q[j], g = j < 0 ? Q[Q.length - 1] : Q[j - 1];
+		if (s && c >= s.a - s.w) {
+			level[k] = s.z;
+			return;
+		}
+		const eg = g ? g.z - levelAt$1(t, avant, g.a + g.w) : 0, es = s ? s.z - levelAt$1(t, avant, s.a - s.w) : 0, x0 = g ? g.a + g.w : 0, x1 = s ? s.a - s.w : t.len, u = x1 > x0 ? (c - x0) / (x1 - x0) : 0;
+		level[k] = avant[k] + (g ? eg * (s ? 1 - u : Math.max(0, 1 - (c - x0) / 60)) : 0) + (s ? es * (g ? u : Math.max(0, 1 - (x1 - c) / 60)) : 0);
+	});
+}
+function partage(ctx, r, dedans) {
+	const posees = chantier(ctx).posees, V = r.voisins.map((v) => ({
+		...v,
+		pave: () => {
+			const p = posees.get(v.r);
+			return !!p && !!motifDe(p.e);
+		}
+	}));
+	const avant = V.filter((v) => posees.has(v.r));
+	const nu = (x, y, l) => {
+		let d = dedans(x, y);
+		for (const v of l) d = Math.min(d, v.d(x, y) - v.r.half);
+		return avant.some((v) => v.perdu && v.perdu(x, y) > 0) ? -9 : d;
+	};
+	const nues = avant.filter((v) => !v.pave());
+	return {
+		propre: (x, y) => nu(x, y, avant),
+		plein: (x, y) => nu(x, y, nues),
+		voisin: (x, y) => {
+			let d = -Infinity;
+			for (const v of V) if (v.pave()) d = Math.max(d, v.r.half - v.d(x, y));
+			return d;
+		}
+	};
 }
 function nearestMitre(hf, ctrl, R, limit) {
 	const dist = /* @__PURE__ */ new Map(), along = /* @__PURE__ */ new Map();
@@ -82316,7 +83809,7 @@ function applique(ctx, e) {
 	}), note = noteSol(ctx, () => sol && {
 		...sol,
 		pente: true
-	}, (x, y) => -contourSd(s, x, y, 20));
+	}, (x, y) => -contourSdAny(s, x, y, 10));
 	forBox(hf, s.box.x0, s.box.x1, s.box.y0, s.box.y1, (q, x, y) => {
 		if (GARDE.has(surf[q]) || contourSd(s, x, y, 1) >= 0) return;
 		const i = q % nx, j = (q - i) / nx, a = i > 0 ? 1 : 0, b = i < nx - 1 ? 1 : 0, c = j > 0 ? 1 : 0, d = j < ny - 1 ? 1 : 0;
@@ -82527,7 +84020,7 @@ function applySquare(ctx, e) {
 		x: b.x,
 		y: b.y,
 		angle: e.form === 1 ? 0 : e.angle
-	}), (x, y) => -border - sdf(x, y));
+	}), (x, y) => -border - sdf(x, y), border > 0 ? (x, y) => -sdf(x, y) : void 0);
 	forBox(ctx.hf, b.x - R, b.x + R, b.y - R, b.y + R, (q, x, y) => {
 		const sd = sdf(x, y);
 		if (sd >= skirt) return;
@@ -89859,7 +91352,7 @@ function solsDe(t) {
 	if (!f) faits$1.set(t, f = { v: calcule(t) });
 	return f.v;
 }
-function calcule(t) {
+function solsBruts(t) {
 	const L = t.landscape;
 	if (!L) return null;
 	const { nx, ny, step } = t.height, S = L.surface, fige = L.sols?.traces, neuves = [];
@@ -89881,6 +91374,31 @@ function calcule(t) {
 			if (Math.hypot((D[q + b] - D[q - a]) / ((a + b) * step), (D[q + d * nx] - D[q - c * nx]) / ((c + d) * step)) > 1) M[q] = 0;
 		}
 	}
+	return {
+		M,
+		X,
+		traces,
+		textures
+	};
+}
+function piedMur(e0) {
+	const e = clampWall(e0), w = wallTrack(e), p = pillarsOn(e, w.len), pw = pillarWidth(e), R = Math.max(e.thickness, p.start || p.end ? pw : 0) / 2 + (e.terracePillar?.out ?? 0) + MARGE$1;
+	const [x0, x1, y0, y1] = w.box;
+	return {
+		w,
+		R,
+		boite: [
+			x0 - R,
+			y0 - R,
+			x1 + R,
+			y1 + R
+		]
+	};
+}
+function calcule(t) {
+	const b = solsBruts(t);
+	if (!b) return null;
+	const L = t.landscape, { nx, ny, step } = t.height, { M, X, traces, textures } = b;
 	const vide = (x0, y0, x1, y1, dedans) => {
 		const i0 = Math.max(0, Math.floor(x0 / step)), i1 = Math.min(nx - 1, Math.ceil(x1 / step)), j0 = Math.max(0, Math.floor(y0 / step)), j1 = Math.min(ny - 1, Math.ceil(y1 / step));
 		for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
@@ -89893,9 +91411,8 @@ function calcule(t) {
 	};
 	for (const e0 of wallsOf(L.elements)) {
 		if (e0.ctrl.length < 2) continue;
-		const e = clampWall(e0), w = wallTrack(e), p = pillarsOn(e, w.len), pw = pillarWidth(e), R = Math.max(e.thickness, p.start || p.end ? pw : 0) / 2 + (e.terracePillar?.out ?? 0) + MARGE$1;
-		const [x0, x1, y0, y1] = w.box;
-		vide(x0 - R, y0 - R, x1 + R, y1 + R, (x, y) => {
+		const { w, R, boite: [x0, y0, x1, y1] } = piedMur(e0);
+		vide(x0, y0, x1, y1, (x, y) => {
 			const f = frameOf$2(w, x, y);
 			return f.d <= R && (w.loop || f.over <= MARGE$1);
 		});
@@ -89967,6 +91484,7 @@ function fusionSols(fige, n0, step0, ajouts, n, step, ajoute) {
 		const q = j * n + i, a = ajouts?.masque[q] ?? 0;
 		masque[q] = a ? K + a : ajoute(q) ? 0 : fige.masque[Math.round(Math.min(last, j * step / step0)) * n0 + Math.round(Math.min(last, i * step / step0))];
 	}
+	fige.sols.forEach((s, k) => BORDS_SOL.set(s, bordFige(fige.masque, n0, step0, k + 1)));
 	const t = fige.traces, X = t?.interdit, au = (k) => Math.round(Math.min(last, k * step / step0));
 	const traces = t && {
 		traces: t.traces,
@@ -89976,6 +91494,15 @@ function fusionSols(fige, n0, step0, ajouts, n, step, ajoute) {
 		sols: [...fige.sols, ...ajouts?.sols ?? []],
 		masque,
 		...traces ? { traces } : {}
+	};
+}
+function bordFige(M, n, step, k) {
+	const R = Math.ceil(3 / step);
+	return (x, y) => {
+		const a = Math.min(n - 1, Math.max(0, x / step)), b = Math.min(n - 1, Math.max(0, y / step)), i = Math.round(a), j = Math.round(b), dedans = M[j * n + i] === k;
+		let d = R;
+		for (let q = Math.max(0, j - R); q <= Math.min(n - 1, j + R); q++) for (let p = Math.max(0, i - R); p <= Math.min(n - 1, i + R); p++) if (M[q * n + p] === k !== dedans) d = Math.min(d, Math.hypot(p - a, q - b));
+		return (dedans ? 1 : -1) * Math.max(.01, d - .5) * step;
 	};
 }
 function plages(M) {
@@ -95870,6 +97397,230 @@ function releverPierre(m, f, amp, pas, map) {
 		indices: Uint32Array.from(I)
 	};
 }
+// src/core/muretEcroule.ts
+function ecrouler(e, t, hf, stones, copings, foot, bas) {
+	const L = t.len, D = e.thickness, bouts = crumbleEnds(e, L);
+	if (!bouts.length) return null;
+	const out = {
+		retirees: /* @__PURE__ */ new Set(),
+		nues: [],
+		tetes: [],
+		seules: [],
+		rocs: [],
+		ancres: [],
+		noyau: [0, L]
+	};
+	const cops = new Set(copings.map((c) => c.i));
+	for (const b of bouts) bout(b);
+	return out;
+	function bout(b) {
+		const r = mulberry32((Math.imul(e.seed >>> 0 || 1, 2654435761) ^ (b.fin ? 1540483477 : 461845907)) >>> 0 || 1);
+		const R = (x, y) => x + (y - x) * r();
+		const Z = b.tas + b.chute, H = b.H, BURY = wallBury(e);
+		const k = (s) => {
+			const a = b.fin ? L - s : s;
+			let q = 0;
+			while (q + 1 < t.cum.length && t.cum[q + 1] <= a) q++;
+			return Math.min(foot.length - 1, q);
+		};
+		const pied = (s) => foot[k(s)];
+		const lieu = (s, v) => {
+			const q = Math.min(t.pts.length - 2, k(Math.max(0, s))), [ax, ay] = t.pts[q], [bx, by] = t.pts[q + 1], l = Math.hypot(bx - ax, by - ay) || 1;
+			const tx = (bx - ax) / l, ty = (by - ay) / l, d = (b.fin ? L - s : s) - t.cum[q];
+			return [ax + tx * d - ty * v, ay + ty * d + tx * v];
+		};
+		const blocs = [];
+		stones.forEach((p, i) => {
+			const o = {
+				i,
+				s0: Infinity,
+				s1: -Infinity,
+				v0: Infinity,
+				v1: -Infinity,
+				z0: Infinity,
+				z1: -Infinity,
+				cop: cops.has(i)
+			};
+			for (const [x, y, z] of p) {
+				const f = frameOf$2(t, x, y), s = (b.fin ? L - f.a : f.a) - f.over;
+				o.s0 = Math.min(o.s0, s);
+				o.s1 = Math.max(o.s1, s);
+				o.v0 = Math.min(o.v0, f.s);
+				o.v1 = Math.max(o.v1, f.s);
+				o.z0 = Math.min(o.z0, z);
+				o.z1 = Math.max(o.z1, z);
+			}
+			if (o.s0 < Z + 25) blocs.push(o);
+		});
+		blocs.sort((p, q) => p.z0 - q.z0 || p.i - q.i);
+		const reste = [], enTravers = (p, q) => Math.min(p.v1, q.v1) - Math.max(p.v0, q.v0) > .6;
+		for (const o of blocs) {
+			const jeu = (r() - .5) * .16 * H;
+			let garde = true;
+			if (o.cop) garde = o.s0 >= Z - .2;
+			else if (o.s0 < Z) {
+				const s = o.s0 + .35 * (o.s1 - o.s0), h = o.z1 - o.z0;
+				garde = o.z1 - pied(s) <= crumbleTop(b, s) + .3 * h + jeu * Math.min(1, (Z - s) / (.2 * H));
+			}
+			if (garde && o.s0 < Z && o.z0 > pied(o.s0) + .6) {
+				const s = o.s0 + .9;
+				garde = reste.some((q) => q.s0 <= s && q.s1 > s && q.z1 >= o.z0 - 1 && q.z0 < o.z0 && enTravers(o, q));
+			}
+			if (garde) reste.push(o);
+			else out.retirees.add(o.i);
+		}
+		const der = reste.filter((o) => o.cop).sort((p, q) => p.s0 - q.s0)[0], fin = der ? der.s0 + Math.min(1, .33 * (der.s1 - der.s0)) : Z + 1;
+		if (b.fin) out.noyau[1] = L - fin;
+		else out.noyau[0] = fin;
+		for (const o of reste) {
+			if (o.s0 < fin + 1 && !reste.some((q) => q !== o && q.s0 < o.s0 - .8 && q.s1 > o.s0 - .8 && Math.min(q.z1, o.z1) - Math.max(q.z0, o.z0) > .7 * (o.z1 - o.z0) && enTravers(o, q))) out.tetes.push(o.i);
+			if (o.s0 >= fin + 3 || o.cop) continue;
+			const m = (o.s0 + o.s1) / 2, cote = o.v0 > -1 ? 1 : o.v1 < 1 ? -1 : 0, zm = (o.z0 + o.z1) / 2;
+			const seule = cote !== 0 && o.s0 < fin && [
+				.15,
+				.5,
+				.85
+			].some((p) => {
+				const s = o.s0 + p * (o.s1 - o.s0);
+				return s < fin && !reste.some((q) => q !== o && q.s0 - .6 <= s && q.s1 + .6 >= s && q.z0 - .6 <= zm && q.z1 + .6 >= zm && (cote > 0 ? q.v0 < -1 : q.v1 > 1));
+			});
+			if (seule) out.seules.push(o.i);
+			boite(o, bas[k(m)] - BURY - .5, lieu, seule);
+			if (o.s0 < fin && !reste.some((q) => q !== o && q.s0 < m && q.s1 > m && q.z0 > o.z1 - .8 && enTravers(o, q))) out.nues.push(o.i);
+		}
+		const T = Math.max(3, STONE_MEAN * stoneScale(e)), W = (hf.nx - 1) * hf.step, V = (hf.ny - 1) * hf.step;
+		const poses = [];
+		const roc = (s, v, taille, libre, haut) => {
+			const [x, y] = lieu(s, v), lx = taille / 2, ly = lx * R(.62, .88), ang = haut === void 0 ? R(0, Math.PI) : R(-.6, .6) + Math.atan2(lieu(0, 0)[1] - lieu(4, 0)[1], lieu(0, 0)[0] - lieu(4, 0)[0]);
+			if (x < lx + .5 || y < lx + .5 || x > W - lx - .5 || y > V - lx - .5) return false;
+			if (libre && poses.some((q) => Math.hypot(q.x - x, q.y - y) < libre * (q.r + lx))) return false;
+			let bz = Infinity, hz = -Infinity;
+			const f0 = pied(Math.max(0, s));
+			if (Math.abs(v) < D / 2 + 1 && s > -1.5) {
+				bz = bas[k(Math.max(0, s))];
+				hz = f0;
+			} else for (const [dx, dy] of [
+				[0, 0],
+				[lx, 0],
+				[-lx, 0],
+				[0, lx],
+				[0, -lx]
+			]) {
+				const z = solEn(hf, x + dx, y + dy);
+				bz = Math.min(bz, z);
+				hz = Math.max(hz, z);
+			}
+			if (hz - bz > .6 * taille || Math.abs(bz - f0) > 1.5 + .7 * Math.max(0, Math.abs(v) - D / 2, -s)) return false;
+			let h = taille * R(.5, .72), zb = bz;
+			if (haut !== void 0) {
+				let sup = hz;
+				for (const q of reste) if (!q.cop && q.s0 < s && q.s1 > s && q.v0 < v + .5 && q.v1 > v - .5) sup = Math.max(sup, q.z1);
+				for (const q of poses) if (Math.hypot(q.x - x, q.y - y) < .7 * (q.r + lx)) sup = Math.max(sup, q.top);
+				zb = sup - .3 * h;
+				h = Math.min(h, hz + haut - zb);
+				if (h < 1.6 || hz + haut - sup < .7) return false;
+			}
+			const c = Math.cos(ang), d = Math.sin(ang), px = R(-.3, .3) * h / lx, py = R(-.3, .3) * h / ly, pts = [];
+			const fait = [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7
+			].map((q) => {
+				const a = q * Math.PI / 4 + R(-.25, .25), m = Math.min(1.25, 1 / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a)))) * R(.86, 1.02);
+				return [
+					Math.cos(a) * m,
+					Math.sin(a) * m,
+					R(.6, .82),
+					R(-.08, .08)
+				];
+			});
+			const anneau = (z, m, pente) => {
+				for (const q of fait) {
+					const u = q[0] * lx * m(q), w = q[1] * ly * m(q);
+					pts.push([
+						x + u * c - w * d,
+						y + u * d + w * c,
+						z + pente * (px * u + py * w + q[3] * h)
+					]);
+				}
+			};
+			const pose = zb > bz + .05;
+			anneau(pose ? zb : zb - 1.2, () => .97, 0);
+			anneau(zb + .45 * h, () => 1, .4);
+			anneau(zb + .86 * h, (q) => q[2], 1);
+			if (pose) {
+				anneau(zb - .5 * ly, () => .5, 0);
+				ancre(pts, .45, bz - BURY - .5);
+			}
+			out.rocs.push(pts);
+			poses.push({
+				x,
+				y,
+				r: lx,
+				top: zb + .8 * h
+			});
+			return true;
+		};
+		const taille = () => T * R(.85, 1.4), essais = (n, f) => {
+			for (let q = 0, m = 0; q < 14 * n && m < n; q++) if (f()) m++;
+		};
+		for (const c of [-1, 1]) for (let s = R(-.1, .1) * H; s < b.tas + .8 * b.chute; s += R(.8, 1.25) * T) if (r() < .85) {
+			const q = taille();
+			roc(s, c * (D / 2 + R(.05, .4) * q), q, .45);
+		}
+		for (let s = -.25 * T; s < b.tas + .35 * b.chute; s += R(.55, .85) * T) for (const c of [-1, 1]) {
+			const q = taille();
+			roc(s + R(-.2, .2) * T, c * R(.12, .32) * D, q, 0, Math.min(.42 * H, 1.2 * crumbleTop(b, Math.max(0, s))));
+		}
+		const ciel = (s) => Math.max(0, ...reste.filter((o) => o.s0 <= s && o.s1 >= s).map((o) => o.z1 - pied(s)));
+		for (let s = .5 * b.tas; s < Z + 1; s += .5) {
+			const z = ciel(s), saut = ciel(s + .5) - z;
+			if (saut > .26 * H) {
+				const q = T * R(.9, 1.15);
+				roc(s + .25 - .42 * q, R(-.12, .12) * D, q, 0, z + Math.min(.5 * saut, .25 * H));
+			}
+		}
+		for (const c of [-1, 1]) essais(r() < .5 ? 3 : 4, () => {
+			const q = taille(), u = r();
+			return roc(R(-.3 * b.etal, b.tas + .8 * b.chute), c * (D / 2 + .9 * q + u * u * Math.max(0, b.etal - 1.5 * q)), q, 1.05);
+		});
+		essais(r() < .5 ? 2 : 3, () => {
+			const q = taille(), u = r();
+			return roc(-(.7 * q + u * u * Math.max(0, b.etal - 1.25 * q)), R(-.5, .5) * D, q, 1);
+		});
+	}
+	function boite(o, sol, lieu, seule) {
+		const n = out.ancres.length, m = Math.min(1, .3 * (o.s1 - o.s0)) + .011 * (n % 7), w = .75 + .012 * (n % 5), dedans = seule ? -Math.max(0, o.v0, -o.v1) - .5 : .05 + .007 * (n % 6);
+		const v0 = o.v0 < -1 ? o.v0 + w : -dedans, v1 = o.v1 > 1 ? o.v1 - w : dedans, pts = [];
+		if (v1 - v0 < .4) {
+			ancre(stones[o.i], .6, sol);
+			return;
+		}
+		for (const s of [o.s0 + m, o.s1 - m]) for (const v of [v0, v1]) for (const z of [sol - .013 * (n % 5), o.z0 + .6 * (o.z1 - o.z0)]) pts.push([...lieu(s, v), z]);
+		out.ancres.push(pts);
+	}
+	function ancre(p, m, sol) {
+		let x = 0, y = 0, z0 = Infinity, z1 = -Infinity;
+		for (const q of p) {
+			x += q[0] / p.length;
+			y += q[1] / p.length;
+			z0 = Math.min(z0, q[2]);
+			z1 = Math.max(z1, q[2]);
+		}
+		const m1 = m - .011 * (out.ancres.length % 7), pts = [];
+		for (const q of p) for (const z of [sol - .013 * (out.ancres.length % 5), z0 + .6 * (z1 - z0)]) pts.push([
+			x + (q[0] - x) * m1,
+			y + (q[1] - y) * m1,
+			z
+		]);
+		out.ancres.push(pts);
+	}
+}
 // src/core/stoneWall.ts
 var CORE_INSET = .7;
 var CORE_LAP = .3;
@@ -96021,6 +97772,7 @@ function wallParts(e0, hf) {
 	if (crestBody !== null) for (let q = 0; q < foot.length; q++) footLow = Math.min(footLow, foot[q]);
 	const topBody = crestBody !== null ? Math.max(1, crestBody - footLow) : bodyAt ? Math.max(body, ...e.ctrl.map((_, i) => wallHeightAtPoint(e0, i) - cop)) : body;
 	const stones = [], core = [];
+	const cordes = [];
 	if (L < 2 || e.ctrl.length < 2) return {
 		stones,
 		core,
@@ -96117,6 +97869,11 @@ function wallParts(e0, hf) {
 			}
 		}
 		stones.push(pts);
+		cordes.push([
+			a0,
+			a1,
+			v0 >= 0 ? 1 : v1 <= 0 ? -1 : 0
+		]);
 	};
 	const dry = isDry(e0), niveau = crestBody !== null, pied = (x) => niveau ? footLow : baseOf(x - 2, x + 2);
 	const pierreSeche = (p, sg, plein) => {
@@ -96161,6 +97918,11 @@ function wallParts(e0, hf) {
 			}
 		}
 		stones.push(pts);
+		cordes.push([
+			p0,
+			p1,
+			plein ? 0 : sg
+		]);
 	};
 	if (dry) {
 		const size = 5.5 * k;
@@ -96426,6 +98188,10 @@ function wallParts(e0, hf) {
 			a = nb;
 		}
 	}
+	const ecr = ecrouler(e, t, hf, stones, copings, foot, lo ?? foot);
+	if (ecr) {
+		for (let q = copings.length - 1; q >= 0; q--) if (ecr.retirees.has(copings[q].i)) copings.splice(q, 1);
+	}
 	const C0 = pil.start ? A0 - PILLAR_LAP : 0, C1 = pil.end ? A1 + PILLAR_LAP : L, CL = C1 - C0;
 	const n = Math.max(1, Math.ceil(CL / 4)), hv = D / 2 - CORE_INSET;
 	const cut = [];
@@ -96438,8 +98204,40 @@ function wallParts(e0, hf) {
 		];
 		for (let s = 0; s + 1 < lim.length; s++) cut.push(...splitAt(cs, lim[s], lim[s + 1]));
 	}
+	if (ecr) {
+		const [m0, m1] = ecr.noyau, garde = cut.filter(([a, b]) => b > m0 + .3 && a < m1 - .3).map(([a, b, p, q]) => [
+			Math.max(a, m0),
+			Math.min(b, m1),
+			a < m0 ? void 0 : p,
+			b > m1 ? void 0 : q
+		]);
+		cut.splice(0, cut.length, ...garde);
+	}
 	const coreTops = [];
-	const N0 = dry && !pil.start ? CORE_INSET : 0, N1 = dry && !pil.end ? L - CORE_INSET : L;
+	const rentre = (a0, a1, sg) => {
+		let g = 0;
+		for (const [s0, s1, cote] of cordes) for (const tour of t.loop ? [
+			-L,
+			0,
+			L
+		] : [0]) {
+			const p = s0 + tour, q = s1 + tour, b0 = Math.max(a0, p), b1 = Math.min(a1, q);
+			if (cote && cote !== sg || b1 - b0 < .05) continue;
+			const A = frameAt(t, p + .01), B = frameAt(t, q - .01), l = Math.hypot(B[0] - A[0], B[1] - A[1]);
+			if (l < .5) continue;
+			const nx = -(B[1] - A[1]) / l, ny = (B[0] - A[0]) / l, face = D / 2 * Math.min(A[2] * nx + A[3] * ny, B[2] * nx + B[3] * ny);
+			for (const s of [
+				b0 + .01,
+				(b0 + b1) / 2,
+				b1 - .01
+			]) {
+				const F = frameAt(t, s), v = (F[0] - A[0]) * nx + (F[1] - A[1]) * ny + sg * hv * (F[2] * nx + F[3] * ny);
+				g = Math.max(g, sg * v - face + CORE_INSET);
+			}
+		}
+		return g > .39999999999999997 ? Math.min(Math.ceil(g / .25) * .25, hv - .4) : 0;
+	};
+	const N0 = Math.max(ecr?.noyau[0] ?? 0, dry && !pil.start ? CORE_INSET : 0), N1 = Math.min(ecr?.noyau[1] ?? L, dry && !pil.end ? L - CORE_INSET : L);
 	for (const [a0, a1, q0, q1] of cut) {
 		const base = footMin(t, foot, a0 - 2, a1 + 2), under = lo ? base - footMin(t, lo, a0 - 2, a1 + 2) : 0;
 		let zt = crestBody !== null ? crestBody - base + .5 : lowBody(a0 - 6, a1 + 6) + .5;
@@ -96450,6 +98248,7 @@ function wallParts(e0, hf) {
 		coreTops.push(base + zt);
 		const pts = [];
 		const LAP = dry ? .43 : CORE_LAP, e0 = closed ? a0 - LAP : Math.max(N0, a0 - CORE_LAP), e1 = closed ? a1 + LAP : Math.min(N1, a1 + CORE_LAP);
+		const recul = [rentre(e0, e1, -1), rentre(e0, e1, 1)];
 		for (const [a, c, start] of [[
 			e0,
 			q0,
@@ -96462,7 +98261,7 @@ function wallParts(e0, hf) {
 			const [px, py, nx, ny, qx, qy] = c ? endOf(a, start, c) : endOf(a, start);
 			const o = c ? start ? -.3 : CORE_LAP : 0;
 			for (const v of [-hw, hw]) for (const zz of [-BURY - .5 - under, zt]) {
-				const vv = lean(v, base + zz, base, a);
+				const vv = lean(v, base + zz, base, a) + (v < 0 ? recul[0] : -recul[1]);
 				pts.push([
 					px + qx * o + nx * vv,
 					py + qy * o + ny * vv,
@@ -96586,13 +98385,32 @@ function wallParts(e0, hf) {
 		}
 		core.push(pts);
 	}
+	if (ecr) {
+		const reste = stones.filter((p, i) => !ecr.retirees.has(i)), rang = new Map(reste.map((p, i) => [p, i]));
+		const [nues, tetes, seules] = [
+			ecr.nues,
+			ecr.tetes,
+			ecr.seules
+		].map((l) => new Set(l.map((i) => rang.get(stones[i]))));
+		return {
+			stones: [...reste, ...ecr.rocs],
+			core: [...core, ...ecr.ancres],
+			count: reste.length + ecr.rocs.length,
+			bouts: {
+				rocs: ecr.rocs.length,
+				nues,
+				tetes,
+				seules
+			}
+		};
+	}
 	return {
 		stones,
 		core,
 		count: stones.length
 	};
 }
-function stoneFaces(e0, stones) {
+function stoneFaces(e0, stones, bouts) {
 	const e = clampWall(e0), t = wallTrack(e), tours = cornersOf(e, t), W = pillarWidth(e0) + 2;
 	return stones.map((p, i) => {
 		let x = 0, y = 0;
@@ -96609,15 +98427,29 @@ function stoneFaces(e0, stones) {
 			u1 = Math.max(u1, Math.abs((px - ox) * ny - (py - oy) * nx));
 			z1 = Math.max(z1, pz);
 		}
-		const cote = v0 < -1 && v1 > 1 ? 0 : v1 > -v0 ? 1 : -1;
-		const tete = !t.loop && (a < W || a > t.len - W), bout = tete || cote === 0 && tours.some((c) => Math.abs(c.a - a) < e.thickness);
+		const roc = !!bouts && i >= stones.length - bouts.rocs;
+		if (bouts && (roc || bouts.seules.has(i))) {
+			const V = p.map((q) => (q[0] - ox) * nx + (q[1] - oy) * ny), U = p.map((q) => (q[0] - ox) * ny - (q[1] - oy) * nx), bas = Math.min(...p.map((q) => q[2]));
+			const va = Math.min(...V), vb = Math.max(...V), ua = Math.min(...U), ub = Math.max(...U), v = (vb - va) / 2, u = (ub - ua) / 2, vm = (va + vb) / 2, um = (ua + ub) / 2;
+			return {
+				o: [ox + vm * nx + um * ny, oy + vm * ny - um * nx],
+				n: [nx, ny],
+				cote: 0,
+				v0: roc ? .55 * v - .6 : v - .8,
+				u0: roc ? .55 * u - .6 : bouts.tetes.has(i) ? u - .8 : Infinity,
+				h0: roc ? z1 - 1 - Math.max(1.2, .6 * (z1 - bas)) : bouts.nues.has(i) ? z1 - 1.6 : Infinity,
+				g: e.seed % 65536 * 31 + i * 17
+			};
+		}
+		const cote = v0 < -1 && v1 > 1 ? 0 : v1 > -v0 ? 1 : -1, nue = !!bouts?.nues.has(i);
+		const tete = !t.loop && (a < W || a > t.len - W), bout = !!bouts?.tetes.has(i) || tete || cote === 0 && tours.some((c) => Math.abs(c.a - a) < e.thickness);
 		return {
 			o: [ox, oy],
 			n: [nx, ny],
 			cote,
 			v0: Math.max(v1, -v0) - .8,
 			u0: bout ? u1 - .8 : Infinity,
-			h0: cote === 0 ? z1 - 1.6 : Infinity,
+			h0: cote === 0 || nue ? z1 - 1.6 : Infinity,
 			...tete && e0.terraceOpen ? { creux: true } : {},
 			g: e.seed % 65536 * 31 + i * 17
 		};
@@ -97198,6 +99030,8 @@ function surfaceRoche(hf, surface, els) {
 			const q = frameOf$2(w, x, y);
 			return q.d <= R && (w.loop || q.over <= MARGE);
 		});
+		const eb = crumbleZone(e, w), m = R + crumbleReach(e, w.len);
+		if (eb) garde(x0 - m, y0 - m, x1 + m, y1 + m, eb);
 	}
 	for (const e of els) {
 		if (e.kind !== "decor") continue;
@@ -97813,7 +99647,7 @@ function accessEdgeNote(cfg, e) {
 }
 // src/core/version.ts
 var APP_VERSION = "0.1.0";
-var APP_COMMIT = "be2da180";
+var APP_COMMIT = "45942684";
 var APP_DATE = "2026-12-28";
 var APP_STAGE = "bêta";
 var APP_STAGE_EN = "beta";
@@ -153746,6 +155580,109 @@ function fondCrayon(sombre, viewport) {
 		parseInt(m[3], 16) / 255
 	];
 }
+SURFACE.herbe, SURFACE.roche, SURFACE.zone, SURFACE.pave, SURFACE.chemin;
+// src/view/solCouleur.ts
+var CLES$1 = [
+	"aSolDedans",
+	"aSolBordure",
+	"aSolDehors"
+];
+var teinteSol = (g, cfg, plain) => (k) => soilColor(cfg, g.surface[k], g.heights[k] - plain);
+function couleursZones(g, classe, teinte, tx, ty, couleurs) {
+	const c = g.cellsPerTile, n1 = c + 1, S = g.surface, EAU = 100 + FINISH.eau, out = CLES$1.map(() => couleurs.slice());
+	for (let b = 0; b < n1; b++) for (let a = 0; a < n1; a++) {
+		const i = tx * c + a, j = ty * c + b, k = j * g.nx + i, v = 3 * (b * n1 + a);
+		let mixte = false;
+		for (let y = Math.max(0, j - 2); y <= Math.min(g.ny - 1, j + 2) && !mixte; y++) for (let x = Math.max(0, i - 2); x <= Math.min(g.nx - 1, i + 2); x++) if (classe[y * g.nx + x] !== classe[k]) {
+			mixte = true;
+			break;
+		}
+		if (!mixte) continue;
+		const sansEau = S[k] >= 100 && S[k] !== EAU;
+		const moyenne = (z, R) => {
+			let w = 0, r = 0, vert = 0, bleu = 0;
+			for (let y = Math.max(0, j - R); y <= Math.min(g.ny - 1, j + R); y++) for (let x = Math.max(0, i - R); x <= Math.min(g.nx - 1, i + R); x++) {
+				const q = y * g.nx + x;
+				if (classe[q] !== z || sansEau && S[q] === EAU) continue;
+				const f = q === k ? 2 : 1, t = teinte(q);
+				r += t[0] * f;
+				vert += t[1] * f;
+				bleu += t[2] * f;
+				w += f;
+			}
+			if (w) {
+				const o = out[2 - z];
+				o[v] = r / w;
+				o[v + 1] = vert / w;
+				o[v + 2] = bleu / w;
+			}
+			return w > 0;
+		};
+		const vu = [
+			0,
+			1,
+			2
+		].map((z) => moyenne(z, 1) || moyenne(z, 2));
+		if (!vu[1]) for (let e = 0; e < 3; e++) out[1][v + e] = out[vu[0] ? 2 : 0][v + e];
+		if (!vu[0]) for (let e = 0; e < 3; e++) out[2][v + e] = out[1][v + e];
+		if (!vu[2]) for (let e = 0; e < 3; e++) out[0][v + e] = out[1][v + e];
+	}
+	return out;
+}
+var placeCarte = (i0, j0, T, n) => [
+	i0,
+	j0,
+	(n - 1) / (T * n),
+	.5 / n
+];
+var PORTEE_GLSL = 2 .toFixed(1);
+var COUVRE_GLSL = `float solCouvre(float v) { float d = (v * 2.0 - 1.0) * ${PORTEE_GLSL}, f = clamp(fwidth(d), 1e-4, ${4 .toFixed(1)}); return clamp(d / f + 0.5, 0.0, 1.0); }`;
+function solShader(shader, u) {
+	Object.assign(shader.uniforms, u);
+	shader.vertexShader = shader.vertexShader.replace("#include <common>", `#include <common>\n${CLES$1.map((k) => `attribute vec3 ${k}; varying vec3 v${k};`).join("\n")}\nuniform vec4 uSolPlace; varying vec2 vSolPlace;`).replace("#include <begin_vertex>", `#include <begin_vertex>\n${CLES$1.map((k) => `v${k} = ${k};`).join(" ")} vSolPlace = (position.xy - uSolPlace.xy) * uSolPlace.z + uSolPlace.w;`);
+	shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>\n${CLES$1.map((k) => `varying vec3 v${k};`).join(" ")} varying vec2 vSolPlace; uniform sampler2D uSolCarte;\n${COUVRE_GLSL}`).replace("#include <color_fragment>", "vec2 solD = texture2D(uSolCarte, vSolPlace).rg;\ndiffuseColor.rgb *= mix(mix(vaSolDehors, vaSolBordure, solCouvre(solD.g)), vaSolDedans, solCouvre(solD.r));");
+}
+// src/ui/SolCouleur.tsx
+function carteDistance(n, px, canaux) {
+	const t = new DataTexture(px, n, n, canaux === 1 ? RedFormat : RGFormat);
+	t.magFilter = t.minFilter = LinearFilter;
+	t.unpackAlignment = 1;
+	t.needsUpdate = true;
+	return t;
+}
+function useSolCouleur(bords, geometry, preview, cfg, plain, tx, ty, crayon) {
+	const carte = (0, import_react.useMemo)(() => preview.surface && bords?.classe.length === preview.nx * preview.ny ? bords.dalles.find((d) => d.tx === tx && d.ty === ty) ?? null : null, [
+		bords,
+		preview,
+		tx,
+		ty
+	]);
+	const texture = (0, import_react.useMemo)(() => carte && carteDistance(carte.n, carte.px, 2), [carte]);
+	(0, import_react.useEffect)(() => () => texture?.dispose(), [texture]);
+	(0, import_react.useMemo)(() => {
+		if (!carte || !bords) return;
+		const base = geometry.getAttribute(crayon ? "aPig" : "color").array, teinte = crayon ? (k) => crayon.pig.subarray(3 * k, 3 * k + 3) : teinteSol(preview, cfg, plain);
+		couleursZones(preview, bords.classe, teinte, tx, ty, base).forEach((a, k) => geometry.setAttribute(CLES$1[k], new BufferAttribute(a, 3)));
+	}, [
+		carte,
+		bords,
+		geometry,
+		preview,
+		cfg,
+		plain,
+		tx,
+		ty,
+		crayon
+	]);
+	const u = (0, import_react.useMemo)(() => ({
+		uSolCarte: { value: null },
+		uSolPlace: { value: new Vector4() }
+	}), []);
+	if (!carte) return null;
+	u.uSolCarte.value = texture;
+	u.uSolPlace.value.set(...placeCarte(tx * cfg.tileSize, ty * cfg.tileSize, cfg.tileSize, carte.n));
+	return u;
+}
 // src/ui/SolTexture.tsx
 var textures = /* @__PURE__ */ new Map();
 function recevoirMotifs(l) {
@@ -153771,21 +155708,26 @@ function carteTexture({ n, px }) {
 	return t;
 }
 var v3$1 = (x, y, z) => new Vector3(x, y, z).normalize();
-function matiere(motif, profondeur, crayon) {
+function matiere(motif, profondeur, crayon, bord, place) {
 	return new ShaderMaterial({
 		uniforms: {
 			uMotif: { value: motif },
 			uProf: { value: profondeur },
+			uBord: { value: bord },
+			uPlace: { value: place },
 			uSun: { value: v3$1(SUN[0], SUN[1], SUN[2]) },
 			uA: { value: v3$1(-1, 1, 1.2) },
 			uB: { value: v3$1(1, -.5, .4) }
 		},
-		defines: crayon ? { CRAYON: 1 } : {},
+		defines: {
+			...crayon ? { CRAYON: 1 } : {},
+			...bord ? { BORD: 1 } : {}
+		},
 		vertexShader: `
-      attribute vec2 aSol; attribute float aPart; varying vec2 vSol; varying float vPart; varying vec3 vMonde;
-      void main() { vSol = aSol; vPart = aPart; vec4 w = modelMatrix * vec4(position, 1.0); vMonde = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+      attribute vec2 aSol; attribute float aPart; varying vec2 vSol; varying float vPart; varying vec3 vMonde; uniform vec4 uPlace; varying vec2 vPlace;
+      void main() { vPlace = (position.xy - uPlace.xy) * uPlace.z + uPlace.w; vSol = aSol; vPart = aPart; vec4 w = modelMatrix * vec4(position, 1.0); vMonde = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
 		fragmentShader: `
-      uniform sampler2D uMotif; uniform float uProf; uniform vec3 uSun, uA, uB; varying vec2 vSol; varying float vPart; varying vec3 vMonde;
+      uniform sampler2D uMotif; uniform float uProf; uniform vec3 uSun, uA, uB; varying vec2 vSol; varying float vPart; varying vec3 vMonde; uniform sampler2D uBord; varying vec2 vPlace;
       float lumiere(vec3 n) {
         #ifdef CRAYON
           return 0.45 + max(dot(n, uSun), 0.0);
@@ -153795,7 +155737,12 @@ function matiere(motif, profondeur, crayon) {
         #endif
       }
       void main() {
-        float w = clamp(vPart, 0.0, 1.0), h = texture2D(uMotif, vSol).r;
+        #ifdef BORD
+          float part = (texture2D(uBord, vPlace).r * 2.0 - 1.0) * ${PORTEE_GLSL}; // mm jusqu'au bord exact
+        #else
+          float part = vPart;
+        #endif
+        float w = clamp(part, 0.0, 1.0), h = texture2D(uMotif, vSol).r;
         vec2 dx = dFdx(vSol), dy = dFdy(vSol);
         float gx = (texture2D(uMotif, vSol + dx).r - h) * uProf * w, gy = (texture2D(uMotif, vSol + dy).r - h) * uProf * w;
         vec3 sx = dFdx(vMonde), sy = dFdy(vMonde), n = normalize(cross(sx, sy)), a = cross(sy, n), b = cross(n, sx);
@@ -153826,7 +155773,7 @@ function matiere(motif, profondeur, crayon) {
 	});
 }
 var noHit$6 = () => null;
-var SolTexture = (0, import_react.memo)(function SolTexture({ sol, dalle, calque }) {
+var SolTexture = (0, import_react.memo)(function SolTexture({ sol, cote, dalle, calque }) {
 	const geometry = (0, import_react.useMemo)(() => {
 		const g = new BufferGeometry();
 		g.setAttribute("position", dalle.getAttribute("position"));
@@ -153835,17 +155782,28 @@ var SolTexture = (0, import_react.memo)(function SolTexture({ sol, dalle, calque
 		g.setIndex(new BufferAttribute(sol.indices, 1));
 		return g;
 	}, [sol, dalle]);
-	(0, import_react.useEffect)(() => () => {
-		geometry.deleteAttribute("position");
-		geometry.dispose();
-	}, [geometry]);
+	(0, import_react.useEffect)(() => {
+		geometry.setAttribute("position", dalle.getAttribute("position"));
+		return () => {
+			geometry.deleteAttribute("position");
+			geometry.dispose();
+		};
+	}, [geometry, dalle]);
 	const crayon = calque !== null, carte = (0, import_react.useMemo)(() => sol.carte ? carteTexture(sol.carte) : null, [sol.carte]);
 	(0, import_react.useEffect)(() => () => carte?.dispose(), [carte]);
-	const mat = (0, import_react.useMemo)(() => matiere(carte ?? (sol.motif && textures.get(sol.motif)) ?? null, sol.profondeur, crayon), [
+	const bord = (0, import_react.useMemo)(() => sol.fin ? carteDistance(sol.fin.n, sol.fin.px, 1) : null, [sol.fin]);
+	(0, import_react.useEffect)(() => () => bord?.dispose(), [bord]);
+	const mat = (0, import_react.useMemo)(() => matiere(carte ?? (sol.motif && textures.get(sol.motif)) ?? null, sol.profondeur, crayon, bord, new Vector4(...sol.fin ? placeCarte(sol.tx * cote, sol.ty * cote, cote, sol.fin.n) : [
+		0,
+		0,
+		0,
+		0
+	])), [
 		carte,
-		sol.motif,
-		sol.profondeur,
-		crayon
+		sol,
+		crayon,
+		bord,
+		cote
 	]);
 	(0, import_react.useEffect)(() => () => mat.dispose(), [mat]);
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("mesh", {
@@ -171217,7 +173175,8 @@ function lireReperes(texte) {
 		return {
 			grille: o.grille === "mm" || o.grille === "in" ? o.grille : null,
 			silhouette: o.silhouette && o.silhouette in SILHOUETTES ? o.silhouette : null,
-			pente: o.pente !== false
+			pente: o.pente !== false,
+			...o.numeros === false ? { numeros: false } : {}
 		};
 	} catch {
 		return { ...REPERES_DEFAUT };
@@ -174349,6 +176308,7 @@ var HINTS = {
 	"street.straight": "Segments droits entre les points de passage, angles vifs aux carrefours ; décoché : courbe lissée qui passe par les points.",
 	"street.width": "Largeur de la chaussée, entre les trottoirs.",
 	"street.sidewalk": "Largeur de chaque trottoir ; 0 = sans trottoir.",
+	"street.raccord": "Là où elle touche une autre route, le trottoir s’ouvre, les pavés se touchent et les hauteurs se rejoignent. Il suffit de cocher une des deux. Décoché : chaque route garde son trottoir tout autour d’elle.",
 	"street.grade": "Pente la plus forte permise le long de la route : le terrain est raboté ou remblayé pour la tenir.",
 	"terrace.levels": "Nombre de paliers plats.",
 	"terrace.rise": "Hauteur du mur entre deux paliers.",
@@ -174438,6 +176398,7 @@ var HINTS = {
 	"wall.variation": "Irrégularité des pierres : 0 % les rend toutes pareilles, 100 % les fait très inégales, en longueur, en hauteur d’assise et en forme.",
 	"wall.copingStyle": "De chant : pierres posées debout ; dalle plate : longues dalles minces qui débordent un peu ; arrondi : un demi-rond lisse sur le dessus.",
 	"wall.pillars": "Pilier carré, un peu plus large et plus haut que le muret, coiffé d’une dalle, à un bout ou aux deux. Un tracé trop court n’en reçoit pas.",
+	"wall.crumble": "Le bout du muret s’écroule : son haut descend pierre par pierre, avec un tas et des pierres tombées au pied. Rien ne flotte : tout est soudé au sol. Sans effet sur un bout à pilier ou un tracé trop court. « Autre agencement des pierres » en tire un autre.",
 	"stones.height": "Hauteur des plus gros cailloux de l’amas ; les autres suivent en proportion.",
 	"stones.sink": "Enfonce chaque caillou dans le sol d’autant : ce qui passe sous le terrain disparaît.",
 	"street.raise": "Monte la chaussée au-dessus du terrain (négatif : route en creux). Les talus font le raccord.",
@@ -178351,10 +180312,12 @@ float smudge(vec2 sp, float ang) {
   return 0.6 * vnoise(q) + 0.4 * vnoise(q * 2.1 + 7.0);
 }
 `;
-function crayonMaterial(base) {
+function crayonMaterial(base, sol = null) {
 	return new ShaderMaterial({
 		glslVersion: GLSL3,
+		defines: sol ? { SOL: 1 } : {},
 		uniforms: {
+			...sol,
 			uPaper: { value: v3(PAPER) },
 			uViolet: { value: v3(PIG.violetOmbre) },
 			uGraphite: { value: v3(PIG.graphite) },
@@ -178366,9 +180329,15 @@ function crayonMaterial(base) {
 			uJoint: { value: new Vector3() }
 		},
 		vertexShader: `
+      #ifdef SOL
+        ${CLES$1.map((k) => `in vec3 ${k}; out vec3 v${k};`).join(" ")} uniform vec4 uSolPlace; out vec2 vSolPlace;
+      #endif
       in vec3 aPig; in vec4 aAq; in vec4 aVoile;
       out vec3 vPig; out vec4 vAq; out vec3 vWorld; out vec3 vLocal; out vec3 vN; out vec4 vVoile; flat out float vGroup;
       void main() {
+        #ifdef SOL
+          ${CLES$1.map((k) => `v${k} = ${k};`).join(" ")} vSolPlace = (position.xy - uSolPlace.xy) * uSolPlace.z + uSolPlace.w;
+        #endif
         vPig = aPig; vAq = aAq; vGroup = aAq.w; vLocal = position; vN = normal; vVoile = aVoile;
         vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz;
         gl_Position = projectionMatrix * viewMatrix * w;
@@ -178378,6 +180347,10 @@ function crayonMaterial(base) {
       uniform vec3 uPaper, uViolet, uGraphite, uSun, uJoint; uniform float uBase, uPlain, uTint, uPx;
       in vec3 vPig; in vec4 vAq; in vec3 vWorld; in vec3 vLocal; in vec3 vN; in vec4 vVoile; flat in float vGroup;
       ${NOISE}
+      #ifdef SOL
+        ${CLES$1.map((k) => `in vec3 v${k};`).join(" ")} in vec2 vSolPlace; uniform sampler2D uSolCarte;
+        ${COUVRE_GLSL}
+      #endif
       // distance à l'écran (pixels CSS) au joint le plus proche sur un axe de la table ; le bord de la table n'en est pas un
       float auJoint(float v, float n) {
         float k = floor(v / uJoint.x + 0.5);
@@ -178386,7 +180359,15 @@ function crayonMaterial(base) {
       }
       void main() {
         int gr = int(vGroup + 0.5);
-        bool sol = gr >= 16; if (sol) gr -= 16;                // texture de sol (view/solVue.ts, SOL_CRAYON) : dessinée par-dessus
+        bool sol = gr >= 16; if (sol) gr -= 16; vec3 pig = vPig; // texture de sol (view/solVue.ts, SOL_CRAYON) : dessinée par-dessus
+        #ifdef SOL
+          if (gr != 7) {
+            vec2 sd = texture(uSolCarte, vSolPlace).rg; float ded = solCouvre(sd.r), deh = solCouvre(sd.g);
+            pig = mix(mix(vaSolDehors, vaSolBordure, deh), vaSolDedans, ded);
+            // la maille à cheval garde le trait du bon côté
+            if (ded > 0.5) { if (!sol) { gr = 6; sol = true; } } else if (deh > 0.5) { gr = 9; sol = false; } else if (sol || (gr == 9 && sd.g > 0.002)) { gr = 0; sol = false; }
+          }
+        #endif
         vec2 sp = gl_FragCoord.xy / uPx;                       // pixels CSS : traits de même finesse à tout zoom
         float tone, light = 0.6;
         if (gr == 7) {
@@ -178399,14 +180380,14 @@ function crayonMaterial(base) {
         }
         tone = clamp(tone, 0.0, 1.0);
         // fond : crayon de couleur posé léger, le papier accroche un peu
-        vec3 c = mix(uPaper, vPig, vAq.x);
+        vec3 c = mix(uPaper, pig, vAq.x);
         c = mix(c, uPaper, 0.1 * smoothstep(0.6, 0.95, vnoise(sp / 1.4)));
         // modelé continu : le versant au soleil s'éclaircit, l'autre fonce (c'est lui qui donne le volume)
         if (gr != 7) c = mix(c * mix(0.72, 1.0, smoothstep(0.1, 0.62, light)), uPaper, 0.35 * smoothstep(0.66, 0.95, light));
         else c *= 1.0 - 0.14 * tone;
         // hachures : même teinte plus soutenue, puis graphite pour les ombres profondes
         float wob = 0.35 * (vnoise(vWorld.xy / 7.0) - 0.5);
-        vec3 dark = mix(vPig * 0.5, uViolet * 0.55, 0.35);
+        vec3 dark = mix(pig * 0.5, uViolet * 0.55, 0.35);
         // estompé : l'ombre en ton doux, avec la traînée légère du doigt dans le sens du geste (pas de trait net)
         float smear = smudge(sp, 0.9);
         c = mix(c, dark, 0.4 * smoothstep(0.22, 0.9, tone) * (0.8 + 0.2 * smear));
@@ -178417,31 +180398,31 @@ function crayonMaterial(base) {
           float l2 = 1.0 - smoothstep(0.4, 1.2, abs(fract(z2 + 0.5) - 0.5) / max(fwidth(z2), 1e-4));
           float l10 = 1.0 - smoothstep(0.6, 1.6, abs(fract(z10 + 0.5) - 0.5) / max(fwidth(z10), 1e-4));
           float crowd = smoothstep(0.35, 0.15, fwidth(z2)) * smoothstep(1.0, 1.5, abs(zr));   // s'efface où elles se serrent, et sur le plat (±1 mm)
-          c = mix(c, mix(vPig * 0.45, uGraphite, 0.5), (0.2 * l2 + 0.3 * l10) * crowd * (0.8 + 0.2 * vnoise(sp / 10.0)));
+          c = mix(c, mix(pig * 0.45, uGraphite, 0.5), (0.2 * l2 + 0.3 * l10) * crowd * (0.8 + 0.2 * vnoise(sp / 10.0)));
         }
         // texture propre à chaque type de sol (discrète : elle se lit de près, s'efface de loin)
         vec2 w2 = vWorld.xy;
         if (gr == 5) {                                          // roche : grain et petites cassures
           float gn = vnoise(w2 / 0.9) * 0.6 + vnoise(w2 / 2.7) * 0.4;
-          c = mix(c, mix(vPig * 0.55, uGraphite, 0.3), 0.35 * smoothstep(0.55, 0.85, gn));
+          c = mix(c, mix(pig * 0.55, uGraphite, 0.3), 0.35 * smoothstep(0.55, 0.85, gn));
           c = mix(c, uPaper, 0.25 * smoothstep(0.25, 0.05, gn));
         } else if (gr == 2 && !sol) {                           // chemin : pointillé de terre battue
           float dots = smoothstep(0.82, 0.92, vnoise(w2 / 0.55));
-          c = mix(c, vPig * 0.55, 0.45 * dots);
+          c = mix(c, pig * 0.55, 0.45 * dots);
         } else if ((gr == 6 || gr == 9) && !sol) {              // pavés / trottoir : joints quadrillés
           vec2 q = w2 / (gr == 6 ? 3.0 : 6.0); q.x += 0.5 * floor(q.y);
           vec2 dj = (0.5 - abs(fract(q) - 0.5)) / max(fwidth(q), vec2(1e-4));   // pixels jusqu'au joint
           float jn = 1.0 - smoothstep(0.4, 1.2, min(dj.x, dj.y));
-          c = mix(c, vPig * 0.5, 0.35 * jn);
+          c = mix(c, pig * 0.5, 0.35 * jn);
         } else if (gr == 0 || gr == 8) {                        // herbe : petits traits courts, pressés
           float t = smoothstep(0.7, 0.9, smudge(w2 * 6.0, 1.45));
-          c = mix(c, vPig * 0.62, 0.3 * t);
+          c = mix(c, pig * 0.62, 0.3 * t);
         } else if (gr == 3) {                                   // lave : veines claires
           c = mix(c, vec3(1.0, 0.78, 0.35), 0.55 * smoothstep(0.62, 0.7, vnoise(w2 / 3.0)) * smoothstep(0.75, 0.68, vnoise(w2 / 3.0)));
         }
         if (gr == 1) {                                          // eau : traits horizontaux légers, reflets laissés blancs
           float w = hatch(sp, 0.0, 4.5, 0.4, 0.6 * vnoise(vWorld.xy / 5.0));
-          c = mix(c, vPig * 0.6, 0.12 * w);
+          c = mix(c, pig * 0.6, 0.12 * w);
           c = mix(c, uPaper, 0.75 * smoothstep(0.78, 0.86, vnoise(vec2(vWorld.x / 3.0, vWorld.y / 1.2))));
         }
         // voile de la sculpture (pentes, plancher, masques : TableView, attribut aVoile), comme sur le rendu standard.
@@ -179976,7 +181957,7 @@ function coudre(p) {
 	};
 }
 function solMuret(e, p) {
-	const pts = wallTrack(e).pts;
+	const t = wallTrack(e), pts = t.pts;
 	let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
 	for (const [x, y] of pts) {
 		x0 = Math.min(x0, x);
@@ -179984,7 +181965,7 @@ function solMuret(e, p) {
 		x1 = Math.max(x1, x);
 		y1 = Math.max(y1, y);
 	}
-	const m = e.thickness / 2 + 15, s = p.step;
+	const m = e.thickness / 2 + 15 + crumbleReach(e, t.len), s = p.step;
 	const ci = (v) => Math.min(p.nx - 1, Math.max(0, Math.floor(v / s)));
 	const cj = (v) => Math.min(p.ny - 1, Math.max(0, Math.floor(v / s)));
 	const i0 = ci(x0 - m), i1 = Math.min(p.nx - 1, ci(x1 + m) + 1), j0 = cj(y0 - m), j1 = Math.min(p.ny - 1, cj(y1 + m) + 1);
@@ -180086,10 +182067,10 @@ var PIERRE = [
 	.3813
 ];
 var TEINTE = .1;
-var NOYAU = .12;
+var NOYAU = .35;
 var CREUX0 = .25;
-var RELIEF = .85;
-var BORNE = .55;
+var RELIEF = .2;
+var BORNE = .12;
 function teinteDe(g) {
 	let h = Math.imul(g ^ 2654435769, 2246822507);
 	h ^= h >>> 13;
@@ -180098,9 +182079,9 @@ function teinteDe(g) {
 	return 1 + TEINTE * (2 * ((h >>> 0) / 4294967295) - 1);
 }
 function pierreDe(f, positions, indices) {
-	const P = [], p = positions;
-	for (let t = 0; t < indices.length; t += 3) {
-		const a = indices[t] * 3, b = indices[t + 1] * 3, c = indices[t + 2] * 3;
+	const P = [], p = positions, suite = typeof indices === "number", at = (k) => (suite ? k : indices[k]) * 3;
+	for (let t = 0, n = suite ? indices : indices.length; t < n; t += 3) {
+		const a = at(t), b = at(t + 1), c = at(t + 2);
 		const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], wx = p[c] - p[a], wy = p[c + 1] - p[a + 1], wz = p[c + 2] - p[a + 2];
 		let x = uy * wz - uz * wy, y = uz * wx - ux * wz, z = ux * wy - uy * wx;
 		const l = Math.hypot(x, y, z);
@@ -180128,17 +182109,25 @@ function retrait({ o, n, cote, v0, u0, h0 }, x, y, z) {
 	const v = (x - o[0]) * n[0] + (y - o[1]) * n[1], u = (x - o[0]) * n[1] - (y - o[1]) * n[0];
 	return Math.min(v0 + .8 - (cote ? cote * v : Math.abs(v)), u0 + .8 - Math.abs(u), h0 + 1.6 - z);
 }
+function retraitVu({ f, plans: P }, x, y, z) {
+	let m = retrait(f, x, y, z);
+	for (let q = 0; q < P.length && m > CREUX0; q += 4) {
+		const c = P[q] * f.n[0] + P[q + 1] * f.n[1];
+		if ((f.cote ? f.cote * c : Math.abs(c)) > .75) m = Math.min(m, P[q + 3] - P[q] * x - P[q + 1] * y - P[q + 2] * z);
+	}
+	return m;
+}
 function clarte(p, amp, x, y, z, e = amp > 0 ? ecart(p, x, y, z) : 0) {
-	const r = Math.max(0, Math.min(1, (retrait(p.f, x, y, z) - CREUX0) / .7)), joint = 1 - .88 * r * r * (3 - 2 * r);
-	const b = amp > 0 ? Math.max(-.55, Math.min(BORNE, RELIEF * e / amp)) : 0;
+	const r = Math.max(0, Math.min(1, (retraitVu(p, x, y, z) - CREUX0) / .7)), joint = 1 - .55 * r * r * (3 - 2 * r);
+	const b = amp > 0 ? Math.max(-.12, Math.min(BORNE, RELIEF * e / amp)) : 0;
 	return p.teinte * joint * (1 + b * (1 - r));
 }
 var APPOINT_ANCRE = "#include <emissivemap_fragment>";
 var appoint = (part = "1.0") => (sh) => {
 	sh.fragmentShader = sh.fragmentShader.replace(APPOINT_ANCRE, `${APPOINT_ANCRE}
 float rasant = max(0.0, dot(normal, vec3(-0.58, 0.62, 0.53)) - 0.30);
-diffuseColor.rgb *= mix(1.0, 0.60 + 1.10 * rasant, ${part});
-totalEmissiveRadiance += (${part}) * diffuseColor.rgb * (0.20 + 0.75 * rasant);`);
+diffuseColor.rgb *= mix(1.0, 0.90 + 0.25 * rasant, ${part});
+totalEmissiveRadiance += (${part}) * diffuseColor.rgb * (0.15 + 0.20 * rasant);`);
 };
 // src/ui/MuretsPoses.tsx
 var noHit$2 = () => null;
@@ -180146,7 +182135,7 @@ var PAS_VUE = .75;
 var GRAND_MUR = 3e3;
 function relief(g, f, amp, pas, map) {
 	if (!map) {
-		const p = pierreDe(f, [], []);
+		const a = g.getAttribute("position").array, p = pierreDe(f, a, a.length / 3);
 		return peindre(g, (x, y, z) => clarte(p, 0, x, y, z));
 	}
 	const nue = coudre(g.getAttribute("position").array), pierre = pierreDe(f, nue.positions, nue.indices);
@@ -180176,7 +182165,7 @@ function peindre(g, c) {
 function* pierres(e, preview, morceaux) {
 	const parts = wallParts(e, new Heightfield(preview.nx, preview.ny, preview.step, preview.heights));
 	if (!parts.stones.length) return null;
-	const amp = morceaux ? reliefMm(e) : 0, faces = stoneFaces(e, parts.stones), w = clampWall(e);
+	const amp = morceaux ? reliefMm(e) : 0, faces = stoneFaces(e, parts.stones, parts.bouts), w = clampWall(e);
 	const pas = PAS_VUE * Math.max(1, Math.sqrt(wallTrack(w).len * w.height / GRAND_MUR));
 	const gs = [];
 	for (const [i, p] of parts.stones.entries()) {
@@ -180207,7 +182196,7 @@ function muretGeometrie(e, preview, morceaux = null) {
 var REPOS = 250;
 var TRANCHE = 8;
 var touche = (e, c) => {
-	const m = e.thickness + 5, X = e.ctrl.map((p) => p[0]), Y = e.ctrl.map((p) => p[1]);
+	const m = e.thickness + 5 + (e.crumble ? crumbleReach(e, wallTrack(e).len) : 0), X = e.ctrl.map((p) => p[0]), Y = e.ctrl.map((p) => p[1]);
 	return Math.max(...X) > c.x0 - m && Math.min(...X) < c.x0 + c.T + m && Math.max(...Y) > c.y0 - m && Math.min(...Y) < c.y0 + c.T + m;
 };
 var Muret = (0, import_react.memo)(function Muret({ e, preview, mat, coupes }) {
@@ -182645,7 +184634,7 @@ function TableView({ cfg, preview, sites, selected, onSelect, explode, edit, pla
 	kind: "auto",
 	n: 0,
 	ortho: false
-}, etape = "", reperes = REPERES_DEFAUT, figurine, modeles, murets, roches, sols, mesure, lang = "fr", calque = null, sonde = null, passage = null, onGroundClick, volumes = null, volumeSel = null, los = null, layout = null, tileLabels = true, contour = null, contourTool = null, cutTool = null, stamp = null, voile = null, live = null, strata = false, ports = null, grain = false, fichier = null, stls = null, cellMove = null }) {
+}, etape = "", reperes = REPERES_DEFAUT, figurine, modeles, murets, roches, sols, solBords = null, mesure, lang = "fr", calque = null, sonde = null, passage = null, onGroundClick, volumes = null, volumeSel = null, los = null, layout = null, tileLabels = true, contour = null, contourTool = null, cutTool = null, stamp = null, voile = null, live = null, strata = false, ports = null, grain = false, fichier = null, stls = null, cellMove = null }) {
 	const mesurant = !!mesure?.active && explode === 0;
 	const own = (0, import_react.useMemo)(() => new SculptLive(), []);
 	const lv = live ?? own;
@@ -182708,6 +184697,7 @@ function TableView({ cfg, preview, sites, selected, onSelect, explode, edit, pla
 		live: lv,
 		noRay: painting,
 		sols,
+		solBords: neutral ? null : solBords,
 		move: cellMove && !cfg.piece && cellMove.cells.includes(ty * cfg.tilesX + tx) ? cellMove : null
 	}, `${tx},${ty}`)));
 	const tileAt = (x, y) => {
@@ -183317,7 +185307,7 @@ var ARGILE = () => argileVraie ??= {
 	matcap: argileMatcap(),
 	couleur: clayColors(/* @__PURE__ */ new Float32Array(3))
 };
-function Tile({ cfg, preview, plain, tx, ty, explode, selected, crayon, neutral = false, clay = false, voile = null, label = true, live, noRay = false, move = null, sols = null, stl = null, etat }) {
+function Tile({ cfg, preview, plain, tx, ty, explode, selected, crayon, neutral = false, clay = false, voile = null, label = true, live, noRay = false, move = null, sols = null, solBords = null, stl = null, etat }) {
 	const [hover, setHover] = (0, import_react.useState)(false);
 	const invalidate = useThree((s) => s.invalidate), teinte = (0, import_react.useRef)(0);
 	const kept = (0, import_react.useRef)(null);
@@ -183414,7 +185404,12 @@ function Tile({ cfg, preview, plain, tx, ty, explode, selected, crayon, neutral 
 		tx,
 		ty
 	]);
-	const crayonMat = (0, import_react.useMemo)(() => crayon ? crayonMaterial(cfg.base) : null, [crayon !== null, cfg.base]);
+	const uSol = useSolCouleur(solBords && !clay ? solBords : null, geometry, preview, cfg, plain, tx, ty, crayon), retoucheSol = (0, import_react.useMemo)(() => uSol && avecSol(uSol), [uSol]);
+	const crayonMat = (0, import_react.useMemo)(() => crayon ? crayonMaterial(cfg.base, uSol) : null, [
+		crayon !== null,
+		cfg.base,
+		uSol
+	]);
 	(0, import_react.useEffect)(() => () => crayonMat?.dispose(), [crayonMat]);
 	if (crayonMat) crayonMat.uniforms.uPlain.value = plain;
 	if (crayonMat) crayonMat.uniforms.uJoint.value.set(cfg.piece || explode > 0 ? 0 : cfg.tileSize, cfg.tilesX, cfg.tilesY);
@@ -183457,10 +185452,10 @@ function Tile({ cfg, preview, plain, tx, ty, explode, selected, crayon, neutral 
 						vertexColors: true,
 						roughness: .95,
 						metalness: 0,
-						onBeforeCompile: neutral ? voileStrata : voileStrataGrain,
+						onBeforeCompile: retoucheSol ?? (neutral ? voileStrata : voileStrataGrain),
 						emissive: selected ? "#2f6fb0" : "#ffffff",
 						emissiveIntensity: selected ? .25 : hover ? .04 : 0
-					})
+					}, retoucheSol ? "sol" : "nu")
 				}, "matiere"),
 				stl && !crayonMat && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("group", {
 					position: [
@@ -183477,6 +185472,7 @@ function Tile({ cfg, preview, plain, tx, ty, explode, selected, crayon, neutral 
 				}),
 				!neutral && !stl && sols?.map((s, k) => s.tx === tx && s.ty === ty && s.part.length === (preview.cellsPerTile + 1) ** 2 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SolTexture, {
 					sol: s,
+					cote: cfg.tileSize,
 					dalle: geometry,
 					calque: crayon ? 2 : null
 				}, k) : null)
@@ -183566,6 +185562,10 @@ var voileStrataGrain = (sh) => {
 	voileShader(sh);
 	strataShader(sh);
 	grainShader(sh);
+};
+var avecSol = (u) => (sh) => {
+	voileStrataGrain(sh);
+	solShader(sh, u);
 };
 function GrainView({ on, plain }) {
 	const invalidate = useThree((s) => s.invalidate);
@@ -190555,7 +192555,8 @@ function App({ boot }) {
 	const [want, setWant] = (0, import_react.useState)(null);
 	const [busy, setBusy] = (0, import_react.useState)(false);
 	const [selected, setSelected] = (0, import_react.useState)(null);
-	const [explode, setExplode] = (0, import_react.useState)(0);
+	const [ecart, setExplode] = (0, import_react.useState)(0);
+	const [vraieTable, setVraieTable] = (0, import_react.useState)(false);
 	const [rendu, setRendu] = (0, import_react.useState)(() => {
 		try {
 			const r = localStorage.getItem(RENDU_KEY);
@@ -190802,6 +192803,8 @@ function App({ boot }) {
 		pockets: ed.recipe.pockets
 	} : void 0;
 	const composition = mods.composition;
+	const vraieOk = !isPiece && modular.mode !== "modules" && !composition && rendu !== "crayon", vraieVue = vraieTable && vraieOk;
+	const explode = ecart > 0 ? ecart : vraieVue ? .001 : 0;
 	const kitSansVue = !isPiece && modular.mode === "modules" && !mods.editing && !composition;
 	const kitLayouts = !!composition && composition.cfg.tilesX * composition.cfg.tileSize === cfg.tilesX * cfg.tileSize && composition.cfg.tilesY * composition.cfg.tileSize === cfg.tilesY * cfg.tileSize;
 	const gameScene = (0, import_react.useMemo)(() => !composition ? {
@@ -191381,7 +193384,8 @@ function App({ boot }) {
 				creux: res.creux,
 				plancher: res.plancher,
 				roches: res.roches,
-				sols: res.sols
+				sols: res.sols,
+				solBords: res.solBords
 			});
 			const next = pending.current;
 			pending.current = null;
@@ -193457,8 +195461,8 @@ function App({ boot }) {
 				},
 				"sep",
 				...isPiece ? [] : [{
-					label: explode > 0 ? "Rassembler les dalles" : "Écarter les dalles",
-					run: () => setExplode(explode > 0 ? 0 : 20)
+					label: ecart > 0 ? "Rassembler les dalles" : "Écarter les dalles",
+					run: () => setExplode(ecart > 0 ? 0 : 20)
 				}]
 			]
 		};
@@ -193952,6 +195956,27 @@ function App({ boot }) {
 		]
 	});
 	const barCtl = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+		!isPiece && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "vue-rang vue-fichiers",
+			role: "group",
+			"aria-label": "Aperçu ou fichiers exportés",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+				type: "button",
+				className: vraieVue ? "tool" : "tool active",
+				"aria-pressed": !vraieVue,
+				onClick: () => setVraieTable(false),
+				title: "La table telle qu'on la modifie : relief simplifié, calculé tout de suite.",
+				children: "Aperçu"
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+				type: "button",
+				className: vraieVue ? "tool active" : "tool",
+				"aria-pressed": vraieVue,
+				disabled: !vraieOk,
+				onClick: () => setVraieTable(true),
+				title: "Toute la table avec les fichiers qui seront imprimés, dalle par dalle à mesure du calcul. Rien ne s'y modifie ; un décor non imprimé n'y est pas.",
+				children: "Fichiers exportés"
+			})]
+		}),
 		!isPiece && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
 			className: "explode",
 			title: "Écarter les dalles pour voir les tranches et les logements d'aimants",
@@ -193959,7 +195984,7 @@ function App({ boot }) {
 				type: "range",
 				min: 0,
 				max: 40,
-				value: explode,
+				value: ecart,
 				"aria-label": "Écarter les dalles",
 				onChange: (e) => setExplode(Number(e.target.value))
 			})]
@@ -194001,6 +196026,21 @@ function App({ boot }) {
 		})
 	] });
 	const reperesCtl = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+		!isPiece && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+			className: "explode numeros-dalles",
+			title: "Noms A1, B2… posés sur les dalles dans la vue 3D, avec « aperçu » ou « fichier exporté » quand elles sont écartées. Jamais dans l'export.",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+				type: "checkbox",
+				checked: reperes.numeros !== false,
+				onChange: (e) => {
+					const montre = e.target.checked;
+					setReperes(({ numeros: _, ...r }) => montre ? r : {
+						...r,
+						numeros: false
+					});
+				}
+			}), "Numéros des dalles"]
+		}),
 		/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
 			className: "field",
 			children: ["Grille au sol", /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
@@ -194115,10 +196155,15 @@ function App({ boot }) {
 								children: "Revenir à l'aperçu"
 							})]
 						}),
-						vraisPossible && !fichier && !fichierCalcul && (vrais.calcul || vrais.trop || vrais.erreur !== null || !vrais.total) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						vraisPossible && !fichier && !fichierCalcul && (vraieVue || vrais.calcul || vrais.trop || vrais.erreur !== null || !vrais.total) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "fichier-exporte vrais-stl",
 							role: "status",
-							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: vrais.erreur ? `Fichiers exportés : ${vrais.dalles.size} sur ${vrais.total}, calcul interrompu ; les autres montrent l'aperçu.` : vrais.trop ? `Fichiers exportés : ${vrais.dalles.size} sur ${vrais.total} ; les autres, trop lourdes pour la vue, montrent l'aperçu.` : vrais.calcul ? `Fichiers exportés : ${vrais.dalles.size} sur ${vrais.total}, calcul en cours…` : "Fichiers exportés : en attente de la table exacte…" })
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: vrais.erreur ? `Fichiers exportés : ${vrais.dalles.size} sur ${vrais.total}, calcul interrompu ; les autres montrent l'aperçu.` : vrais.trop ? `Fichiers exportés : ${vrais.dalles.size} sur ${vrais.total} ; les autres, trop lourdes pour la vue, montrent l'aperçu.` : vrais.calcul ? `Fichiers exportés : ${vrais.dalles.size} sur ${vrais.total}, calcul en cours…` : !vrais.total ? "Fichiers exportés : en attente de la table exacte…" : `Fichiers exportés : ${vrais.dalles.size} sur ${vrais.total}. C'est ce qui sera imprimé.` }), vraieVue && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								className: "action",
+								onClick: () => setVraieTable(false),
+								children: "Revenir à l'aperçu"
+							})]
 						}),
 						apercuEnCours && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 							className: "apercu-en-cours",
@@ -194153,7 +196198,7 @@ function App({ boot }) {
 							},
 							vue,
 							etape: shown,
-							tileLabels: isPiece ? false : mods.editing ? mods.editing.code : true,
+							tileLabels: isPiece || reperes.numeros === false ? false : mods.editing ? mods.editing.code : true,
 							contour: draw ? null : contour,
 							ports,
 							cutTool: !draw && isPiece && shown === "table" && split && splitReport ? {
@@ -194192,6 +196237,7 @@ function App({ boot }) {
 							roches: tableHorsVue ? null : built.roches ?? null,
 							stls: vraisPossible ? vrais.dalles : null,
 							sols: built.sols ?? null,
+							solBords: built.solBords ?? null,
 							calque: shown === "play" ? playCalque : densityCalque,
 							sonde: shown === "play" ? sonde : null,
 							passage: shown === "play" ? passage : null,
@@ -196552,9 +198598,12 @@ function App({ boot }) {
 						"aria-expanded": vueOpen,
 						title: "Vue : cadrage, affichage, écartement, rendu, repères d'échelle",
 						onClick: () => setVueOpen((o) => !o),
-						children: ["Vue", explode > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						children: ["Vue", ecart > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 							className: "vue-etat",
 							children: " · dalles écartées"
+						}) : vraieVue ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "vue-etat",
+							children: " · fichiers exportés"
 						}) : mesureOn || reperes.grille || reperes.silhouette ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 							className: "vue-etat",
 							children: " · repères"
@@ -197327,7 +199376,14 @@ kbd { font: 500 10px ui-monospace, "JetBrains Mono", monospace; color: var(--tex
 .vue-bar .explode { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .vue-bar input[type=range] { width: 130px; accent-color: var(--accent); }
 .vue-bar .geste-case { justify-content: flex-start; }
+/* « Vue » défile avant d'atteindre la carte Terrain (écrans bas, iPad couché) */
+@media (max-height: 820px) { .vue-menu { max-height: calc(100% - 200px); } }
 .vue-reperes { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+/* grille et silhouette côte à côte : la hauteur d'une ligne, pour les numéros des dalles (iPad 1024 × 768) */
+.vue-reperes { grid-template-columns: 1fr 1fr; }
+.vue-reperes > * { grid-column: 1 / -1; min-width: 0; }
+.vue-reperes > .field:has(> select) { grid-column: auto; }
+.vue-reperes .field > select { width: 100%; }
 .vue-reperes .field { display: grid; gap: 3px; }
 .vue-reperes p { margin: 0; }
 .reperes.mesure-seule { width: 260px; }
