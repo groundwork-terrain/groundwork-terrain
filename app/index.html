@@ -41788,8 +41788,104 @@
 		const outs = await run(work, (done, label) => tick(done, work.length, label), "Socles");
 		return spotsAllRows(job.bases, order, outs);
 	}
+	// src/view/teintePierre.ts
+	var PIERRE = [
+		.4851,
+		.4452,
+		.3813
+	];
+	var TEINTE = .1;
+	var CREUX0 = .25;
+	var RELIEF = .85;
+	var BORNE = .55;
+	function teinteDe(g) {
+		let h = Math.imul(g ^ 2654435769, 2246822507);
+		h ^= h >>> 13;
+		h = Math.imul(h, 3266489909);
+		h ^= h >>> 16;
+		return 1 + TEINTE * (2 * ((h >>> 0) / 4294967295) - 1);
+	}
+	function pierreDe(f, positions, indices) {
+		const P = [], p = positions;
+		for (let t = 0; t < indices.length; t += 3) {
+			const a = indices[t] * 3, b = indices[t + 1] * 3, c = indices[t + 2] * 3;
+			const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], wx = p[c] - p[a], wy = p[c + 1] - p[a + 1], wz = p[c + 2] - p[a + 2];
+			let x = uy * wz - uz * wy, y = uz * wx - ux * wz, z = ux * wy - uy * wx;
+			const l = Math.hypot(x, y, z);
+			if (l < 1e-4) continue;
+			x /= l;
+			y /= l;
+			z /= l;
+			const d = x * p[a] + y * p[a + 1] + z * p[a + 2];
+			let deja = false;
+			for (let q = 0; q < P.length && !deja; q += 4) deja = Math.abs(P[q] - x) + Math.abs(P[q + 1] - y) + Math.abs(P[q + 2] - z) < .01 && Math.abs(P[q + 3] - d) < .01;
+			if (!deja) P.push(x, y, z, d);
+		}
+		return {
+			f,
+			plans: P,
+			teinte: teinteDe(f.g)
+		};
+	}
+	function ecart(p, x, y, z) {
+		let e = -Infinity;
+		for (let q = 0, P = p.plans; q < P.length; q += 4) e = Math.max(e, P[q] * x + P[q + 1] * y + P[q + 2] * z - P[q + 3]);
+		return e;
+	}
+	function retrait({ o, n, cote, v0, u0, h0 }, x, y, z) {
+		const v = (x - o[0]) * n[0] + (y - o[1]) * n[1], u = (x - o[0]) * n[1] - (y - o[1]) * n[0];
+		return Math.min(v0 + .8 - (cote ? cote * v : Math.abs(v)), u0 + .8 - Math.abs(u), h0 + 1.6 - z);
+	}
+	function clarte(p, amp, x, y, z, e = amp > 0 ? ecart(p, x, y, z) : 0) {
+		const r = Math.max(0, Math.min(1, (retrait(p.f, x, y, z) - CREUX0) / .7)), joint = 1 - .88 * r * r * (3 - 2 * r);
+		const b = amp > 0 ? Math.max(-.55, Math.min(BORNE, RELIEF * e / amp)) : 0;
+		return p.teinte * joint * (1 + b * (1 - r));
+	}
 	// src/view/dalleStl.ts
-	function habiller(mesh, s, tx, ty) {
+	var CASE = 4;
+	async function clartePierres(s, tx, ty) {
+		const T = s.cfg.tileSize, cases = /* @__PURE__ */ new Map(), hf = new Heightfield(s.nx, s.ny, s.step, s.data);
+		for (const e of s.walls) {
+			const X = e.ctrl.map((p) => p[0]), Y = e.ctrl.map((p) => p[1]), m = e.thickness + 5;
+			if (e.ctrl.length < 2 || Math.max(...X) < tx * T - m || Math.min(...X) > (tx + 1) * T + m || Math.max(...Y) < ty * T - m || Math.min(...Y) > (ty + 1) * T + m) continue;
+			const { Manifold } = await manifoldModule(), { stones } = wallParts(e, hf), F = stoneFaces(e, stones), amp = reliefMm(e);
+			stones.forEach((q, i) => {
+				const x = q.map((v) => v[0]), y = q.map((v) => v[1]), z = q.map((v) => v[2]), b = [
+					Math.min(...x) - 1,
+					Math.min(...y) - 1,
+					Math.max(...x) + 1,
+					Math.max(...y) + 1
+				];
+				if (b[2] < tx * T || b[0] > (tx + 1) * T || b[3] < ty * T || b[1] > (ty + 1) * T) return;
+				const h = Manifold.hull(q), g = h.getMesh(), une = {
+					p: pierreDe(F[i], g.vertProperties, g.triVerts),
+					amp,
+					z0: Math.min(...z) - 1,
+					z1: Math.max(...z) + 1
+				};
+				h.delete();
+				for (let v = Math.floor(b[1] / CASE); v <= Math.floor(b[3] / CASE); v++) for (let u = Math.floor(b[0] / CASE); u <= Math.floor(b[2] / CASE); u++) {
+					const k = `${u},${v}`, L = cases.get(k);
+					if (L) L.push(une);
+					else cases.set(k, [une]);
+				}
+			});
+		}
+		if (!cases.size) return null;
+		return (x, y, z) => {
+			let e = Infinity, k = NaN;
+			for (const t of cases.get(`${Math.floor(x / CASE)},${Math.floor(y / CASE)}`) ?? []) {
+				if (z < t.z0 || z > t.z1) continue;
+				const d = ecart(t.p, x, y, z);
+				if (d < e) {
+					e = d;
+					k = d > .35 + 2 * t.amp && retrait(t.p.f, x, y, z) < 0 ? NaN : clarte(t.p, t.amp, x, y, z);
+				}
+			}
+			return k;
+		};
+	}
+	function habiller(mesh, s, tx, ty, pierre = null) {
 		const { positions: P, indices: I } = mesh, { cfg, nx, ny, step } = s.dalle, T = cfg.tileSize, j = cfg.clearance, nV = P.length / 3, nT = I.length / 3;
 		const face = (a, b, c) => {
 			for (const d of [0, 1]) for (const f of [j, T - j]) if (Math.abs(P[a + d] - f) < .02 && Math.abs(P[b + d] - f) < .02 && Math.abs(P[c + d] - f) < .02) return true;
@@ -41839,25 +41935,59 @@
 				continue;
 			}
 			const z = P[3 * v + 2], a = Math.min(nx - 1, Math.max(0, Math.round((P[3 * v] + tx * T) / step))), b = Math.min(ny - 1, Math.max(0, Math.round((P[3 * v + 1] + ty * T) / step)));
-			teinte(v, s.sol ? soilColor(cfg, murs.length && muret(P[3 * v] + tx * T, P[3 * v + 1] + ty * T) || pose(a, b, z) ? SURFACE.caillou : s.sol[b * nx + a], z - s.plain) : ramp((z - cfg.base) / Math.max(cfg.relief, 1)));
+			const x = P[3 * v] + tx * T, y = P[3 * v + 1] + ty * T, mur = murs.length > 0 && muret(x, y);
+			const k = mur && pierre ? pierre(x, y, z) : NaN;
+			if (k === k) {
+				teinte(v, PIERRE.map((c) => c * k));
+				couleurs[4 * v + 3] = 0;
+				continue;
+			}
+			teinte(v, s.sol ? soilColor(cfg, mur || pose(a, b, z) ? SURFACE.caillou : s.sol[b * nx + a], z - s.plain) : ramp((z - cfg.base) / Math.max(cfg.relief, 1)));
 		}
 		for (let k = 0; k < nT; k++) if (tranche[k]) for (let e = 0; e < 3; e++) {
 			const v = I[3 * k + e];
 			if (role[v] === 3) indices[3 * k + e] = double[v];
 		}
+		const sol = /* @__PURE__ */ new Map(), plusP = [], plusC = [];
+		for (let k = 0; pierre && k < nT; k++) {
+			const q = [
+				indices[3 * k],
+				indices[3 * k + 1],
+				indices[3 * k + 2]
+			], s0 = q.find((v) => couleurs[4 * v + 3] > 0);
+			if (tranche[k] || s0 === void 0) continue;
+			q.forEach((v, e) => {
+				if (couleurs[4 * v + 3] > 0) return;
+				let d = sol.get(v);
+				if (d === void 0) {
+					d = n + plusP.length / 3;
+					sol.set(v, d);
+					plusP.push(positions[3 * v], positions[3 * v + 1], positions[3 * v + 2]);
+					plusC.push(...couleurs.subarray(4 * s0, 4 * s0 + 4));
+				}
+				indices[3 * k + e] = d;
+			});
+		}
+		const joindre = (a, b) => {
+			if (!b.length) return a;
+			const o = new a.constructor(a.length + b.length);
+			o.set(a);
+			o.set(b, a.length);
+			return o;
+		};
 		return {
 			tx,
 			ty,
-			positions,
+			positions: joindre(positions, plusP),
 			indices,
-			couleurs,
+			couleurs: joindre(couleurs, plusC),
 			triangles: nT,
 			octets: 84 + 50 * nT
 		};
 	}
 	var VUE = {
 		id: "vue",
-		run: async (s, job) => habiller((await solideDalle(s.dalle, job)).solid.mesh, s, job.tx, job.ty),
+		run: async (s, job) => habiller((await solideDalle(s.dalle, job)).solid.mesh, s, job.tx, job.ty, await clartePierres(s.dalle, job.tx, job.ty)),
 		transfer: (o) => [
 			o.positions.buffer,
 			o.indices.buffer,
@@ -97583,7 +97713,7 @@ function accessEdgeNote(cfg, e) {
 }
 // src/core/version.ts
 var APP_VERSION = "0.1.0";
-var APP_COMMIT = "7cdfcf1f";
+var APP_COMMIT = "f83f3064";
 var APP_DATE = "2026-12-28";
 var APP_STAGE = "bêta";
 var APP_STAGE_EN = "beta";
@@ -179417,30 +179547,116 @@ function saisieSousMurets(carte, vu) {
 		indices: Uint32Array.from(idx)
 	} : null;
 }
+// src/view/teintePierre.ts
+var PIERRE = [
+	.4851,
+	.4452,
+	.3813
+];
+var TEINTE = .1;
+var NOYAU = .12;
+var CREUX0 = .25;
+var RELIEF = .85;
+var BORNE = .55;
+function teinteDe(g) {
+	let h = Math.imul(g ^ 2654435769, 2246822507);
+	h ^= h >>> 13;
+	h = Math.imul(h, 3266489909);
+	h ^= h >>> 16;
+	return 1 + TEINTE * (2 * ((h >>> 0) / 4294967295) - 1);
+}
+function pierreDe(f, positions, indices) {
+	const P = [], p = positions;
+	for (let t = 0; t < indices.length; t += 3) {
+		const a = indices[t] * 3, b = indices[t + 1] * 3, c = indices[t + 2] * 3;
+		const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], wx = p[c] - p[a], wy = p[c + 1] - p[a + 1], wz = p[c + 2] - p[a + 2];
+		let x = uy * wz - uz * wy, y = uz * wx - ux * wz, z = ux * wy - uy * wx;
+		const l = Math.hypot(x, y, z);
+		if (l < 1e-4) continue;
+		x /= l;
+		y /= l;
+		z /= l;
+		const d = x * p[a] + y * p[a + 1] + z * p[a + 2];
+		let deja = false;
+		for (let q = 0; q < P.length && !deja; q += 4) deja = Math.abs(P[q] - x) + Math.abs(P[q + 1] - y) + Math.abs(P[q + 2] - z) < .01 && Math.abs(P[q + 3] - d) < .01;
+		if (!deja) P.push(x, y, z, d);
+	}
+	return {
+		f,
+		plans: P,
+		teinte: teinteDe(f.g)
+	};
+}
+function ecart(p, x, y, z) {
+	let e = -Infinity;
+	for (let q = 0, P = p.plans; q < P.length; q += 4) e = Math.max(e, P[q] * x + P[q + 1] * y + P[q + 2] * z - P[q + 3]);
+	return e;
+}
+function retrait({ o, n, cote, v0, u0, h0 }, x, y, z) {
+	const v = (x - o[0]) * n[0] + (y - o[1]) * n[1], u = (x - o[0]) * n[1] - (y - o[1]) * n[0];
+	return Math.min(v0 + .8 - (cote ? cote * v : Math.abs(v)), u0 + .8 - Math.abs(u), h0 + 1.6 - z);
+}
+function clarte(p, amp, x, y, z, e = amp > 0 ? ecart(p, x, y, z) : 0) {
+	const r = Math.max(0, Math.min(1, (retrait(p.f, x, y, z) - CREUX0) / .7)), joint = 1 - .88 * r * r * (3 - 2 * r);
+	const b = amp > 0 ? Math.max(-.55, Math.min(BORNE, RELIEF * e / amp)) : 0;
+	return p.teinte * joint * (1 + b * (1 - r));
+}
+var APPOINT_ANCRE = "#include <emissivemap_fragment>";
+var appoint = (part = "1.0") => (sh) => {
+	sh.fragmentShader = sh.fragmentShader.replace(APPOINT_ANCRE, `${APPOINT_ANCRE}
+float rasant = max(0.0, dot(normal, vec3(-0.58, 0.62, 0.53)) - 0.30);
+diffuseColor.rgb *= mix(1.0, 0.60 + 1.10 * rasant, ${part});
+totalEmissiveRadiance += (${part}) * diffuseColor.rgb * (0.20 + 0.75 * rasant);`);
+};
 // src/ui/MuretsPoses.tsx
 var noHit$2 = () => null;
-var PAS_VUE = 1.1;
+var PAS_VUE = .75;
 var GRAND_MUR = 3e3;
 function relief(g, f, amp, pas, map) {
-	const nue = coudre(g.getAttribute("position").array);
+	if (!map) {
+		const p = pierreDe(f, [], []);
+		return peindre(g, (x, y, z) => clarte(p, 0, x, y, z));
+	}
+	const nue = coudre(g.getAttribute("position").array), pierre = pierreDe(f, nue.positions, nue.indices);
 	g.dispose();
 	const m = releverPierre(nue, f, amp, pas, map), out = new Float32Array(m.indices.length * 3);
 	m.indices.forEach((i, k) => out.set(m.positions.subarray(i * 3, i * 3 + 3), k * 3));
 	const q = new BufferGeometry();
 	q.setAttribute("position", new BufferAttribute(out, 3));
 	q.computeVertexNormals();
-	return q;
+	let e = 0;
+	return peindre(q, (x, y, z, v) => {
+		if (v % 3 === 0) e = ecart(pierre, (out[3 * v] + out[3 * v + 3] + out[3 * v + 6]) / 3, (out[3 * v + 1] + out[3 * v + 4] + out[3 * v + 7]) / 3, (out[3 * v + 2] + out[3 * v + 5] + out[3 * v + 8]) / 3);
+		return clarte(pierre, amp, x, y, z, e);
+	});
+}
+function peindre(g, c) {
+	const p = g.getAttribute("position").array, col = new Uint8Array(p.length / 3 * 4).fill(255);
+	for (let v = 0; v < p.length / 3; v++) {
+		const k = 255 * c(p[3 * v], p[3 * v + 1], p[3 * v + 2], v);
+		col[4 * v] = Math.min(255, k * PIERRE[0]);
+		col[4 * v + 1] = Math.min(255, k * PIERRE[1]);
+		col[4 * v + 2] = Math.min(255, k * PIERRE[2]);
+	}
+	g.setAttribute("color", new BufferAttribute(col, 4, true));
+	return g;
 }
 function* pierres(e, preview, morceaux) {
 	const parts = wallParts(e, new Heightfield(preview.nx, preview.ny, preview.step, preview.heights));
 	if (!parts.stones.length) return null;
-	const amp = morceaux ? reliefMm(e) : 0, faces = amp > 0 ? stoneFaces(e, parts.stones) : [], w = clampWall(e);
+	const amp = morceaux ? reliefMm(e) : 0, faces = stoneFaces(e, parts.stones), w = clampWall(e);
 	const pas = PAS_VUE * Math.max(1, Math.sqrt(wallTrack(w).len * w.height / GRAND_MUR));
 	const gs = [];
 	for (const [i, p] of parts.stones.entries()) {
 		const g = new ConvexGeometry(p.map(([x, y, z]) => new Vector3(x, y, z)));
 		g.deleteAttribute("uv");
-		gs.push(amp > 0 ? relief(g, faces[i], amp, pas, morceaux(faces[i].g)) : g);
+		gs.push(relief(g, faces[i], amp, pas, amp > 0 ? morceaux(faces[i].g) : null));
+		yield;
+	}
+	for (const p of parts.core) {
+		const g = new ConvexGeometry(p.map(([x, y, z]) => new Vector3(x, y, z)));
+		g.deleteAttribute("uv");
+		gs.push(peindre(g, () => NOYAU));
 		yield;
 	}
 	const g = mergeGeometries(gs, false);
@@ -179515,19 +179731,20 @@ var Muret = (0, import_react.memo)(function Muret({ e, preview, mat, coupes }) {
 		userData: { relief: g !== lisse }
 	}) : null;
 });
+var APPOINT$1 = appoint();
 var MuretsPoses = (0, import_react.memo)(function MuretsPoses({ items, preview, cfg, explode, sauf }) {
-	const mat = (0, import_react.useMemo)(() => new MeshStandardMaterial({
-		color: "#b9b2a6",
+	const mat = (0, import_react.useMemo)(() => Object.assign(new MeshStandardMaterial({
+		vertexColors: true,
 		roughness: .92,
 		flatShading: true
-	}), []);
+	}), { onBeforeCompile: APPOINT$1 }), []);
 	(0, import_react.useEffect)(() => () => mat.dispose(), [mat]);
 	const coupes = (0, import_react.useMemo)(() => {
 		if (explode === 0) return null;
 		const T = cfg.tileSize, out = [];
 		for (let ty = 0; ty < cfg.tilesY; ty++) for (let tx = 0; tx < cfg.tilesX; tx++) {
 			if (sauf.has(`${tx},${ty}`)) continue;
-			const x = tx * explode, y = ty * explode, P = (nx, ny, d) => new Plane(new Vector3(nx, ny, 0), d), m = mat.clone();
+			const x = tx * explode, y = ty * explode, P = (nx, ny, d) => new Plane(new Vector3(nx, ny, 0), d), m = Object.assign(mat.clone(), { onBeforeCompile: APPOINT$1 });
 			m.side = 2;
 			m.clippingPlanes = [
 				P(1, 0, -(tx * T + x)),
@@ -180812,6 +181029,7 @@ function StampTool(props) {
 }
 // src/ui/DalleVraie.tsx
 var noHit = () => null;
+var APPOINT = appoint("1.0 - vColor.a");
 var DalleVraie = (0, import_react.memo)(function DalleVraie({ dalle, argile, selected, hover }) {
 	const geometry = (0, import_react.useMemo)(() => {
 		const g = new BufferGeometry();
@@ -180840,6 +181058,7 @@ var DalleVraie = (0, import_react.memo)(function DalleVraie({ dalle, argile, sel
 			flatShading: true,
 			roughness: .95,
 			metalness: 0,
+			onBeforeCompile: APPOINT,
 			emissive: selected ? "#2f6fb0" : "#ffffff",
 			emissiveIntensity: selected ? .25 : hover ? .04 : 0
 		})
