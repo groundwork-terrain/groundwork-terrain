@@ -45,6 +45,22 @@
 	function rampLevel(x, y, l) {
 		return l[2] + (l[5] - l[2]) * along(x, y, l);
 	}
+	var pathDist = (x, y, p) => {
+		let d = Infinity;
+		for (const l of p) d = Math.min(d, segDist(x, y, l));
+		return d;
+	};
+	function pathLevel(x, y, p) {
+		let sw = 0, sz = 0;
+		for (const l of p) {
+			const d = segDist(x, y, l);
+			if (d < 1e-6) return rampLevel(x, y, l);
+			const w = 1 / d ** 4;
+			sw += w;
+			sz += w * rampLevel(x, y, l);
+		}
+		return sz / sw;
+	}
 	var STEP_NONE = .6;
 	function stepLevel(s, base, from, i, j, p, origin = 0) {
 		const n = s.nx, d = from && from.length === s.data.length ? from : s.data;
@@ -7485,7 +7501,7 @@
 		const layer = isLayerBrush(b.kind) && b.from && b.from.length === d.length ? b.from : null;
 		let count = 0;
 		for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-			const r = talus ? 0 : ln ? segDist(i * st, j * st, ln) : Math.hypot(i * st - x, j * st - y);
+			const r = talus ? 0 : ln ? b.path ? pathDist(i * st, j * st, b.path) : segDist(i * st, j * st, ln) : Math.hypot(i * st - x, j * st - y);
 			let w = talus ? (i * st - x) ** 2 + (j * st - y) ** 2 < RT2 ? 1 : 0 : falloff$1(r, R, b.hardness);
 			const ws = auto > 0 ? falloff$1(r, RA, R / RA) : 0;
 			if (w <= 0 && ws <= 0) continue;
@@ -7532,7 +7548,7 @@
 					break;
 				}
 				case "ramp":
-					if (ln) v += (rampLevel(i * st, j * st, ln) - heightAtNode(s, base, idx)) * k * w;
+					if (ln) v += ((b.path ? pathLevel(i * st, j * st, b.path) : rampLevel(i * st, j * st, ln)) - heightAtNode(s, base, idx)) * k * w;
 					break;
 				case "steps":
 					v += (stepLevel(s, base, b.from, i, j, Math.max(SCULPT_QUANTUM, b.levels ?? 2), b.target ?? 0) - heightAtNode(s, base, idx)) * k * w;
@@ -24588,8 +24604,18 @@
 		[new RegExp(`^Aucun serveur ${APP_NAME} ne répond sur le port (\\d+)\\. Il se lance depuis Claude Desktop ou Claude Code \\(voir le guide du serveur\\)\\.$`), (m) => `No ${APP_NAME} server answers on port ${m[1]}. It is started from Claude Desktop or Claude Code (see the server guide).`],
 		[/^Adresse refusée par le navigateur \(port (\d+)\)\.$/, (m) => `Address refused by the browser (port ${m[1]}).`],
 		[/^Commande \d+ refusée : .+$/, (m) => blocRefusEn(m[0])],
+		[/^Sculpture : (trait [^.]+)\.(?: (.+))?$/, (m) => `Sculpting: ${m[1].split(", ").map(traitEn).join(", ")}.${m[2] ? ` ${blocEn(m[2])}` : ""}`],
 		[/^(.+? n° \d+ ajouté|n° \d+ (?:modifié \([^)]*\)|supprimé)|table réglée \([^)]*\))(?:, .+)?\.(?: (\d+) valeur\(s\) ramenée\(s\) ou ignorée\(s\) à la lecture\.)?$/, (m) => blocEn(m[0])]
 	];
+	function traitEn(s) {
+		const m = /^trait (.+?) \((\d+) points\)(?: (.+))?$/.exec(s);
+		if (!m) return s;
+		return `${EN$1[m[1]] ?? m[1]} stroke (${m[2]} points)${m[3] ? ` ${{
+			"pente atteinte": "slope reached",
+			"pente non atteinte": "slope not reached",
+			"rien de plus raide que la pente": "nothing steeper than the slope"
+		}[m[3]] ?? m[3]}` : ""}`;
+	}
 	function blocEn(s) {
 		const m = /^(.*?)\.(?: (\d+) valeur\(s\) ramenée\(s\) ou ignorée\(s\) à la lecture\.)?$/.exec(s);
 		return m[1].split(/, (?=.+? n° \d+ ajouté|n° \d+ |table réglée)/).map((p) => {
@@ -24614,7 +24640,22 @@
 		[/^le type et le n° d'un élément ne changent pas \(supprimer puis ajouter\)\.$/, () => "an element's type and no. do not change (delete, then add)."],
 		[/^réglages de table manquants\.$/, () => "table settings missing."],
 		[/^l'empreinte d'une pièce ne se règle pas par commande\.$/, () => "a piece's footprint is not set by command."],
-		[/^opération « (.*) » inconnue \(ajouter, modifier, supprimer, regler\)\.$/, (m) => `unknown operation “${m[1]}” (ajouter, modifier, supprimer, regler).`],
+		[/^opération « (.*) » inconnue \(ajouter, modifier, supprimer, regler, sculpter\)\.$/, (m) => `unknown operation “${m[1]}” (ajouter, modifier, supprimer, regler, sculpter).`],
+		[/^sculpter se fait dans l’appli liée seulement \(Projet → Lier un assistant\), sur le terrain qu’elle montre\.$/, () => "sculpter works only in the linked app (Project → Link an assistant), on the terrain it shows."],
+		[/^pinceau « (.*) » inconnu \((.+)\)\.$/, (m) => `unknown brush “${m[1]}” (${m[2]}).`],
+		[/^« (.+) » ne règle pas le pinceau (\S+) \((.+)\)\.$/, (m) => `“${m[1]}” does not set the ${m[2]} brush (${m[3]}).`],
+		[/^« (.+) » doit être un nombre\.$/, (m) => `“${m[1]}” must be a number.`],
+		[/^(\S+) (\S+) (\S+) hors bornes \((\S+) à (\S+) \S+\)\.$/, (m) => `${m[1]} ${n(m[2])} ${m[3]} out of range (${n(m[4])} to ${n(m[5])} ${m[3]}).`],
+		[/^la trace doit avoir de (\d+) à (\d+) points\.$/, (m) => `the path must have ${m[1]} to ${m[2]} points.`],
+		[/^point (\d+) de la trace illisible \(\[x, y\]( ou \[x, y, z\])?, en mm\)\.$/, (m) => `point ${m[1]} of the path is unreadable ([x, y]${m[2] ? " or [x, y, z]" : ""}, in mm).`],
+		[/^point (\d+) \((\S+) ; (\S+)\) hors de la table \((\S+) × (\S+) mm\)\.$/, (m) => `point ${m[1]} (${n(m[2])}; ${n(m[3])}) is off the table (${n(m[4])} × ${n(m[5])} mm).`],
+		[/^hauteur (\S+) mm du point (\d+) hors bornes \((\S+) à (\S+) mm\)\.$/, (m) => `height ${n(m[1])} mm at point ${m[2]} out of range (${m[3]} to ${m[4]} mm).`],
+		[/^points (\d+) et (\d+) de la rampe à moins de (\d+) mm : rien ne serait posé\.$/, (m) => `ramp points ${m[1]} and ${m[2]} are less than ${m[3]} mm apart: nothing would be placed.`],
+		[/^matière « (.*) » inconnue \((.+)\)\.$/, (m) => `unknown material mode “${m[1]}” (${m[2]}).`],
+		[/^les commandes sculpter viennent en tête du bloc/, () => "sculpter commands come first in the block: they read the terrain on screen, which earlier commands would change."],
+		[/^un coup de pinceau est en cours dans l’appli/, () => "a brush stroke is under way in the app: send the block again once it is done."],
+		[/^le terrain affiché n’est pas encore à jour/, () => "the terrain on screen is not up to date yet (computing): send the block again in a moment."],
+		[/^des masques de sculpture sont réglés/, () => "sculpting masks are set: pick the Sculpt tool in the app so the brush respects them, then send the block again."],
 		[/^bloc vide\.$/, () => "empty block."],
 		[/^l'élément n° (\d+) serait illisible : il serait écarté à la lecture\.$/, (m) => `element no. ${m[1]} would be unreadable: it would be dropped on reading.`],
 		[/^famille verrouillée \((.+)\) : déverrouillez-la pour la modifier\.$/, (m) => `locked family (${m[1].split(", ").map((f) => FAMILY_EN[f] ?? f).join(", ")}): unlock it to change it.`]
@@ -44458,7 +44499,7 @@
 		st.a[2] = z !== void 0 && Number.isFinite(z) ? z : surfaceBefore(st, x, y);
 		return st;
 	}
-	function rampMove(st, x, y) {
+	function rampMove(st, x, y, z) {
 		const note = (b) => {
 			const r = b && dabBounds(st.s, 0, 0, {
 				...st.brush,
@@ -44487,7 +44528,7 @@
 		st.b = [
 			x,
 			y,
-			surfaceBefore(st, x, y)
+			z !== void 0 && Number.isFinite(z) ? z : surfaceBefore(st, x, y)
 		];
 		note(st.b);
 		dab(st.s, st.base, st.a[0], st.a[1], {
@@ -52067,6 +52108,23 @@ ${tete}${m.feuilles.map((f) => `<div class="p">${f.svg}</div>`).join("\n")}
 		}
 		return parts.join(", ");
 	}
+	function resumerSculpture(s, zone) {
+		if (!s) return null;
+		let n = 0, lo = 0, hi = 0;
+		const zones = /* @__PURE__ */ new Map();
+		for (let j = 0; j < s.ny; j++) for (let i = 0; i < s.nx; i++) {
+			const v = s.data[j * s.nx + i];
+			if (!(Math.abs(v) >= .005)) continue;
+			n++;
+			if (v < lo) lo = v;
+			if (v > hi) hi = v;
+			const z = zone(i * s.step, j * s.step);
+			zones.set(z, (zones.get(z) ?? 0) + 1);
+		}
+		if (!n) return "Sculpture à la main : aucune.";
+		const zs = [...zones].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([z, k]) => `${z} ${fr$2(100 * k / n)} %`).join(", ");
+		return `Sculpture à la main : ${fr$2(100 * n / (s.nx * s.ny), 1)} % de la table touchée, écart de ${fr$2(lo, 1)} à +${fr$2(hi, 1)} mm au relief des éléments ; où : ${zs}.`;
+	}
 	function mesurer(hf, cfg) {
 		return {
 			hauteurMax: hf.max(),
@@ -52094,7 +52152,8 @@ ${tete}${m.feuilles.map((f) => `<div class="p">${f.svg}</div>`).join("\n")}
 			const where = list.length > 4 && list.every((e) => !operatorOf(e).line) ? [...new Set(list.map((e) => zoneOf(e.x, e.y, w, d)))].join(", ") : list.map((e) => `n° ${e.id} ${describe(e, w, d)}`.trim()).join(" ; ");
 			L.push(`- ${list.length} × ${name} : ${where}`);
 		}
-		if (p.sculpt) L.push("Sculpture à la main par-dessus (non décrite).");
+		const sc = resumerSculpture(p.sculpt, (x, y) => zoneOf(x, y, w, d));
+		if (sc) L.push(sc);
 		if (m) L.push(`Mesuré sur la carte : hauteur maxi ${fr$2(m.hauteurMax, 1)} mm, ${fr$2(100 * m.partJouable, 1)} % de surface sous 12° de pente, ≈ ${fr$2(m.grammes)} g de matière (estimation).`);
 		return L.join("\n");
 	}
@@ -52188,7 +52247,7 @@ ${tete}${m.feuilles.map((f) => `<div class="p">${f.svg}</div>`).join("\n")}
 			...p.cfg,
 			step: previewStep(p.cfg)
 		};
-		const t = buildTable(cfg, p.elements, null), hf = t.height;
+		const t = buildTable(cfg, p.elements, p.sculpt ?? null), hf = t.height;
 		const w = cfg.tilesX * cfg.tileSize, d = cfg.tilesY * cfg.tileSize, marge = o.marge ?? 5;
 		const courses = p.elements.filter((e) => e.kind === "stream").map((s) => ({
 			s,
@@ -68559,8 +68618,18 @@ var EN_PATTERNS = [
 	[new RegExp(`^Aucun serveur ${APP_NAME} ne répond sur le port (\\d+)\\. Il se lance depuis Claude Desktop ou Claude Code \\(voir le guide du serveur\\)\\.$`), (m) => `No ${APP_NAME} server answers on port ${m[1]}. It is started from Claude Desktop or Claude Code (see the server guide).`],
 	[/^Adresse refusée par le navigateur \(port (\d+)\)\.$/, (m) => `Address refused by the browser (port ${m[1]}).`],
 	[/^Commande \d+ refusée : .+$/, (m) => blocRefusEn(m[0])],
+	[/^Sculpture : (trait [^.]+)\.(?: (.+))?$/, (m) => `Sculpting: ${m[1].split(", ").map(traitEn).join(", ")}.${m[2] ? ` ${blocEn(m[2])}` : ""}`],
 	[/^(.+? n° \d+ ajouté|n° \d+ (?:modifié \([^)]*\)|supprimé)|table réglée \([^)]*\))(?:, .+)?\.(?: (\d+) valeur\(s\) ramenée\(s\) ou ignorée\(s\) à la lecture\.)?$/, (m) => blocEn(m[0])]
 ];
+function traitEn(s) {
+	const m = /^trait (.+?) \((\d+) points\)(?: (.+))?$/.exec(s);
+	if (!m) return s;
+	return `${EN$1[m[1]] ?? m[1]} stroke (${m[2]} points)${m[3] ? ` ${{
+		"pente atteinte": "slope reached",
+		"pente non atteinte": "slope not reached",
+		"rien de plus raide que la pente": "nothing steeper than the slope"
+	}[m[3]] ?? m[3]}` : ""}`;
+}
 function blocEn(s) {
 	const m = /^(.*?)\.(?: (\d+) valeur\(s\) ramenée\(s\) ou ignorée\(s\) à la lecture\.)?$/.exec(s);
 	return m[1].split(/, (?=.+? n° \d+ ajouté|n° \d+ |table réglée)/).map((p) => {
@@ -68585,7 +68654,22 @@ var BLOC_RAISONS = [
 	[/^le type et le n° d'un élément ne changent pas \(supprimer puis ajouter\)\.$/, () => "an element's type and no. do not change (delete, then add)."],
 	[/^réglages de table manquants\.$/, () => "table settings missing."],
 	[/^l'empreinte d'une pièce ne se règle pas par commande\.$/, () => "a piece's footprint is not set by command."],
-	[/^opération « (.*) » inconnue \(ajouter, modifier, supprimer, regler\)\.$/, (m) => `unknown operation “${m[1]}” (ajouter, modifier, supprimer, regler).`],
+	[/^opération « (.*) » inconnue \(ajouter, modifier, supprimer, regler, sculpter\)\.$/, (m) => `unknown operation “${m[1]}” (ajouter, modifier, supprimer, regler, sculpter).`],
+	[/^sculpter se fait dans l’appli liée seulement \(Projet → Lier un assistant\), sur le terrain qu’elle montre\.$/, () => "sculpter works only in the linked app (Project → Link an assistant), on the terrain it shows."],
+	[/^pinceau « (.*) » inconnu \((.+)\)\.$/, (m) => `unknown brush “${m[1]}” (${m[2]}).`],
+	[/^« (.+) » ne règle pas le pinceau (\S+) \((.+)\)\.$/, (m) => `“${m[1]}” does not set the ${m[2]} brush (${m[3]}).`],
+	[/^« (.+) » doit être un nombre\.$/, (m) => `“${m[1]}” must be a number.`],
+	[/^(\S+) (\S+) (\S+) hors bornes \((\S+) à (\S+) \S+\)\.$/, (m) => `${m[1]} ${n(m[2])} ${m[3]} out of range (${n(m[4])} to ${n(m[5])} ${m[3]}).`],
+	[/^la trace doit avoir de (\d+) à (\d+) points\.$/, (m) => `the path must have ${m[1]} to ${m[2]} points.`],
+	[/^point (\d+) de la trace illisible \(\[x, y\]( ou \[x, y, z\])?, en mm\)\.$/, (m) => `point ${m[1]} of the path is unreadable ([x, y]${m[2] ? " or [x, y, z]" : ""}, in mm).`],
+	[/^point (\d+) \((\S+) ; (\S+)\) hors de la table \((\S+) × (\S+) mm\)\.$/, (m) => `point ${m[1]} (${n(m[2])}; ${n(m[3])}) is off the table (${n(m[4])} × ${n(m[5])} mm).`],
+	[/^hauteur (\S+) mm du point (\d+) hors bornes \((\S+) à (\S+) mm\)\.$/, (m) => `height ${n(m[1])} mm at point ${m[2]} out of range (${m[3]} to ${m[4]} mm).`],
+	[/^points (\d+) et (\d+) de la rampe à moins de (\d+) mm : rien ne serait posé\.$/, (m) => `ramp points ${m[1]} and ${m[2]} are less than ${m[3]} mm apart: nothing would be placed.`],
+	[/^matière « (.*) » inconnue \((.+)\)\.$/, (m) => `unknown material mode “${m[1]}” (${m[2]}).`],
+	[/^les commandes sculpter viennent en tête du bloc/, () => "sculpter commands come first in the block: they read the terrain on screen, which earlier commands would change."],
+	[/^un coup de pinceau est en cours dans l’appli/, () => "a brush stroke is under way in the app: send the block again once it is done."],
+	[/^le terrain affiché n’est pas encore à jour/, () => "the terrain on screen is not up to date yet (computing): send the block again in a moment."],
+	[/^des masques de sculpture sont réglés/, () => "sculpting masks are set: pick the Sculpt tool in the app so the brush respects them, then send the block again."],
 	[/^bloc vide\.$/, () => "empty block."],
 	[/^l'élément n° (\d+) serait illisible : il serait écarté à la lecture\.$/, (m) => `element no. ${m[1]} would be unreadable: it would be dropped on reading.`],
 	[/^famille verrouillée \((.+)\) : déverrouillez-la pour la modifier\.$/, (m) => `locked family (${m[1].split(", ").map((f) => FAMILY_EN[f] ?? f).join(", ")}): unlock it to change it.`]
@@ -70843,7 +70927,7 @@ var WALL_MAX = {
 var BURY_MAX = WALL_MAX.height - 2;
 var OUT = .8;
 var SAMPLE$3 = 1;
-var fr$7 = (v) => decimal(String(Math.round(v * 10) / 10));
+var fr$8 = (v) => decimal(String(Math.round(v * 10) / 10));
 var wallClosed = (e) => e.closed === true && e.ctrl.length >= 3;
 function wallLoop(e) {
 	const c = e.ctrl, n = c.length, h = e.pointHeight && e.pointHeight.length === n ? e.pointHeight : void 0;
@@ -71172,7 +71256,7 @@ var wall = {
 			seed: nextSeed(e.seed)
 		})
 	}],
-	help: (e) => `Pierres sèches de ${fr$7(e.height)} mm de haut sur ${fr$7(e.thickness)} mm${e.coping ? ", avec couronnement" : ""}, soudées aux dalles à l'export.${buryNote(e)} ${MODE_HELP[wallMode(e)]} ${POINT_HELP} ${LINE_HELP}`,
+	help: (e) => `Pierres sèches de ${fr$8(e.height)} mm de haut sur ${fr$8(e.thickness)} mm${e.coping ? ", avec couronnement" : ""}, soudées aux dalles à l'export.${buryNote(e)} ${MODE_HELP[wallMode(e)]} ${POINT_HELP} ${LINE_HELP}`,
 	fix: (e) => typeof e.bench === "number" && Number.isFinite(e.bench) && (e.bench < 0 || e.bench > 60) ? {
 		...e,
 		bench: Math.min(60, Math.max(0, e.bench))
@@ -71330,7 +71414,7 @@ var clampWall = (e) => ({
 	height: Math.min(WALL_MAX.height, Math.max(WALL_MIN.height, Number.isFinite(e.height) ? e.height : 12)),
 	thickness: Math.min(WALL_MAX.thickness, Math.max(WALL_MIN.thickness, Number.isFinite(e.thickness) ? e.thickness : 7))
 });
-var buryNote = (e) => typeof e.bury === "number" && e.bury > wallBury(e) + 1e-9 ? ` Enfoncement limité à ${fr$7(wallBury(e))} mm : la hauteur moins 2 mm.` : "";
+var buryNote = (e) => typeof e.bury === "number" && e.bury > wallBury(e) + 1e-9 ? ` Enfoncement limité à ${fr$8(wallBury(e))} mm : la hauteur moins 2 mm.` : "";
 var wallBury = (e) => optional(e.bury, 1, 0, Math.max(0, clampWall(e).height - 2));
 function muretDePierresDepuis(d, cfg) {
 	const base = wall.create(d.id, d.seed, d.x, d.y, cfg);
@@ -78860,7 +78944,7 @@ var RADIUS_TIGHT = 6.5;
 var SMOOTH = 50;
 var SAMPLE = 2;
 var half5 = (v) => Math.round(v * 2) / 2;
-var fr$6 = (v) => decimal(String(Math.round(v * 10) / 10));
+var fr$7 = (v) => decimal(String(Math.round(v * 10) / 10));
 var marginFor = (gauge) => Math.max(1, half5(gauge * MARGIN_RATIO));
 var sectionFor = (gauge) => ({
 	gauge,
@@ -78948,11 +79032,11 @@ function railCurves(e) {
 }
 function railHelp(e0) {
 	const e = clampRail(e0), c = railCurves(e);
-	const out = [`Banquette de ballast de ${fr$6(topWidth(e))} mm de large (écartement ${fr$6(e.gauge)} + 2 marges de ${fr$6(e.margin)}), pente en long ≤ ${fr$6(e.grade * 100)} %, sans rails ni traverses.`];
+	const out = [`Banquette de ballast de ${fr$7(topWidth(e))} mm de large (écartement ${fr$7(e.gauge)} + 2 marges de ${fr$7(e.margin)}), pente en long ≤ ${fr$7(e.grade * 100)} %, sans rails ni traverses.`];
 	if (!c.count) out.push("Tracé droit, sans courbe.");
-	else if (!c.reduced.length) out.push(`Rayon mesuré de ${fr$6(c.min)} mm sur ${c.count} ${c.count > 1 ? "courbes" : "courbe"}.`);
-	else out.push(c.reduced.length > 1 ? `Rayon réduit aux sommets n° ${c.reduced.join(", ")} (${fr$6(c.min)} mm au plus serré), trop proches de leurs voisins pour ${fr$6(c.wanted)} mm.` : `Rayon réduit à ${fr$6(c.min)} mm au sommet n° ${c.reduced[0]}, trop proche de ses voisins pour ${fr$6(c.wanted)} mm.`);
-	if (c.count && c.min < 6.5 * e.gauge) out.push(`Courbe serrée, sous ${fr$6(RADIUS_TIGHT)} fois l'écartement.`);
+	else if (!c.reduced.length) out.push(`Rayon mesuré de ${fr$7(c.min)} mm sur ${c.count} ${c.count > 1 ? "courbes" : "courbe"}.`);
+	else out.push(c.reduced.length > 1 ? `Rayon réduit aux sommets n° ${c.reduced.join(", ")} (${fr$7(c.min)} mm au plus serré), trop proches de leurs voisins pour ${fr$7(c.wanted)} mm.` : `Rayon réduit à ${fr$7(c.min)} mm au sommet n° ${c.reduced[0]}, trop proche de ses voisins pour ${fr$7(c.wanted)} mm.`);
+	if (c.count && c.min < 6.5 * e.gauge) out.push(`Courbe serrée, sous ${fr$7(RADIUS_TIGHT)} fois l'écartement.`);
 	out.push(LINE_HELP);
 	return out.join(" ");
 }
@@ -78984,7 +79068,7 @@ var rail = {
 			unit: "mm",
 			bounds: RAIL_BOUNDS.gauge,
 			presets: GAUGES.map((g) => ({
-				label: `${g.id} ${fr$6(g.gauge)} mm`,
+				label: `${g.id} ${fr$7(g.gauge)} mm`,
 				on: (e) => e.gauge === g.gauge,
 				apply: (e) => ({
 					...e,
@@ -79538,6 +79622,22 @@ function segDist(x, y, l) {
 }
 function rampLevel(x, y, l) {
 	return l[2] + (l[5] - l[2]) * along(x, y, l);
+}
+var pathDist = (x, y, p) => {
+	let d = Infinity;
+	for (const l of p) d = Math.min(d, segDist(x, y, l));
+	return d;
+};
+function pathLevel(x, y, p) {
+	let sw = 0, sz = 0;
+	for (const l of p) {
+		const d = segDist(x, y, l);
+		if (d < 1e-6) return rampLevel(x, y, l);
+		const w = 1 / d ** 4;
+		sw += w;
+		sz += w * rampLevel(x, y, l);
+	}
+	return sz / sw;
 }
 var STEP_NONE = .6;
 function stepLevel(s, base, from, i, j, p, origin = 0) {
@@ -80789,7 +80889,7 @@ function dab(s, base, x, y, b, opts) {
 	const layer = isLayerBrush(b.kind) && b.from && b.from.length === d.length ? b.from : null;
 	let count = 0;
 	for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-		const r = talus ? 0 : ln ? segDist(i * st, j * st, ln) : Math.hypot(i * st - x, j * st - y);
+		const r = talus ? 0 : ln ? b.path ? pathDist(i * st, j * st, b.path) : segDist(i * st, j * st, ln) : Math.hypot(i * st - x, j * st - y);
 		let w = talus ? (i * st - x) ** 2 + (j * st - y) ** 2 < RT2 ? 1 : 0 : falloff$1(r, R, b.hardness);
 		const ws = auto > 0 ? falloff$1(r, RA, R / RA) : 0;
 		if (w <= 0 && ws <= 0) continue;
@@ -80836,7 +80936,7 @@ function dab(s, base, x, y, b, opts) {
 				break;
 			}
 			case "ramp":
-				if (ln) v += (rampLevel(i * st, j * st, ln) - heightAtNode(s, base, idx)) * k * w;
+				if (ln) v += ((b.path ? pathLevel(i * st, j * st, b.path) : rampLevel(i * st, j * st, ln)) - heightAtNode(s, base, idx)) * k * w;
 				break;
 			case "steps":
 				v += (stepLevel(s, base, b.from, i, j, Math.max(SCULPT_QUANTUM, b.levels ?? 2), b.target ?? 0) - heightAtNode(s, base, idx)) * k * w;
@@ -85099,7 +85199,7 @@ var heightOf$1 = (e) => optional(e.height, 12, TERRACE_HEIGHT[0], TERRACE_HEIGHT
 var BAND = 3;
 var OPEN_KEY = "ouverture";
 var rectOps = freeRectOps(24);
-var fr$5 = (v) => decimal(String(Math.round(v * 10) / 10));
+var fr$6 = (v) => decimal(String(Math.round(v * 10) / 10));
 function insideOf(t) {
 	const P = t.pts;
 	let ry = NaN, xs = [];
@@ -85310,7 +85410,7 @@ var walledTerrace = {
 	],
 	help: (e) => {
 		const p = parapetOf(e);
-		const text = `Remblai plat à ${fr$5(heightOf$1(e))} mm au-dessus du terrain autour, tenu par un muret de pierres sèches posé sur le contour, ${openingOf(e) ? "ouvert" : "fermé"}, soudé aux dalles à l'export. ` + (p > 0 ? `Le mur dépasse le remblai de ${fr$5(p)} mm (parapet).` : "Le haut du mur affleure le remblai (parapet à 0).") + parapetNote(e) + accessHelp(e) + pillarHelp(e);
+		const text = `Remblai plat à ${fr$6(heightOf$1(e))} mm au-dessus du terrain autour, tenu par un muret de pierres sèches posé sur le contour, ${openingOf(e) ? "ouvert" : "fermé"}, soudé aux dalles à l'export. ` + (p > 0 ? `Le mur dépasse le remblai de ${fr$6(p)} mm (parapet).` : "Le haut du mur affleure le remblai (parapet à 0).") + parapetNote(e) + accessHelp(e) + pillarHelp(e);
 		return freeRectContour(e) ? `${text} ${CONTOUR_HELP}` : text;
 	},
 	fix: (e) => fixFreeRect(e),
@@ -85592,22 +85692,22 @@ function accessHelp(e) {
 	const o = openingOf(e), a = accessOf(e);
 	if (!o) return a > 0 ? " Contour trop court pour une ouverture." : "";
 	if (accessInward(e)) {
-		const w = ` On entre par une brèche de ${fr$5(o.width)} mm dans le mur, au niveau du terrain (poignée verte sur le mur pour la déplacer).`;
-		return a === 2 ? `${w} Derrière elle, une rampe à ${fr$5(rampSlopeOf(e) * 180 / Math.PI)}° monte dans la terrasse jusqu'au remblai, entre deux murs en retour en pierres sèches, aussi hauts que le mur.` : `${w} Derrière elle, un escalier monte dans la terrasse jusqu'au remblai, entre deux murs en retour en pierres sèches, aussi hauts que le mur : marches égales d'environ ${fr$5(stepRiseOf(e))} mm de haut sur ${fr$5(stepTreadOf(e))} mm de giron.`;
+		const w = ` On entre par une brèche de ${fr$6(o.width)} mm dans le mur, au niveau du terrain (poignée verte sur le mur pour la déplacer).`;
+		return a === 2 ? `${w} Derrière elle, une rampe à ${fr$6(rampSlopeOf(e) * 180 / Math.PI)}° monte dans la terrasse jusqu'au remblai, entre deux murs en retour en pierres sèches, aussi hauts que le mur.` : `${w} Derrière elle, un escalier monte dans la terrasse jusqu'au remblai, entre deux murs en retour en pierres sèches, aussi hauts que le mur : marches égales d'environ ${fr$6(stepRiseOf(e))} mm de haut sur ${fr$6(stepTreadOf(e))} mm de giron.`;
 	}
-	const w = ` On entre par une brèche de ${fr$5(o.width)} mm dans le mur, au niveau du remblai (poignée verte sur le mur pour la déplacer)`;
+	const w = ` On entre par une brèche de ${fr$6(o.width)} mm dans le mur, au niveau du remblai (poignée verte sur le mur pour la déplacer)`;
 	if (a === 1) return `${w}. Rien devant : dehors, le pied du mur reste à pic.`;
 	if (a === 4) return `${w}. Le passage se sculpte : le pinceau Rampe part du seuil, à la hauteur du remblai, et descend jusqu'au point relâché ; le mur reste protégé. Pente conseillée 12°, 18° au plus.`;
-	if (a === 2) return `${w}. Devant elle, une rampe à ${fr$5(rampSlopeOf(e) * 180 / Math.PI)}° descend vers l'extérieur jusqu'au terrain, entre deux talus de terre ; plus douce, elle est plus longue.`;
-	return `${w}. Devant elle, un escalier descend vers l'extérieur jusqu'au terrain, entre deux talus de terre : marches égales d'environ ${fr$5(stepRiseOf(e))} mm de haut sur ${fr$5(stepTreadOf(e))} mm de giron (leur nombre suit la hauteur à descendre).`;
+	if (a === 2) return `${w}. Devant elle, une rampe à ${fr$6(rampSlopeOf(e) * 180 / Math.PI)}° descend vers l'extérieur jusqu'au terrain, entre deux talus de terre ; plus douce, elle est plus longue.`;
+	return `${w}. Devant elle, un escalier descend vers l'extérieur jusqu'au terrain, entre deux talus de terre : marches égales d'environ ${fr$6(stepRiseOf(e))} mm de haut sur ${fr$6(stepTreadOf(e))} mm de giron (leur nombre suit la hauteur à descendre).`;
 }
 function pillarHelp(e) {
 	if (e.pillars === true && accessInward(e)) return " Piliers : sans effet quand l’accès entre dans la terrasse.";
 	if (!pillarsAsked(e) || !openingOf(e)) return "";
 	if (!terracePillarsOn(e)) return " Piliers : mur trop court pour les poser.";
-	return ` Un pilier à chaque tête de l'ouverture, ${fr$5(pillarRiseOf(e))} mm au-dessus du mur, chapeau en dalle chanfreinée.`;
+	return ` Un pilier à chaque tête de l'ouverture, ${fr$6(pillarRiseOf(e))} mm au-dessus du mur, chapeau en dalle chanfreinée.`;
 }
-var parapetNote = (e) => typeof e.parapet === "number" && e.parapet > parapetMax(e) + 1e-9 ? ` Parapet limité à ${fr$5(parapetMax(e))} mm : le mur entier fait au plus 60 mm.` : "";
+var parapetNote = (e) => typeof e.parapet === "number" && e.parapet > parapetMax(e) + 1e-9 ? ` Parapet limité à ${fr$6(parapetMax(e))} mm : le mur entier fait au plus 60 mm.` : "";
 function snapOpening(e, els) {
 	if (accessOf(e) === 0 || typeof e.openAt === "number") return e;
 	const t = terraceLoop(e), P = t.pts;
@@ -88339,7 +88439,7 @@ function waterLevels(hf, bodies) {
 	});
 	return lvl;
 }
-var fr$4 = (v, d = 0) => decimal(v.toFixed(d));
+var fr$5 = (v, d = 0) => decimal(v.toFixed(d));
 var up = (v) => (Math.max(1, Math.ceil(v * 10 - .05)) / 10).toFixed(1);
 var both = (a, mot) => a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} ${mot} ${a[a.length - 1]}`;
 function describeWater(r, lang = "fr", piece = false) {
@@ -88356,17 +88456,17 @@ function describeWater(r, lang = "fr", piece = false) {
 		if (r.raised > 0) e += `; banks raised over ${n(r.raised / 100, 0)} cm² to keep the freeboard`;
 		return e + ".";
 	}
-	let s = `${r.name} : ${fr$4(cm3, 1)} cm³ de résine (≈ ${fr$4(cm3 * RESIN_DENSITY, 0)} g)`;
+	let s = `${r.name} : ${fr$5(cm3, 1)} cm³ de résine (≈ ${fr$5(cm3 * RESIN_DENSITY, 0)} g)`;
 	if (r.with?.length) s += `, avec ${both(r.with, "et")} (un seul plan d'eau)`;
-	if (r.leak && r.into) s += ` — FUITE vers (${fr$4(r.leak[0])} ; ${fr$4(r.leak[1])}) mm : l'eau passe dans ${r.into} (deux lits en résine qui se rejoignent, non pris en charge) : écarter les deux lits ou passer l'un des deux hors résine`;
-	else if (r.leak) s += ` — FUITE vers (${fr$4(r.leak[0])} ; ${fr$4(r.leak[1])}) mm : relever la berge${r.raise === void 0 ? "" : ` de ${decimal(up(r.raise))} mm (elle y est ${decimal(up(r.low ?? r.raise))} mm sous l'eau) ; volume compté dans le lit seulement`}`;
+	if (r.leak && r.into) s += ` — FUITE vers (${fr$5(r.leak[0])} ; ${fr$5(r.leak[1])}) mm : l'eau passe dans ${r.into} (deux lits en résine qui se rejoignent, non pris en charge) : écarter les deux lits ou passer l'un des deux hors résine`;
+	else if (r.leak) s += ` — FUITE vers (${fr$5(r.leak[0])} ; ${fr$5(r.leak[1])}) mm : relever la berge${r.raise === void 0 ? "" : ` de ${decimal(up(r.raise))} mm (elle y est ${decimal(up(r.low ?? r.raise))} mm sous l'eau) ; volume compté dans le lit seulement`}`;
 	else if (r.open) s += ` — débouche au ${piece ? "contour de la pièce" : "bord de la table"} : barrage amovible (ruban adhésif) à la coulée`;
-	if ((r.beside ?? 0) >= 500) s += `, dont environ ${fr$4(r.beside / 1e3, 1)} cm³ dans un creux à côté du lit, qui retient l'eau`;
-	if (r.raised > 0) s += ` ; berges relevées sur ${fr$4(r.raised / 100, 0)} cm² pour tenir la garde`;
+	if ((r.beside ?? 0) >= 500) s += `, dont environ ${fr$5(r.beside / 1e3, 1)} cm³ dans un creux à côté du lit, qui retient l'eau`;
+	if (r.raised > 0) s += ` ; berges relevées sur ${fr$5(r.raised / 100, 0)} cm² pour tenir la garde`;
 	return s + ".";
 }
 // src/core/waterSeams.ts
-var fr$3 = (v) => decimal(v.toFixed(0));
+var fr$4 = (v) => decimal(v.toFixed(0));
 var DIR_EN = {
 	gauche: "left",
 	droite: "right",
@@ -88380,18 +88480,18 @@ var DIR_FR = {
 	arrière: "vers l’arrière"
 };
 function seamFinding(s) {
-	const j = `${s.axis} = ${fr$3(s.at)} mm`, t = `${s.tiles[0]} | ${s.tiles[1]}`;
+	const j = `${s.axis} = ${fr$4(s.at)} mm`, t = `${s.tiles[0]} | ${s.tiles[1]}`;
 	if (s.kind === "bord") return {
-		fr: `la jointure ${j} (${t}) est dans le lit en résine là où il sort de la table, sur ${fr$3(s.wet)} mm : deux coulées contre une plaque jusqu’au bord, raccord visible. Déplacer le lit de ${fr$3(s.shift)} mm ${DIR_FR[s.dir]} pour l’écarter du joint.`,
-		en: `the ${j} joint (${t}) lies in the resin bed where it leaves the table, for ${fr$3(s.wet)} mm: two pours against a plate up to the edge, seam visible. Move the bed ${fr$3(s.shift)} mm ${DIR_EN[s.dir]} to clear the joint.`
+		fr: `la jointure ${j} (${t}) est dans le lit en résine là où il sort de la table, sur ${fr$4(s.wet)} mm : deux coulées contre une plaque jusqu’au bord, raccord visible. Déplacer le lit de ${fr$4(s.shift)} mm ${DIR_FR[s.dir]} pour l’écarter du joint.`,
+		en: `the ${j} joint (${t}) lies in the resin bed where it leaves the table, for ${fr$4(s.wet)} mm: two pours against a plate up to the edge, seam visible. Move the bed ${fr$4(s.shift)} mm ${DIR_EN[s.dir]} to clear the joint.`
 	};
 	if (s.kind === "lit") return {
-		fr: `la jointure ${j} (${t}) court dans le lit en résine sur ${fr$3(s.wet)} mm : deux coulées contre une plaque, raccord visible tout du long. Déplacer le lit de ${fr$3(s.shift)} mm ${DIR_FR[s.dir]} pour l’écarter du joint.`,
-		en: `the ${j} joint (${t}) runs along the resin bed for ${fr$3(s.wet)} mm: two pours against a plate, seam visible all along. Move the bed ${fr$3(s.shift)} mm ${DIR_EN[s.dir]} to clear the joint.`
+		fr: `la jointure ${j} (${t}) court dans le lit en résine sur ${fr$4(s.wet)} mm : deux coulées contre une plaque, raccord visible tout du long. Déplacer le lit de ${fr$4(s.shift)} mm ${DIR_FR[s.dir]} pour l’écarter du joint.`,
+		en: `the ${j} joint (${t}) runs along the resin bed for ${fr$4(s.wet)} mm: two pours against a plate, seam visible all along. Move the bed ${fr$4(s.shift)} mm ${DIR_EN[s.dir]} to clear the joint.`
 	};
 	return {
-		fr: `bassin coupé par la jointure ${j} (${t}) : deux coulées contre une plaque, raccord visible dans l’eau. Le déplacer de ${fr$3(s.shift)} mm ${DIR_FR[s.dir]} pour l’écarter du joint.`,
-		en: `pool cut by the ${j} joint (${t}): two pours against a plate, seam visible in the water. Move it ${fr$3(s.shift)} mm ${DIR_EN[s.dir]} to clear the joint.`
+		fr: `bassin coupé par la jointure ${j} (${t}) : deux coulées contre une plaque, raccord visible dans l’eau. Le déplacer de ${fr$4(s.shift)} mm ${DIR_FR[s.dir]} pour l’écarter du joint.`,
+		en: `pool cut by the ${j} joint (${t}): two pours against a plate, seam visible in the water. Move it ${fr$4(s.shift)} mm ${DIR_EN[s.dir]} to clear the joint.`
 	};
 }
 function crossingFinding(c) {
@@ -95169,7 +95269,7 @@ function ecrits(r) {
 		localStorage.setItem(KEY$2, JSON.stringify(r));
 	} catch {}
 }
-var fr$2 = (v, d = 1) => decimal(Number(v.toFixed(d)).toString());
+var fr$3 = (v, d = 1) => decimal(Number(v.toFixed(d)).toString());
 var s$1 = (n, un, plusieurs) => n > 1 ? plusieurs : un;
 function GabaritsCard({ engine, source, name, dalles }) {
 	const unite = useUnite();
@@ -95233,9 +95333,9 @@ function GabaritsCard({ engine, source, name, dalles }) {
 		w.document.write(res.html);
 		w.document.close();
 		const L = [];
-		L.push(`Page ouverte : ${res.feuilles} ${s$1(res.feuilles, "feuille", "feuilles")} ${res.papier} ${res.paysage ? "paysage" : "portrait"}, ${res.plaques} ${s$1(res.plaques, "plaque", "plaques")} de ${fr$2(ep, 2)} mm.`);
+		L.push(`Page ouverte : ${res.feuilles} ${s$1(res.feuilles, "feuille", "feuilles")} ${res.papier} ${res.paysage ? "paysage" : "portrait"}, ${res.plaques} ${s$1(res.plaques, "plaque", "plaques")} de ${fr$3(ep, 2)} mm.`);
 		if (res.cols * res.rows > 1) L.push(`Chaque plaque tient sur ${res.cols} × ${res.rows} feuilles, à coller sur les croix.`);
-		if (res.tropBas.n) L.push(`${res.tropBas.n} ${s$1(res.tropBas.n, "morceau trop bas retiré", "morceaux trop bas retirés")} (${fr$2(res.tropBas.aire / 100, unite === "in" ? 2 : 1)} cm²) : jusqu'à ${fr$2(res.tropBas.hauteur, 2)} mm à reconstituer à l'enduit.`);
+		if (res.tropBas.n) L.push(`${res.tropBas.n} ${s$1(res.tropBas.n, "morceau trop bas retiré", "morceaux trop bas retirés")} (${fr$3(res.tropBas.aire / 100, unite === "in" ? 2 : 1)} cm²) : jusqu'à ${fr$3(res.tropBas.hauteur, 2)} mm à reconstituer à l'enduit.`);
 		if (res.murets) L.push(`${res.murets} ${s$1(res.murets, "muret hors des plaques, listé", "murets hors des plaques, listés")} sur le sommaire.`);
 		if (res.eaux) L.push(`${res.eaux} ${s$1(res.eaux, "plan d'eau en résine tracé", "plans d'eau en résine tracés")} en bleu : ${s$1(res.eaux, "cuvette", "cuvettes")} à creuser et étancher avant la coulée.`);
 		if (res.ilots) L.push(`${res.ilots} ${s$1(res.ilots, "îlot de moins de 1 cm² retiré", "îlots de moins de 1 cm² retirés")}.`);
@@ -95273,7 +95373,7 @@ function GabaritsCard({ engine, source, name, dalles }) {
 		a.download = fichier;
 		a.click();
 		setTimeout(() => URL.revokeObjectURL(url), 6e4);
-		setMsg([`Archive téléchargée : ${fichier}, ${res.fichiers} ${s$1(res.fichiers, "fichier SVG", "fichiers SVG")} pour ${res.plaques} ${s$1(res.plaques, "plaque", "plaques")} de ${fr$2(ep, 2)} mm, et son mode d'emploi.`, "Rouge : découpe ; bleu : bord de la plaque du dessus ; vert : bord de l'eau ; noir : numéros. Le trait de coupe n'est pas compensé : le régler dans le logiciel de la machine."]);
+		setMsg([`Archive téléchargée : ${fichier}, ${res.fichiers} ${s$1(res.fichiers, "fichier SVG", "fichiers SVG")} pour ${res.plaques} ${s$1(res.plaques, "plaque", "plaques")} de ${fr$3(ep, 2)} mm, et son mode d'emploi.`, "Rouge : découpe ; bleu : bord de la plaque du dessus ; vert : bord de l'eau ; noir : numéros. Le trait de coupe n'est pas compensé : le régler dans le logiciel de la machine."]);
 	};
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 		className: "card gabarits-card",
@@ -95381,7 +95481,7 @@ function GabaritsCard({ engine, source, name, dalles }) {
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 						className: "muted",
-						children: `Un morceau qui dépasse le dessous de sa plaque de moins de ${fr$2(Math.min(BAS, BAS_PART * ep), 2)} mm est retiré et annoncé (la moitié de la plaque, au plus ${BAS} mm) : on le reconstitue à l'enduit. Les murets ne sont pas dans les plaques : ils sont listés à part.`
+						children: `Un morceau qui dépasse le dessous de sa plaque de moins de ${fr$3(Math.min(BAS, BAS_PART * ep), 2)} mm est retiré et annoncé (la moitié de la plaque, au plus ${BAS} mm) : on le reconstitue à l'enduit. Les murets ne sont pas dans les plaques : ils sont listés à part.`
 					}),
 					msg && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
 						className: "checks gabarits-bilan",
@@ -97713,7 +97813,7 @@ function accessEdgeNote(cfg, e) {
 }
 // src/core/version.ts
 var APP_VERSION = "0.1.0";
-var APP_COMMIT = "f83f3064";
+var APP_COMMIT = "be2da180";
 var APP_DATE = "2026-12-28";
 var APP_STAGE = "bêta";
 var APP_STAGE_EN = "beta";
@@ -154546,7 +154646,7 @@ var POS_LABEL = {
 	tiers1: "au 1er tiers vu de ce bord",
 	tiers2: "au 2e tiers vu de ce bord"
 };
-var fr$1 = (v) => decimal(String(Math.round(v * 10) / 10));
+var fr$2 = (v) => decimal(String(Math.round(v * 10) / 10));
 function edgeFrom(kind, pos, cfg, prev) {
 	if (kind === "plat") return { type: "plat" };
 	if (kind === "voie" && prev.crossing?.kind === "voie" && prev.crossing.voie) return {
@@ -154599,7 +154699,7 @@ function EdgesSection({ m, setEdge, setBand, onTrace }) {
 						}),
 						kind === "voie" && e.crossing?.voie && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 							className: "muted edge-voie",
-							children: `Banquette de ${fr$1(e.crossing.width)} mm sur la plaine, écartement ${fr$1(e.crossing.voie.gauge)} mm.`
+							children: `Banquette de ${fr$2(e.crossing.width)} mm sur la plaine, écartement ${fr$2(e.crossing.voie.gauge)} mm.`
 						})
 					]
 				}, k);
@@ -155594,7 +155694,7 @@ var POS_SHORT = {
 	tiers1: "au 1er tiers",
 	tiers2: "au 2e tiers"
 };
-var fr = (v) => decimal(String(Math.round(v * 10) / 10));
+var fr$1 = (v) => decimal(String(Math.round(v * 10) / 10));
 function PortRow({ p, std, set }) {
 	const put = (q) => set({
 		...std,
@@ -155644,7 +155744,7 @@ function PortRow({ p, std, set }) {
 			]
 		}), p.kind === "voie" && p.voie ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 			className: "muted",
-			children: `Écartement ${fr(p.voie.gauge)} mm, banquette de ${fr(p.width)} mm sur la plaine (section de la voie, réglée sur un bord de voie ferrée).`
+			children: `Écartement ${fr$1(p.voie.gauge)} mm, banquette de ${fr$1(p.width)} mm sur la plaine (section de la voie, réglée sur un bord de voie ferrée).`
 		}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 			className: "std-sec",
 			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(NumberField, {
@@ -173283,6 +173383,7 @@ var reponseRefaireAppli = (r) => r.ok === true ? { texte: "Modification refaite 
 	erreur: true
 };
 var ligneSelection = (sel) => sel ? `Sélection dans l'appli : n° ${sel.id} (${sel.nom}).` : "Sélection dans l'appli : aucune.";
+var ligneMasques = (part) => part === null ? "Masques de sculpture réglés dans l'appli : la commande sculpter attend que l'utilisateur prenne l'outil Sculpter." : `Masques de sculpture actifs : ${Math.round(100 * part)} % de la table protégée, que la commande sculpter respecte.`;
 function avecContexte(texte, lignes) {
 	const L = (lignes ?? []).filter((l) => typeof l === "string" && !!l);
 	if (!L.length) return texte;
@@ -175882,7 +175983,7 @@ var refuse = (cfg, elements, refus) => ({
 	ajoutes: [],
 	resume: refus.map((r) => `Commande ${r.commande + 1} refusée : ${r.raison}`).join(" ")
 });
-function appliquer(etat, bloc, composition) {
+function appliquer(etat, bloc, composition, opts = {}) {
 	const { cfg, elements } = etat;
 	const refus = [];
 	if (!Array.isArray(bloc) || !bloc.length) return refuse(cfg, elements, [{
@@ -176036,9 +176137,15 @@ function appliquer(etat, bloc, composition) {
 				clesCfg.push(...Object.keys(c.cfg));
 				resume.push(`table réglée (${Object.keys(c.cfg).join(", ")})`);
 				return;
+			case "sculpter":
+				if (!opts.sculpter) refus.push({
+					commande: i,
+					raison: "sculpter se fait dans l’appli liée seulement (Projet → Lier un assistant), sur le terrain qu’elle montre."
+				});
+				return;
 			default: refus.push({
 				commande: i,
-				raison: `opération « ${String(c.op)} » inconnue (ajouter, modifier, supprimer, regler).`
+				raison: `opération « ${String(c.op)} » inconnue (ajouter, modifier, supprimer, regler, sculpter).`
 			});
 		}
 	});
@@ -176108,6 +176215,431 @@ function appliquer(etat, bloc, composition) {
 		ajoutes,
 		resume: resume.join(", ") + "." + (ecarts.length ? ` ${ecarts.length} valeur(s) ramenée(s) ou ignorée(s) à la lecture.` : "")
 	};
+}
+// src/core/terrainBrushes.ts
+var TERRAIN_KINDS = [
+	"ramp",
+	"steps",
+	"ridge",
+	"clay",
+	"scree",
+	"hydro",
+	"fault",
+	"beds",
+	"crag"
+];
+var isTerrainKind = (t) => TERRAIN_KINDS.includes(t);
+var TERRAIN_HINTS = {
+	ramp: "Rampe : appuyer au départ, glisser jusqu’à l’arrivée, relâcher. Pente constante entre les deux points, pris à leur hauteur ; largeur et fondu réglables.",
+	steps: "Paliers : glisser pour tailler le relief en terrasses de hauteur égale, comptées depuis le niveau du point de départ. Chaque dessus tombe sur une couche d’impression.",
+	ridge: "Arête : glisser le long d’une crête pour la pincer et la relever en arête vive. Ctrl tenu : creuse un pli à la place.",
+	clay: "Argile : glisser pour remplir les creux jusqu’au niveau du point de départ, sans toucher à ce qui dépasse. Ctrl tenu : rabote ce qui dépasse. Le disque jaune montre ce niveau, avant et pendant le coup.",
+	scree: "Ébouler (érosion thermique) : glisser sur une pente trop raide ; la matière s’éboule et s’accumule au pied, jusqu’à l’angle de talus réglé. Sur une paroi (plus de 45°), il n’en fait glisser qu’une part : pour un talus net, à pente exacte, Taluter.",
+	hydro: "Raviner (érosion par l’eau) : glisser sur un versant ; la pluie y creuse des ravines qui suivent la pente et dépose en bas.",
+	fault: "Faille : glisser pour fendre la roche d’un sillon en V, irrégulier, à la profondeur réglée sous la surface d’avant le coup. Repasser ne creuse pas plus.",
+	beds: "Bancs : glisser sur une pente pour y graver des strates horizontales de l’épaisseur réglée. Rien ne change sur le plat.",
+	crag: "Roche : glisser pour donner un grain anguleux, à facettes, de la taille réglée, au même relief partout où passe le pinceau. Un nouveau coup en ajoute."
+};
+var TERRAIN_STATUS = {
+	ramp: "Appuyer au départ, glisser jusqu’à l’arrivée : rampe de pente constante entre les deux points",
+	steps: "Glisser pour tailler le relief en terrasses de hauteur égale",
+	ridge: "Glisser le long d’une crête pour la pincer en arête vive (Ctrl : creuser un pli)",
+	clay: "Glisser pour remplir les creux jusqu’au niveau du point de départ (Ctrl : raboter)",
+	scree: "Glisser sur une pente trop raide : elle s’éboule jusqu’à l’angle de talus",
+	hydro: "Glisser sur un versant : la pluie y creuse des ravines dans le sens de la pente",
+	fault: "Glisser pour fendre la roche d’un sillon en V",
+	beds: "Glisser sur une pente pour y graver des strates",
+	crag: "Glisser pour donner un grain de roche à facettes"
+};
+var TERRAIN_TEXTS = {
+	width: "Largeur",
+	widthHint: "Largeur de la rampe, fondu compris. [ et ] au clavier pour réduire ou agrandir.",
+	fade: "Fondu du bord",
+	fadeHint: "Part de la demi-largeur où la rampe rejoint le terrain. 5 % : bords nets (talus raides) ; 100 % : seul l’axe garde la pente exacte.",
+	levels: "Hauteur de palier",
+	levelsHint: "Hauteur d’une terrasse. Elle avance d’une couche d’impression à la fois (réglage de l’estimation), et les paliers partent du niveau du point de départ, ramené à la couche la plus proche : chaque dessus tombe sur une couche.",
+	pinch: "Pincement",
+	pinchHint: "De combien le relief est resserré vers le tracé à chaque touche. 0 % : la brosse ne fait que relever en pointe.",
+	crestHint: "De combien un passage relève l’arête (ou creuse le pli, Ctrl tenu). 0 : pincement seul, sans ajouter de matière.",
+	above: "Au-dessus du départ",
+	aboveHint: "0 : remplit jusqu’au niveau du point de départ. Plus : pose une couche de cette épaisseur au-dessus de ce niveau.",
+	angle: "Angle de talus",
+	angleHint: "Pente la plus raide laissée par l’éboulement. Éboulis de roche : 35° environ ; terre meuble : 25 à 30°.",
+	rampInfoHint: "Pente et longueur au sol de la rampe en cours. Une figurine tient mal au-delà du seuil de jouabilité du mode Jeu.",
+	faultWidth: "Largeur",
+	faultWidthHint: "Ouverture de la faille en haut, à peu près : elle ondule le long du trait. Jamais moins de deux mailles de la grille de sculpture.",
+	depth: "Profondeur",
+	depthHint: "Profondeur du fond de la faille sous la surface d’avant le coup. Une paroi de faille sous 0,8 mm d’épaisseur s’imprime mal : garder la faille loin du bord de la plaine.",
+	thick: "Épaisseur de banc",
+	thickHint: "Hauteur d’une strate. Sous 0,4 mm (deux couches), la strate ne s’imprime plus.",
+	grain: "Taille du grain",
+	grainHint: "Taille d’une facette de roche. Jamais moins de deux mailles de la grille de sculpture."
+};
+var TERRAIN_STRENGTH = {
+	ramp: 1,
+	steps: .6,
+	ridge: 1,
+	clay: .5,
+	scree: .5,
+	hydro: 1,
+	fault: 1,
+	beds: 1,
+	crag: 1
+};
+var L3_OLD = {
+	crag: .6,
+	hydro: .5,
+	thick: 1.2
+};
+var DEFAULT_TERRAIN = {
+	fade: .3,
+	levels: 2,
+	pinch: .5,
+	above: 0,
+	angle: 35,
+	depth: 1.5,
+	thick: 2.5,
+	grain: 6
+};
+var TERRAIN_LIMITS = {
+	fade: [.05, 1],
+	levels: [.2, 10],
+	pinch: [0, 1],
+	above: [0, 10],
+	angle: [15, 60],
+	depth: [.4, 6],
+	thick: [.4, 5],
+	grain: [2, 30]
+};
+function cleanTerrain(j) {
+	const o = j && typeof j === "object" ? j : {};
+	const out = { ...DEFAULT_TERRAIN };
+	for (const k of Object.keys(DEFAULT_TERRAIN)) {
+		const v = o[k], [lo, hi] = TERRAIN_LIMITS[k];
+		if (typeof v === "number" && Number.isFinite(v)) out[k] = Math.min(hi, Math.max(lo, v));
+	}
+	return out;
+}
+function snapLevels(mm, layer) {
+	if (!(layer > 0)) return mm;
+	return Math.round(Math.max(1, Math.round(mm / layer)) * layer * 1e3) / 1e3;
+}
+function terrainParams(kind, o, ref, s, layer) {
+	switch (kind) {
+		case "ramp": return { hardness: 1 - o.fade };
+		case "steps": {
+			const out = { levels: o.levels };
+			if (s) out.from = Float32Array.from(s.data);
+			if (layer !== void 0 && layer > 0 && Number.isFinite(ref)) out.target = Math.round(Math.round(ref / layer) * layer * 1e3) / 1e3;
+			return out;
+		}
+		case "ridge": return { pinch: o.pinch };
+		case "clay": return { target: ref + o.above };
+		case "scree": return { angle: o.angle };
+		case "fault": return {
+			depth: o.depth,
+			prev: null,
+			...s ? { from: Float32Array.from(s.data) } : {}
+		};
+		case "beds": return {
+			thick: o.thick,
+			...s ? { from: Float32Array.from(s.data) } : {}
+		};
+		case "crag": return { grain: o.grain };
+		default: return {};
+	}
+}
+var isRamp = (st) => "orig" in st;
+var RAMP_MIN = 4;
+function surfaceBefore(st, x, y) {
+	const { s, base, orig } = st, n = s.nx;
+	const fx = Math.min(s.nx - 1, Math.max(0, x / s.step)), fy = Math.min(s.ny - 1, Math.max(0, y / s.step));
+	const i = Math.min(s.nx - 2, Math.floor(fx)), j = Math.min(s.ny - 2, Math.floor(fy)), u = fx - i, v = fy - j;
+	const at = (k) => (base ? base[k] : 0) + orig[k];
+	return (at(j * n + i) * (1 - u) + at(j * n + i + 1) * u) * (1 - v) + (at((j + 1) * n + i) * (1 - u) + at((j + 1) * n + i + 1) * u) * v;
+}
+function rampStart(s, base, brush, x, y, z) {
+	const st = {
+		s,
+		base,
+		orig: Float32Array.from(s.data),
+		brush: {
+			...brush,
+			kind: "ramp"
+		},
+		a: [
+			x,
+			y,
+			0
+		],
+		b: null
+	};
+	st.a[2] = z !== void 0 && Number.isFinite(z) ? z : surfaceBefore(st, x, y);
+	return st;
+}
+function rampMove(st, x, y, z) {
+	const note = (b) => {
+		const r = b && dabBounds(st.s, 0, 0, {
+			...st.brush,
+			line: [
+				st.a[0],
+				st.a[1],
+				st.a[2],
+				b[0],
+				b[1],
+				b[2]
+			]
+		}), d = st.dirty;
+		if (r) st.dirty = d ? [
+			Math.min(d[0], r[0]),
+			Math.max(d[1], r[1]),
+			Math.min(d[2], r[2]),
+			Math.max(d[3], r[3])
+		] : r;
+	};
+	note(st.b);
+	st.s.data.set(st.orig);
+	if (Math.hypot(x - st.a[0], y - st.a[1]) < RAMP_MIN) {
+		st.b = null;
+		return;
+	}
+	st.b = [
+		x,
+		y,
+		z !== void 0 && Number.isFinite(z) ? z : surfaceBefore(st, x, y)
+	];
+	note(st.b);
+	dab(st.s, st.base, st.a[0], st.a[1], {
+		...st.brush,
+		line: [
+			st.a[0],
+			st.a[1],
+			st.a[2],
+			x,
+			y,
+			st.b[2]
+		]
+	});
+}
+function rampTrace(s, base, brush, pts, z) {
+	const st = rampStart(s, base, brush, pts[0][0], pts[0][1], z[0]);
+	if (pts.length === 2) {
+		rampMove(st, pts[1][0], pts[1][1], z[1]);
+		return;
+	}
+	const h = pts.map(([x, y], k) => k === 0 ? st.a[2] : z[k] ?? surfaceBefore(st, x, y));
+	const path = pts.slice(1).map(([x, y], k) => [
+		pts[k][0],
+		pts[k][1],
+		h[k],
+		x,
+		y,
+		h[k + 1]
+	]);
+	const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+	dab(s, base, pts[0][0], pts[0][1], {
+		...st.brush,
+		path,
+		line: [
+			Math.min(...xs),
+			Math.min(...ys),
+			0,
+			Math.max(...xs),
+			Math.max(...ys),
+			0
+		]
+	});
+}
+var rampPlaced = (st) => st.b !== null;
+function rampInfo(st) {
+	if (!st.b) return null;
+	const length = Math.hypot(st.b[0] - st.a[0], st.b[1] - st.a[1]);
+	return {
+		slope: Math.atan2(Math.abs(st.b[2] - st.a[2]), length) * 180 / Math.PI,
+		length
+	};
+}
+function rampText(st) {
+	const r = rampInfo(st);
+	return r ? `Pente ${decimal(r.slope.toFixed(1))}° sur ${Math.round(r.length)} mm` : null;
+}
+// src/core/sculpterCommande.ts
+var DEFAULT_STRENGTH = {
+	raise: 2,
+	lower: 2,
+	smooth: .5,
+	flatten: .5,
+	talus: 1,
+	noise: 2.5,
+	erase: .5,
+	...TERRAIN_STRENGTH
+};
+var PINCEAUX = {
+	monter: "raise",
+	creuser: "lower",
+	lisser: "smooth",
+	aplanir: "flatten",
+	taluter: "talus",
+	effacer: "erase",
+	rampe: "ramp"
+};
+var MATIERES = {
+	remblayer: "fill",
+	equilibrer: "even",
+	deblayer: "cut"
+};
+var BORNES = {
+	rayon: [2, 150],
+	largeur: [4, 300],
+	forceMm: [.1, 10],
+	forcePct: [1, 100],
+	durete: [0, 90],
+	pente: [10, 60],
+	fondu: [TERRAIN_LIMITS.fade[0] * 100, TERRAIN_LIMITS.fade[1] * 100],
+	points: [2, 200],
+	hauteur: [0, 300]
+};
+var REFUS_APPLI = {
+	ordre: "les commandes sculpter viennent en tête du bloc : elles lisent le terrain affiché, que les commandes d’avant changeraient.",
+	coup: "un coup de pinceau est en cours dans l’appli : renvoyez le bloc quand il est fini.",
+	calcul: "le terrain affiché n’est pas encore à jour (calcul en cours) : renvoyez le bloc dans un instant.",
+	masques: "des masques de sculpture sont réglés : prenez l’outil Sculpter dans l’appli pour que le pinceau les respecte, puis renvoyez le bloc."
+};
+var texteTrait = (t, v) => `trait ${BRUSH_NAMES[t.kind]} (${t.points.length} points)` + (!v ? "" : v.state === "reached" ? " pente atteinte" : v.state === "none" ? " rien de plus raide que la pente" : " pente non atteinte");
+var CLES = {
+	monter: [
+		"rayon",
+		"force",
+		"durete"
+	],
+	creuser: [
+		"rayon",
+		"force",
+		"durete"
+	],
+	lisser: [
+		"rayon",
+		"force",
+		"durete"
+	],
+	aplanir: [
+		"rayon",
+		"force",
+		"durete",
+		"hauteur"
+	],
+	taluter: [
+		"rayon",
+		"pente",
+		"matiere"
+	],
+	effacer: [
+		"rayon",
+		"force",
+		"durete"
+	],
+	rampe: ["largeur", "fondu"]
+};
+var fr = (v) => decimal(String(v));
+function lireSculpter(c, largeurTable, profondeurTable) {
+	const nom = c.pinceau;
+	if (typeof nom !== "string" || !Object.hasOwn(PINCEAUX, nom)) return { raison: `pinceau « ${String(nom)} » inconnu (${Object.keys(PINCEAUX).join(", ")}).` };
+	const n = nom, kind = PINCEAUX[n];
+	for (const k of Object.keys(c)) {
+		if (k === "op" || k === "pinceau" || k === "trace") continue;
+		if (!CLES[n].includes(k)) return { raison: `« ${k} » ne règle pas le pinceau ${n} (${CLES[n].join(", ")}).` };
+	}
+	const num = (k, [lo, hi], unite) => {
+		const v = c[k];
+		if (v === void 0) return void 0;
+		if (typeof v !== "number" || !Number.isFinite(v)) return `« ${k} » doit être un nombre.`;
+		if (v < lo || v > hi) return `${k} ${fr(v)} ${unite} hors bornes (${fr(lo)} à ${fr(hi)} ${unite}).`;
+		return v;
+	};
+	const t = c.trace;
+	if (!Array.isArray(t) || t.length < BORNES.points[0] || t.length > BORNES.points[1]) return { raison: `la trace doit avoir de ${BORNES.points[0]} à ${BORNES.points[1]} points.` };
+	const points = [], z = [];
+	for (let k = 0; k < t.length; k++) {
+		const p = t[k], dim = n === "rampe" ? [2, 3] : [2];
+		if (!Array.isArray(p) || !dim.includes(p.length) || !p.every((v) => typeof v === "number" && Number.isFinite(v))) return { raison: `point ${k + 1} de la trace illisible ([x, y]${n === "rampe" ? " ou [x, y, z]" : ""}, en mm).` };
+		const [x, y] = p;
+		if (x < 0 || y < 0 || x > largeurTable || y > profondeurTable) return { raison: `point ${k + 1} (${fr(x)} ; ${fr(y)}) hors de la table (${fr(largeurTable)} × ${fr(profondeurTable)} mm).` };
+		const h = p.length === 3 ? p[2] : void 0;
+		if (h !== void 0 && (h < BORNES.hauteur[0] || h > BORNES.hauteur[1])) return { raison: `hauteur ${fr(h)} mm du point ${k + 1} hors bornes (${BORNES.hauteur[0]} à ${BORNES.hauteur[1]} mm).` };
+		if (n === "rampe" && k > 0 && Math.hypot(x - points[k - 1][0], y - points[k - 1][1]) < RAMP_MIN) return { raison: `points ${k} et ${k + 1} de la rampe à moins de ${RAMP_MIN} mm : rien ne serait posé.` };
+		points.push([x, y]);
+		z.push(h);
+	}
+	const lus = {};
+	const champs = [
+		[
+			"rayon",
+			BORNES.rayon,
+			"mm"
+		],
+		[
+			"largeur",
+			BORNES.largeur,
+			"mm"
+		],
+		[
+			"durete",
+			BORNES.durete,
+			"%"
+		],
+		[
+			"pente",
+			BORNES.pente,
+			"°"
+		],
+		[
+			"fondu",
+			BORNES.fondu,
+			"%"
+		],
+		[
+			"hauteur",
+			BORNES.hauteur,
+			"mm"
+		],
+		[
+			"force",
+			kind === "raise" || kind === "lower" ? BORNES.forceMm : BORNES.forcePct,
+			kind === "raise" || kind === "lower" ? "mm" : "%"
+		]
+	];
+	for (const [k, b, u] of champs) {
+		const v = num(k, b, u);
+		if (typeof v === "string") return { raison: v };
+		lus[k] = v;
+	}
+	const m = c.matiere;
+	if (m !== void 0 && (typeof m !== "string" || !Object.hasOwn(MATIERES, m))) return { raison: `matière « ${String(m)} » inconnue (${Object.keys(MATIERES).join(", ")}).` };
+	const additive = kind === "raise" || kind === "lower";
+	return { trait: {
+		nom: n,
+		kind,
+		points,
+		z,
+		radius: n === "rampe" ? (lus.largeur ?? 40) / 2 : lus.rayon ?? 20,
+		strength: lus.force === void 0 ? DEFAULT_STRENGTH[kind] : additive ? lus.force : lus.force / 100,
+		hardness: (lus.durete ?? 0) / 100,
+		...lus.hauteur !== void 0 ? { target: lus.hauteur } : {},
+		...lus.pente !== void 0 ? { slope: lus.pente } : {},
+		talus: m ? MATIERES[m] : "even",
+		...n === "rampe" && lus.fondu !== void 0 ? { fade: lus.fondu / 100 } : {}
+	} };
+}
+function jouerTrait(s, t, preparer, smoothStrength = DEFAULT_STRENGTH.smooth) {
+	if (t.kind === "ramp") {
+		const p = preparer(t.points[0][0], t.points[0][1]);
+		rampTrace(s, p.base, p.brush, t.points, t.z);
+		return;
+	}
+	const [x0, y0] = t.points[0], p = preparer(x0, y0);
+	const st = strokeStart(s, p.base, p.brush, DEFAULT_GESTURE, smoothStrength, x0, y0, MOUSE);
+	for (let k = 1; k < t.points.length; k++) strokeMove(st, t.points[k][0], t.points[k][1], MOUSE);
+	strokeEnd(st);
 }
 // src/ui/EstimateSection.tsx
 var num$1 = (v, d = 0) => decimal(v.toFixed(d), getLang());
@@ -183153,224 +183685,6 @@ function boxOfPts(P) {
 		Math.max(...Y)
 	];
 }
-// src/core/terrainBrushes.ts
-var TERRAIN_KINDS = [
-	"ramp",
-	"steps",
-	"ridge",
-	"clay",
-	"scree",
-	"hydro",
-	"fault",
-	"beds",
-	"crag"
-];
-var isTerrainKind = (t) => TERRAIN_KINDS.includes(t);
-var TERRAIN_HINTS = {
-	ramp: "Rampe : appuyer au départ, glisser jusqu’à l’arrivée, relâcher. Pente constante entre les deux points, pris à leur hauteur ; largeur et fondu réglables.",
-	steps: "Paliers : glisser pour tailler le relief en terrasses de hauteur égale, comptées depuis le niveau du point de départ. Chaque dessus tombe sur une couche d’impression.",
-	ridge: "Arête : glisser le long d’une crête pour la pincer et la relever en arête vive. Ctrl tenu : creuse un pli à la place.",
-	clay: "Argile : glisser pour remplir les creux jusqu’au niveau du point de départ, sans toucher à ce qui dépasse. Ctrl tenu : rabote ce qui dépasse. Le disque jaune montre ce niveau, avant et pendant le coup.",
-	scree: "Ébouler (érosion thermique) : glisser sur une pente trop raide ; la matière s’éboule et s’accumule au pied, jusqu’à l’angle de talus réglé. Sur une paroi (plus de 45°), il n’en fait glisser qu’une part : pour un talus net, à pente exacte, Taluter.",
-	hydro: "Raviner (érosion par l’eau) : glisser sur un versant ; la pluie y creuse des ravines qui suivent la pente et dépose en bas.",
-	fault: "Faille : glisser pour fendre la roche d’un sillon en V, irrégulier, à la profondeur réglée sous la surface d’avant le coup. Repasser ne creuse pas plus.",
-	beds: "Bancs : glisser sur une pente pour y graver des strates horizontales de l’épaisseur réglée. Rien ne change sur le plat.",
-	crag: "Roche : glisser pour donner un grain anguleux, à facettes, de la taille réglée, au même relief partout où passe le pinceau. Un nouveau coup en ajoute."
-};
-var TERRAIN_STATUS = {
-	ramp: "Appuyer au départ, glisser jusqu’à l’arrivée : rampe de pente constante entre les deux points",
-	steps: "Glisser pour tailler le relief en terrasses de hauteur égale",
-	ridge: "Glisser le long d’une crête pour la pincer en arête vive (Ctrl : creuser un pli)",
-	clay: "Glisser pour remplir les creux jusqu’au niveau du point de départ (Ctrl : raboter)",
-	scree: "Glisser sur une pente trop raide : elle s’éboule jusqu’à l’angle de talus",
-	hydro: "Glisser sur un versant : la pluie y creuse des ravines dans le sens de la pente",
-	fault: "Glisser pour fendre la roche d’un sillon en V",
-	beds: "Glisser sur une pente pour y graver des strates",
-	crag: "Glisser pour donner un grain de roche à facettes"
-};
-var TERRAIN_TEXTS = {
-	width: "Largeur",
-	widthHint: "Largeur de la rampe, fondu compris. [ et ] au clavier pour réduire ou agrandir.",
-	fade: "Fondu du bord",
-	fadeHint: "Part de la demi-largeur où la rampe rejoint le terrain. 5 % : bords nets (talus raides) ; 100 % : seul l’axe garde la pente exacte.",
-	levels: "Hauteur de palier",
-	levelsHint: "Hauteur d’une terrasse. Elle avance d’une couche d’impression à la fois (réglage de l’estimation), et les paliers partent du niveau du point de départ, ramené à la couche la plus proche : chaque dessus tombe sur une couche.",
-	pinch: "Pincement",
-	pinchHint: "De combien le relief est resserré vers le tracé à chaque touche. 0 % : la brosse ne fait que relever en pointe.",
-	crestHint: "De combien un passage relève l’arête (ou creuse le pli, Ctrl tenu). 0 : pincement seul, sans ajouter de matière.",
-	above: "Au-dessus du départ",
-	aboveHint: "0 : remplit jusqu’au niveau du point de départ. Plus : pose une couche de cette épaisseur au-dessus de ce niveau.",
-	angle: "Angle de talus",
-	angleHint: "Pente la plus raide laissée par l’éboulement. Éboulis de roche : 35° environ ; terre meuble : 25 à 30°.",
-	rampInfoHint: "Pente et longueur au sol de la rampe en cours. Une figurine tient mal au-delà du seuil de jouabilité du mode Jeu.",
-	faultWidth: "Largeur",
-	faultWidthHint: "Ouverture de la faille en haut, à peu près : elle ondule le long du trait. Jamais moins de deux mailles de la grille de sculpture.",
-	depth: "Profondeur",
-	depthHint: "Profondeur du fond de la faille sous la surface d’avant le coup. Une paroi de faille sous 0,8 mm d’épaisseur s’imprime mal : garder la faille loin du bord de la plaine.",
-	thick: "Épaisseur de banc",
-	thickHint: "Hauteur d’une strate. Sous 0,4 mm (deux couches), la strate ne s’imprime plus.",
-	grain: "Taille du grain",
-	grainHint: "Taille d’une facette de roche. Jamais moins de deux mailles de la grille de sculpture."
-};
-var TERRAIN_STRENGTH = {
-	ramp: 1,
-	steps: .6,
-	ridge: 1,
-	clay: .5,
-	scree: .5,
-	hydro: 1,
-	fault: 1,
-	beds: 1,
-	crag: 1
-};
-var L3_OLD = {
-	crag: .6,
-	hydro: .5,
-	thick: 1.2
-};
-var DEFAULT_TERRAIN = {
-	fade: .3,
-	levels: 2,
-	pinch: .5,
-	above: 0,
-	angle: 35,
-	depth: 1.5,
-	thick: 2.5,
-	grain: 6
-};
-var TERRAIN_LIMITS = {
-	fade: [.05, 1],
-	levels: [.2, 10],
-	pinch: [0, 1],
-	above: [0, 10],
-	angle: [15, 60],
-	depth: [.4, 6],
-	thick: [.4, 5],
-	grain: [2, 30]
-};
-function cleanTerrain(j) {
-	const o = j && typeof j === "object" ? j : {};
-	const out = { ...DEFAULT_TERRAIN };
-	for (const k of Object.keys(DEFAULT_TERRAIN)) {
-		const v = o[k], [lo, hi] = TERRAIN_LIMITS[k];
-		if (typeof v === "number" && Number.isFinite(v)) out[k] = Math.min(hi, Math.max(lo, v));
-	}
-	return out;
-}
-function snapLevels(mm, layer) {
-	if (!(layer > 0)) return mm;
-	return Math.round(Math.max(1, Math.round(mm / layer)) * layer * 1e3) / 1e3;
-}
-function terrainParams(kind, o, ref, s, layer) {
-	switch (kind) {
-		case "ramp": return { hardness: 1 - o.fade };
-		case "steps": {
-			const out = { levels: o.levels };
-			if (s) out.from = Float32Array.from(s.data);
-			if (layer !== void 0 && layer > 0 && Number.isFinite(ref)) out.target = Math.round(Math.round(ref / layer) * layer * 1e3) / 1e3;
-			return out;
-		}
-		case "ridge": return { pinch: o.pinch };
-		case "clay": return { target: ref + o.above };
-		case "scree": return { angle: o.angle };
-		case "fault": return {
-			depth: o.depth,
-			prev: null,
-			...s ? { from: Float32Array.from(s.data) } : {}
-		};
-		case "beds": return {
-			thick: o.thick,
-			...s ? { from: Float32Array.from(s.data) } : {}
-		};
-		case "crag": return { grain: o.grain };
-		default: return {};
-	}
-}
-var isRamp = (st) => "orig" in st;
-var RAMP_MIN = 4;
-function surfaceBefore(st, x, y) {
-	const { s, base, orig } = st, n = s.nx;
-	const fx = Math.min(s.nx - 1, Math.max(0, x / s.step)), fy = Math.min(s.ny - 1, Math.max(0, y / s.step));
-	const i = Math.min(s.nx - 2, Math.floor(fx)), j = Math.min(s.ny - 2, Math.floor(fy)), u = fx - i, v = fy - j;
-	const at = (k) => (base ? base[k] : 0) + orig[k];
-	return (at(j * n + i) * (1 - u) + at(j * n + i + 1) * u) * (1 - v) + (at((j + 1) * n + i) * (1 - u) + at((j + 1) * n + i + 1) * u) * v;
-}
-function rampStart(s, base, brush, x, y, z) {
-	const st = {
-		s,
-		base,
-		orig: Float32Array.from(s.data),
-		brush: {
-			...brush,
-			kind: "ramp"
-		},
-		a: [
-			x,
-			y,
-			0
-		],
-		b: null
-	};
-	st.a[2] = z !== void 0 && Number.isFinite(z) ? z : surfaceBefore(st, x, y);
-	return st;
-}
-function rampMove(st, x, y) {
-	const note = (b) => {
-		const r = b && dabBounds(st.s, 0, 0, {
-			...st.brush,
-			line: [
-				st.a[0],
-				st.a[1],
-				st.a[2],
-				b[0],
-				b[1],
-				b[2]
-			]
-		}), d = st.dirty;
-		if (r) st.dirty = d ? [
-			Math.min(d[0], r[0]),
-			Math.max(d[1], r[1]),
-			Math.min(d[2], r[2]),
-			Math.max(d[3], r[3])
-		] : r;
-	};
-	note(st.b);
-	st.s.data.set(st.orig);
-	if (Math.hypot(x - st.a[0], y - st.a[1]) < RAMP_MIN) {
-		st.b = null;
-		return;
-	}
-	st.b = [
-		x,
-		y,
-		surfaceBefore(st, x, y)
-	];
-	note(st.b);
-	dab(st.s, st.base, st.a[0], st.a[1], {
-		...st.brush,
-		line: [
-			st.a[0],
-			st.a[1],
-			st.a[2],
-			x,
-			y,
-			st.b[2]
-		]
-	});
-}
-var rampPlaced = (st) => st.b !== null;
-function rampInfo(st) {
-	if (!st.b) return null;
-	const length = Math.hypot(st.b[0] - st.a[0], st.b[1] - st.a[1]);
-	return {
-		slope: Math.atan2(Math.abs(st.b[2] - st.a[2]), length) * 180 / Math.PI,
-		length
-	};
-}
-function rampText(st) {
-	const r = rampInfo(st);
-	return r ? `Pente ${decimal(r.slope.toFixed(1))}° sur ${Math.round(r.length)} mm` : null;
-}
 // src/ui/TerrainBrushUi.tsx
 var TERRAIN_KEY = "tbg.brosses.v1";
 function loadTerrainOpts() {
@@ -189239,16 +189553,6 @@ var BRUSHES = [
 		hint: "Glisser pour retirer la sculpture et revenir au terrain des éléments"
 	}
 ];
-var DEFAULT_STRENGTH = {
-	raise: 2,
-	lower: 2,
-	smooth: .5,
-	flatten: .5,
-	talus: 1,
-	noise: 2.5,
-	erase: .5,
-	...TERRAIN_STRENGTH
-};
 var DEFAULT_OPTS = {
 	hardness: 0,
 	mask: "all",
@@ -191227,10 +191531,37 @@ function App({ boot }) {
 		return true;
 	};
 	const appliquerBloc = (bloc) => {
-		const r = appliquer({
+		const sc = Array.isArray(bloc) ? sculpterBloc(bloc) : null;
+		const autres = Array.isArray(bloc) && bloc.some((c) => !c || c.op !== "sculpter");
+		let r = sc && !autres ? {
+			ok: true,
+			cfg,
+			elements,
+			refus: [],
+			ecarts: [],
+			ajoutes: [],
+			resume: ""
+		} : appliquer({
 			cfg,
 			elements
-		}, bloc, compo);
+		}, bloc, compo, { sculpter: true });
+		if (sc && "refus" in sc) {
+			const refus = [...sc.refus, ...r.refus].sort((a, b) => a.commande - b.commande);
+			r = {
+				ok: false,
+				cfg,
+				elements,
+				refus,
+				ecarts: [],
+				ajoutes: [],
+				resume: refus.map((x) => `Commande ${x.commande + 1} refusée : ${x.raison}`).join(" ")
+			};
+		}
+		const neuve = r.ok && sc && "sculpt" in sc ? sc.sculpt : null;
+		if (neuve && sc && "resume" in sc) r = {
+			...r,
+			resume: [`Sculpture : ${sc.resume.join(", ")}.`, autres ? r.resume : ""].filter(Boolean).join(" ")
+		};
 		if (r.ok) {
 			pushHistory({
 				elements,
@@ -191239,7 +191570,8 @@ function App({ boot }) {
 				...r.cfg !== cfg ? { cfg } : {}
 			}, null);
 			if (r.cfg !== cfg) setCfg(r.cfg);
-			setElements(r.elements);
+			if (autres) setElements(r.elements);
+			if (neuve) setSculpt({ ...neuve });
 			setEdited(true);
 		}
 		setProjectMsg(r.resume);
@@ -191542,10 +191874,14 @@ function App({ boot }) {
 		etat: () => texteFichier().texte,
 		contexte: () => {
 			const e = selectedId === null ? void 0 : elements.find((x) => x.id === selectedId);
-			return [ligneSelection(e ? {
-				id: e.id,
-				nom: elementName(e)
-			} : null), ...suiviRemplacement.current ? [suiviRemplacement.current] : []];
+			return [
+				ligneSelection(e ? {
+					id: e.id,
+					nom: elementName(e)
+				} : null),
+				...suiviRemplacement.current ? [suiviRemplacement.current] : [],
+				...masquesRegles() ? [ligneMasques(outilSculpture ? masks.share : null)] : []
+			];
 		},
 		remplacer: (a) => {
 			const o = occupe();
@@ -191620,6 +191956,128 @@ function App({ boot }) {
 		platDit.current = true;
 		setProjectMsg(platMessage(e));
 	};
+	const apercuAJour = () => !!built && built.cfg === jobCfg && !composition && built.finish === geomFinish && built.mod === modCons.current && (!paysage || built.elements === elements || built.elements === previewEls);
+	const preparerCoup = (tool, s, x, y, z, r) => {
+		const [nx, ny] = sculptDims(cfg);
+		const bareBase = built && built.base.length === nx * ny ? built.base : null;
+		const seen = tool === "talus" ? bareBase : seenBase(cfg, bareBase, nx, ny);
+		const shown = apercuAJour();
+		const shield = tool !== "talus" && shown && built?.direct && !built.comp ? ShieldView.of({
+			cfg: built.cfg,
+			base: built.direct,
+			nodes: built.base,
+			heights: built.preview.heights,
+			sculpt: built.sculpt
+		}, seen, s) : null;
+		const base = shield ? shield.base : seen;
+		const o = r.opts;
+		const brush = {
+			kind: tool,
+			radius: r.radius,
+			strength: r.strength,
+			hardness: o.hardness,
+			mask: o.mask,
+			autoSmooth: o.autoSmooth,
+			grain: o.grain > 0 ? o.grain : void 0,
+			guard: masks.guard,
+			floor: sculptFloor(cfg, bareBase, nx, ny),
+			shield,
+			walls: sculptWalls(cfg, built?.elements ?? elements)?.zone ?? null
+		};
+		if (tool === "talus") {
+			brush.slope = r.slope;
+			brush.talus = o.talus;
+			brush.report = talusReport(r.slope);
+		}
+		if (tool === "talus" || tool === "scree" || tool === "hydro") {
+			const ids = shieldIds(elements.filter((e) => e.kind === "decor"), nx, ny, sculptStepOf(cfg), built?.direct?.step ?? cfg.step);
+			brush.fixed = ids && Uint8Array.from(ids, (v) => v ? 1 : 0);
+			if (brush.report) brush.report.reserve = ids;
+			if (tool === "talus" && cfg.piece) brush.border = talusBorder(cfg, nx, ny);
+		}
+		const ref = z !== void 0 && Number.isFinite(z) ? z : heightAt(s, base, x, y);
+		if (tool === "flatten") brush.target = ref;
+		Object.assign(brush, terrainParams(tool, r.terrain, ref, s, layerOf(cfg.estimate)));
+		if (o.mask !== "all") brush.maskLevel = ref;
+		return {
+			base,
+			brush,
+			shown
+		};
+	};
+	const masquesRegles = () => masks.settings.slope !== "all" || masks.settings.elements || !!masks.paint;
+	const sculpterBloc = (bloc) => {
+		const rangs = bloc.map((c, i) => c && c.op === "sculpter" ? i : -1).filter((i) => i >= 0);
+		if (!rangs.length) return null;
+		const refus = [];
+		const premierAutre = bloc.findIndex((c) => !c || c.op !== "sculpter");
+		const w = cfg.tilesX * cfg.tileSize, d = cfg.tilesY * cfg.tileSize;
+		const traits = [];
+		for (const i of rangs) {
+			if (premierAutre >= 0 && premierAutre < i) {
+				refus.push({
+					commande: i,
+					raison: REFUS_APPLI.ordre
+				});
+				continue;
+			}
+			const l = lireSculpter(bloc[i], w, d);
+			if ("raison" in l) refus.push({
+				commande: i,
+				raison: l.raison
+			});
+			else traits.push({
+				i,
+				t: l.trait
+			});
+		}
+		if (!refus.length && stroke.current) refus.push({
+			commande: rangs[0],
+			raison: REFUS_APPLI.coup
+		});
+		if (!refus.length && !(apercuAJour() && built?.sculpt === sculpt)) refus.push({
+			commande: rangs[0],
+			raison: REFUS_APPLI.calcul
+		});
+		if (!refus.length && masquesRegles() && !outilSculpture) refus.push({
+			commande: rangs[0],
+			raison: REFUS_APPLI.masques
+		});
+		if (refus.length) return { refus };
+		const s = fitSculpt(sculpt, cfg), resume = [];
+		for (const { t } of traits) {
+			const opts = {
+				...DEFAULT_OPTS,
+				hardness: t.hardness,
+				talus: t.talus
+			};
+			const terrain = {
+				...DEFAULT_TERRAIN,
+				...t.fade !== void 0 ? { fade: t.fade } : {}
+			};
+			let rep = null;
+			jouerTrait(s, t, (x, y) => {
+				const p = preparerCoup(t.kind, s, x, y, void 0, {
+					radius: t.radius,
+					strength: t.strength,
+					opts,
+					slope: t.slope ?? talusSlope,
+					terrain
+				});
+				if (t.target !== void 0) p.brush.target = t.target;
+				rep = p.brush.report;
+				return {
+					brush: p.brush,
+					base: p.base
+				};
+			});
+			resume.push(texteTrait(t, rep ? talusVerdict(rep) : null));
+		}
+		return {
+			sculpt: s,
+			resume
+		};
+	};
 	const onStroke = (phaseIn, x, y, z, input = MOUSE) => {
 		if (phaseIn === "start") document.documentElement.classList.add("en-geste");
 		else if (phaseIn !== "move") document.documentElement.classList.remove("en-geste");
@@ -191669,50 +192127,17 @@ function App({ boot }) {
 		if (phase === "start") {
 			if (!isBrush(tool)) return;
 			const s = fitSculpt(sculpt, cfg);
-			const [nx, ny] = sculptDims(cfg);
-			const bareBase = built && built.base.length === nx * ny ? built.base : null;
-			const seen = tool === "talus" ? bareBase : seenBase(cfg, bareBase, nx, ny);
-			const shown = !!built && built.cfg === jobCfg && !composition && built.finish === geomFinish && built.mod === modCons.current && (!paysage || built.elements === elements || built.elements === previewEls);
-			const shield = tool !== "talus" && shown && built?.direct && !built.comp ? ShieldView.of({
-				cfg: built.cfg,
-				base: built.direct,
-				nodes: built.base,
-				heights: built.preview.heights,
-				sculpt: built.sculpt
-			}, seen, s) : null;
-			const base = shield ? shield.base : seen;
-			const brush = {
-				kind: tool,
+			const { base, brush, shown } = preparerCoup(tool, s, x, y, z, {
 				radius: brushRadius,
 				strength: strength[tool],
-				hardness: brushOpts.hardness,
-				mask: brushOpts.mask,
-				autoSmooth: brushOpts.autoSmooth,
-				grain: brushOpts.grain > 0 ? brushOpts.grain : void 0,
-				guard: masks.guard,
-				floor: sculptFloor(cfg, bareBase, nx, ny),
-				shield,
-				walls: sculptWalls(cfg, built?.elements ?? elements)?.zone ?? null
-			};
-			if (tool === "talus") {
-				brush.slope = talusSlope;
-				brush.talus = brushOpts.talus;
-				brush.report = talusReport(talusSlope);
-			}
-			if (tool === "talus" || tool === "scree" || tool === "hydro") {
-				const ids = shieldIds(elements.filter((e) => e.kind === "decor"), nx, ny, sculptStepOf(cfg), built?.direct?.step ?? cfg.step);
-				brush.fixed = ids && Uint8Array.from(ids, (v) => v ? 1 : 0);
-				if (brush.report) brush.report.reserve = ids;
-				if (tool === "talus" && cfg.piece) brush.border = talusBorder(cfg, nx, ny);
-			}
-			const ref = z !== void 0 && Number.isFinite(z) ? z : heightAt(s, base, x, y);
-			if (tool === "flatten") brush.target = ref;
-			Object.assign(brush, terrainParams(tool, terrainOpts, ref, s, layerOf(cfg.estimate)));
-			if (brushOpts.mask !== "all") brush.maskLevel = ref;
+				opts: brushOpts,
+				slope: talusSlope,
+				terrain: terrainOpts
+			});
 			const pe = tool === "ramp" && passageArme.current !== null ? elements.find((e) => e.id === passageArme.current) : void 0;
 			const pa = pe && pe.kind === "walledTerrace" ? passageOf(pe) : null;
 			passageCoup.current = pa;
-			if (pa) brush.guard = mulWeights(brush.guard ?? null, passageGuard(pe, nx, ny, sculptStepOf(cfg)));
+			if (pa) brush.guard = mulWeights(brush.guard ?? null, passageGuard(pe, s.nx, s.ny, sculptStepOf(cfg)));
 			const st = pa ? rampStart(s, base, brush, pa.start[0], pa.start[1], heightAt(s, base, pa.start[0], pa.start[1])) : tool === "ramp" ? rampStart(s, base, brush, x, y, z) : strokeStart(s, base, brush, gesture, strength.smooth, x, y, input);
 			if (pa && isRamp(st)) {
 				const [bx, by] = passageArrival(cfg, pa.start, x, y);
