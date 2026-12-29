@@ -437,7 +437,7 @@
 		for (let i = 0, j = P.length - 1; i < P.length; j = i++) a += P[j][0] * P[i][1] - P[i][0] * P[j][1];
 		return a / 2;
 	}
-	var KEEP$1 = .01;
+	var KEEP = .01;
 	function roundCorners(P, r) {
 		const n = P.length, out = [], radius = new Array(n).fill(0), tangent = new Array(n).fill(0);
 		if (!(r > 0) || n < 3) return {
@@ -465,7 +465,7 @@
 			}
 			const half = sin / (1 + dot);
 			const t = Math.min(r / half, la / 2, lc / 2), re = t * half;
-			if (re * (1 / Math.sqrt((1 - dot) / 2) - 1) < KEEP$1) {
+			if (re * (1 / Math.sqrt((1 - dot) / 2) - 1) < KEEP) {
 				push(b[0], b[1]);
 				continue;
 			}
@@ -8732,11 +8732,7 @@
 		}
 		return true;
 	}
-	var SIGMA = .75;
-	var LINE$1 = 2;
-	var EDGE$1 = 2;
-	var KEEP = [.8, 1.6];
-	var STEEP$1 = [.15, .35];
+	// src/core/talusLisse.ts
 	var HARD = /* @__PURE__ */ new Set([
 		SURFACE.eau,
 		SURFACE.roche,
@@ -8755,100 +8751,6 @@
 		const { zone, photo } = t;
 		for (let q = 0; q < zone.length; q++) if (photo[q] === photo[q] && hf.data[q] !== photo[q]) zone[q] = 3;
 		return { zone };
-	}
-	var ramp$1 = (a, b, v) => {
-		const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
-		return t * t * (3 - 2 * t);
-	};
-	function lisserTalus(hf, s, tz) {
-		if (!s || !tz || tz.zone.length !== hf.data.length || hf.step >= s.step) return;
-		const { nx, ny, step, data } = hf, zone = tz.zone;
-		let i0 = nx, i1 = -1, j0 = ny, j1 = -1;
-		for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (zone[j * nx + i] === 2) {
-			if (i < i0) i0 = i;
-			if (i > i1) i1 = i;
-			if (j < j0) j0 = j;
-			if (j > j1) j1 = j;
-		}
-		if (i1 < 0) return;
-		const m = Math.ceil(3.5 * s.step / step), sig = SIGMA * s.step, r = Math.ceil(3 * sig / step);
-		i0 = Math.max(0, i0 - m);
-		i1 = Math.min(nx - 1, i1 + m);
-		j0 = Math.max(0, j0 - m);
-		j1 = Math.min(ny - 1, j1 + m);
-		const w = i1 - i0 + 1, h = j1 - j0 + 1, line = new Float32Array(w * h), stop = new Float32Array(w * h);
-		const st = s.step, n = s.nx, d = s.data;
-		for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) {
-			const c = b * w + a, i = i0 + a, j = j0 + b, z = zone[j * nx + i];
-			line[c] = z === 2 ? 0 : 1e6;
-			const u = Math.min(s.nx - 2, Math.floor(i * step / st)), k = Math.min(s.ny - 2, Math.floor(j * step / st)) * n + u;
-			stop[c] = z === 3 || !(d[k] || d[k + 1] || d[k + n] || d[k + n + 1]) ? 0 : 1e6;
-		}
-		spread(line, w, h, step);
-		spread(stop, w, h, step);
-		const slope = (i, j) => {
-			const a = Math.max(0, i - 2), b = Math.min(s.nx - 1, i + 2), e = Math.max(0, j - 2), f = Math.min(s.ny - 1, j + 2);
-			return Math.hypot((d[j * n + b] - d[j * n + a]) / ((b - a) * st), (d[f * n + i] - d[e * n + i]) / ((f - e) * st));
-		};
-		const pente = (x, y) => {
-			const i = Math.min(s.nx - 2, Math.floor(x / st)), j = Math.min(s.ny - 2, Math.floor(y / st)), u = x / st - i, v = y / st - j;
-			return (slope(i, j) * (1 - u) + slope(i + 1, j) * u) * (1 - v) + (slope(i, j + 1) * (1 - u) + slope(i + 1, j + 1) * u) * v;
-		};
-		const g = Array.from({ length: 2 * r + 1 }, (_, k) => Math.exp(-(((k - r) * step) ** 2) / (2 * sig * sig)));
-		const sx = new Float64Array(w * h), nxw = new Float64Array(w * h);
-		for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) {
-			let v = 0, p = 0;
-			for (let k = -r; k <= r; k++) {
-				const i = i0 + a + k, q = (j0 + b) * nx + i;
-				if (i < 0 || i >= nx || zone[q] === 3) continue;
-				v += g[k + r] * data[q];
-				p += g[k + r];
-			}
-			sx[b * w + a] = v;
-			nxw[b * w + a] = p;
-		}
-		const out = new Float32Array(w * h);
-		for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) {
-			const c = b * w + a, z = data[(j0 + b) * nx + i0 + a];
-			out[c] = z;
-			const edge = ramp$1(0, EDGE$1, stop[c]);
-			if (edge <= 0) continue;
-			const ligne = 1 - ramp$1(LINE$1 * st, 3.5 * st, line[c]);
-			const raide = ligne > 0 || zone[(j0 + b) * nx + i0 + a] ? ramp$1(STEEP$1[0], STEEP$1[1], pente((i0 + a) * step, (j0 + b) * step)) : 0;
-			if (ligne <= 0 && raide <= 0) continue;
-			let v = 0, p = 0;
-			for (let k = -r; k <= r; k++) {
-				const e = b + k;
-				if (e >= 0 && e < h) {
-					v += g[k + r] * sx[e * w + a];
-					p += g[k + r] * nxw[e * w + a];
-				}
-			}
-			const gap = v / p - z;
-			out[c] = z + gap * edge * Math.max(raide, ligne * (1 - ramp$1(KEEP[0], KEEP[1], Math.abs(gap))));
-		}
-		for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) data[(j0 + b) * nx + i0 + a] = out[b * w + a];
-	}
-	function spread(D, w, h, step) {
-		const e = step, x = step * Math.SQRT2;
-		for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) {
-			const c = b * w + a;
-			if (a > 0) D[c] = Math.min(D[c], D[c - 1] + e);
-			if (b > 0) {
-				D[c] = Math.min(D[c], D[c - w] + e);
-				if (a > 0) D[c] = Math.min(D[c], D[c - w - 1] + x);
-				if (a + 1 < w) D[c] = Math.min(D[c], D[c - w + 1] + x);
-			}
-		}
-		for (let b = h - 1; b >= 0; b--) for (let a = w - 1; a >= 0; a--) {
-			const c = b * w + a;
-			if (a + 1 < w) D[c] = Math.min(D[c], D[c + 1] + e);
-			if (b + 1 < h) {
-				D[c] = Math.min(D[c], D[c + w] + e);
-				if (a + 1 < w) D[c] = Math.min(D[c], D[c + w + 1] + x);
-				if (a > 0) D[c] = Math.min(D[c], D[c + w - 1] + x);
-			}
-		}
 	}
 	// src/core/operators/path.ts
 	var PATH_RAMP = Math.tan(6 * Math.PI / 180);
@@ -9390,7 +9292,8 @@
 				note?.(q);
 			}
 			const kind = Math.abs(edgeD[q] - half) < step || mask[b * W + a] === 1 && soft[b * W + a] < 1 ? 2 : mask[b * W + a] === 1 ? 1 : 0;
-			if (kind && (trace.zone[q] === 3 || kind > trace.zone[q])) trace.zone[q] = kind;
+			if (kind && (trace.zone[q] === 3 || trace.zone[q] === 4 || kind > trace.zone[q])) trace.zone[q] = kind;
+			else if (!kind && dd < half && (ruts <= 0 || rs >= 1.4) && (trace.zone[q] === 0 || trace.zone[q] === 3)) trace.zone[q] = 4;
 		}
 		const m = Math.ceil(12 / step);
 		for (let j = Math.max(0, J0 - m); j <= Math.min(ny - 1, J1 + m); j++) for (let q = j * nx + Math.max(0, I0 - m); q <= j * nx + Math.min(nx - 1, I1 + m); q++) photoTalus(trace, q, data[q], surf[q]);
@@ -11727,7 +11630,7 @@
 	var COIN = 20 * Math.PI / 180;
 	var CASE$2 = 8;
 	var LISIERE = .4;
-	var LOIN$1 = 1e3;
+	var LOIN$3 = 1e3;
 	var ss$1 = (a, b, x) => {
 		const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
 		return t * t * (3 - 2 * t);
@@ -11900,7 +11803,7 @@
 		const { mini, maxi, joint: J, bras } = PIERRE$1;
 		return traceBordure(b).chaines.map((C, c) => {
 			const out = [], lit = (s) => coupe(...C.au(Math.min(C.l, Math.max(0, s)))), brasDe = (coin) => bras[0] + (bras[1] - bras[0]) * hasard$1(coin, 3, b.graine);
-			if (C.l < .5) return C.a >= 0 || C.b >= 0 ? [-1e3, C.l + LOIN$1] : [];
+			if (C.l < .5) return C.a >= 0 || C.b >= 0 ? [-1e3, C.l + LOIN$3] : [];
 			const N = Math.max(1, Math.ceil(C.l / .5)), en = (k) => k * C.l / N;
 			const net = (a, z) => {
 				const va = lit(a);
@@ -11951,7 +11854,7 @@
 						if (coinZ) gz = cale(gz);
 						reste = 0;
 					}
-					if (coinA) out.push(-1e3, coinZ && !gz ? C.l + LOIN$1 : a + ga);
+					if (coinA) out.push(-1e3, coinZ && !gz ? C.l + LOIN$3 : a + ga);
 					if (n) {
 						const total = (coinZ ? z - gz - J : z) - (coinA ? a + ga + J : a) - (n - 1) * J, L = longueurs(n, total, () => hasard$1(tir++, c + 7, b.graine));
 						let s = coinA ? a + ga + J : a;
@@ -11960,7 +11863,7 @@
 							s += l + J;
 						}
 					}
-					if (coinZ && gz) out.push(z - gz, C.l + LOIN$1);
+					if (coinZ && gz) out.push(z - gz, C.l + LOIN$3);
 				}
 				if (bute) out.push(fin, fin);
 			}
@@ -12701,7 +12604,7 @@
 	// src/core/operators/traces.ts
 	var PAS$1 = 1.5;
 	var FERME = 3;
-	var BORD$1 = 4;
+	var BORD$2 = 4;
 	var SORTIE = 12;
 	var typeTrace = (e) => TYPES_TRACE[Math.round(e.genre)] ?? "charrette";
 	var cote = (e, k) => optional(e[k], TRACE_COTES[typeTrace(e)][k], TRACE_BOUNDS[k][0], TRACE_BOUNDS[k][1]);
@@ -12723,7 +12626,7 @@
 		if (table && !boucle(e.ctrl)) {
 			const sort = ([x, y], [a, b]) => {
 				const l = Math.hypot(x - a, y - b);
-				if (!l || Math.min(x, y, table[0] - x, table[1] - y) > BORD$1) return null;
+				if (!l || Math.min(x, y, table[0] - x, table[1] - y) > BORD$2) return null;
 				return [x + (x - a) / l * SORTIE, y + (y - b) / l * SORTIE];
 			};
 			const n = P.length, k = Math.min(2, n - 1), d = sort(P[0], P[k]), f = sort(P[n - 1], P[n - 1 - k]);
@@ -13105,7 +13008,7 @@
 			} } : {}
 		};
 	}
-	var borne$1 = (v, [lo, hi]) => Math.min(hi, Math.max(lo, v));
+	var borne$2 = (v, [lo, hi]) => Math.min(hi, Math.max(lo, v));
 	function lireTraces(o, len) {
 		const traces = [];
 		for (const t of o.traces) {
@@ -13120,10 +13023,10 @@
 			traces.push({
 				type: t.type,
 				ligne: t.ligne,
-				voie: borne$1(t.voie, TRACE_BOUNDS.voie),
-				largeur: borne$1(t.largeur, TRACE_BOUNDS.largeur),
-				profondeur: borne$1(t.profondeur, TRACE_BOUNDS.profondeur),
-				usure: borne$1(t.usure, TRACE_BOUNDS.usure),
+				voie: borne$2(t.voie, TRACE_BOUNDS.voie),
+				largeur: borne$2(t.largeur, TRACE_BOUNDS.largeur),
+				profondeur: borne$2(t.profondeur, TRACE_BOUNDS.profondeur),
+				usure: borne$2(t.usure, TRACE_BOUNDS.usure),
 				graine: t.graine
 			});
 		}
@@ -13176,8 +13079,8 @@
 				if (s.trace !== void 0 && (!Array.isArray(s.trace) || s.trace.length < 4 || s.trace.length % 2 || !s.trace.every(fini))) return null;
 				sols.push({
 					motif: s.motif,
-					echelle: borne$1(s.echelle, SOL_BOUNDS.echelle),
-					profondeur: borne$1(s.profondeur, SOL_BOUNDS.profondeur),
+					echelle: borne$2(s.echelle, SOL_BOUNDS.echelle),
+					profondeur: borne$2(s.profondeur, SOL_BOUNDS.profondeur),
 					x: s.x,
 					y: s.y,
 					angle: s.angle,
@@ -16703,7 +16606,7 @@
 		};
 	}
 	var labelBoxes = (cfg, input) => labelLayout(cfg, input).boxes;
-	var PART$1 = {
+	var PART$2 = {
 		logo: ["logo", "logo"],
 		revision: ["révision", "revision"],
 		fleche: ["flèche", "arrow"],
@@ -16712,7 +16615,7 @@
 	function labelDropText(l, en) {
 		if (!l.dropped.length) return null;
 		if (l.dropped.includes("nom")) return en ? "nothing engraved underneath: not enough room for the name (or the floor is too thin)" : "rien n’est gravé dessous : pas assez de place pour le nom (ou plancher trop mince)";
-		const w = l.dropped.map((p) => PART$1[p][en ? 1 : 0]);
+		const w = l.dropped.map((p) => PART$2[p][en ? 1 : 0]);
 		const list = w.length === 1 ? w[0] : `${w.slice(0, -1).join(", ")}${en ? " and " : " et "}${w[w.length - 1]}`;
 		if (en) return `${list} not engraved: not enough room under the tile`;
 		return `${list} non gravé${w.length === 1 && l.dropped[0] !== "logo" ? "e" : ""}${w.length > 1 ? "s" : ""} : pas assez de place sous la dalle`;
@@ -17749,7 +17652,7 @@
 			return N[q] = w;
 		};
 		const f = (x, y) => {
-			const a = borne(x / s, [0, hf.nx - 1.001]), b = borne(y / s, [0, hf.ny - 1.001]), i = Math.floor(a), j = Math.floor(b), p = a - i, q = b - j;
+			const a = borne$1(x / s, [0, hf.nx - 1.001]), b = borne$1(y / s, [0, hf.ny - 1.001]), i = Math.floor(a), j = Math.floor(b), p = a - i, q = b - j;
 			return (noeud(i, j) * (1 - p) + noeud(i + 1, j) * p) * (1 - q) + (noeud(i, j + 1) * (1 - p) + noeud(i + 1, j + 1) * p) * q;
 		};
 		memoPoids.set(hf.data, {
@@ -17758,7 +17661,7 @@
 		});
 		return f;
 	}
-	var borne = (v, [a, b]) => Math.min(b, Math.max(a, v));
+	var borne$1 = (v, [a, b]) => Math.min(b, Math.max(a, v));
 	function calerRoche(hf, surface, e, portee = 15) {
 		if (!surface) return null;
 		const s = hf.step, raide = faceRaide(hf, surface);
@@ -17774,7 +17677,7 @@
 			}
 		}
 		if (bi < 0) return null;
-		const L = borne(e.largeur, ROCHE_REELLE_BOUNDS.largeur), A = Math.ceil(Math.max(3, L / 6) / s);
+		const L = borne$1(e.largeur, ROCHE_REELLE_BOUNDS.largeur), A = Math.ceil(Math.max(3, L / 6) / s);
 		let gx = 0, gy = 0;
 		for (let j = bj - A; j <= bj + A; j++) for (let i = bi - A; i <= bi + A; i++) {
 			if ((i - bi) ** 2 + (j - bj) ** 2 > A * A || !raide(i, j)) continue;
@@ -17785,7 +17688,7 @@
 		if (Math.hypot(gx, gy) < 1e-6) return null;
 		const dir = Math.atan2(-gy, -gx), ex = Math.cos(dir), ey = Math.sin(dir);
 		const h = (w) => {
-			const x = borne((bi * s + w * ex) / s, [0, hf.nx - 1.001]), y = borne((bj * s + w * ey) / s, [0, hf.ny - 1.001]), i = Math.floor(x), j = Math.floor(y), p = x - i, q = y - j;
+			const x = borne$1((bi * s + w * ex) / s, [0, hf.nx - 1.001]), y = borne$1((bj * s + w * ey) / s, [0, hf.ny - 1.001]), i = Math.floor(x), j = Math.floor(y), p = x - i, q = y - j;
 			return (hf.get(i, j) * (1 - p) + hf.get(i + 1, j) * p) * (1 - q) + (hf.get(i, j + 1) * (1 - p) + hf.get(i + 1, j + 1) * p) * q;
 		};
 		const mur = (w) => {
@@ -17797,7 +17700,7 @@
 			while (Math.abs(w) < 60 && !mur(w + sens * pas) && (h(w) - h(w + sens * pas)) * sens >= pied * pas) w += sens * pas;
 			return w;
 		};
-		const haut = longe(-1), bas = longe(1), z = borne(e.z, [h(bas), h(haut)]);
+		const haut = longe(-1), bas = longe(1), z = borne$1(e.z, [h(bas), h(haut)]);
 		let w = haut;
 		while (w < bas && h(w) > z) w += pas;
 		const u = -(e.x - bi * s) * ey + (e.y - bj * s) * ex;
@@ -17808,8 +17711,8 @@
 			z,
 			dir,
 			largeur: L,
-			profondeur: borne(e.profondeur, ROCHE_REELLE_BOUNDS.profondeur),
-			inclinaison: borne(e.inclinaison, ROCHE_REELLE_BOUNDS.inclinaison),
+			profondeur: borne$1(e.profondeur, ROCHE_REELLE_BOUNDS.profondeur),
+			inclinaison: borne$1(e.inclinaison, ROCHE_REELLE_BOUNDS.inclinaison),
 			miroir: e.miroir
 		};
 	}
@@ -17925,7 +17828,7 @@
 		},
 		drag: (e, _key, x, y) => ({
 			...e,
-			largeur: borne(2 * Math.abs(repere(e, x, y)[0]), ROCHE_REELLE_BOUNDS.largeur)
+			largeur: borne$1(2 * Math.abs(repere(e, x, y)[0]), ROCHE_REELLE_BOUNDS.largeur)
 		}),
 		outline: (e) => ({
 			closed: true,
@@ -18450,7 +18353,7 @@
 	}
 	var PAR_MM = 14;
 	var ARRONDI = .12;
-	var FONDU$1 = .45;
+	var FONDU$2 = .45;
 	var LIM = 2.2;
 	function lire(v, u, w) {
 		const P = 334, pli = (x) => {
@@ -18465,7 +18368,7 @@
 		let I = Array.from(m.indices);
 		const part = (x, y, z) => {
 			const v = (x - ox) * nx + (y - oy) * ny, u = (x - ox) * ny - (y - oy) * nx;
-			return Math.max(0, Math.min(1, Math.max((f.cote ? f.cote * v : Math.abs(v)) - f.v0, Math.abs(u) - f.u0, z - f.h0) / FONDU$1));
+			return Math.max(0, Math.min(1, Math.max((f.cote ? f.cote * v : Math.abs(v)) - f.v0, Math.abs(u) - f.u0, z - f.h0) / FONDU$2));
 		};
 		const p2 = pas * pas;
 		const L = (a, b) => (P[a * 3] - P[b * 3]) ** 2 + (P[a * 3 + 1] - P[b * 3 + 1]) ** 2 + (P[a * 3 + 2] - P[b * 3 + 2]) ** 2;
@@ -28725,7 +28628,7 @@
 		const [x0, x1, y0, y1] = t.box;
 		forBox(ctx.hf, x0 - m, x1 + m, y0 - m, y1 + m, (q, x, y) => {
 			const f = frameOf$2(t, x, y);
-			const { h, cw, back, H, Lw } = off && f.s > e.reach ? dims(Math.max(.05, e.height + fondu(t, off, x, y, f.d, FONDU * (f.s - e.reach)))) : dAt(f.a);
+			const { h, cw, back, H, Lw } = off && f.s > e.reach ? dims(Math.max(.05, e.height + fondu(t, off, x, y, f.d, FONDU$1 * (f.s - e.reach)))) : dAt(f.a);
 			if (f.over >= back) return;
 			const s = f.s + e.rough * n.fbm(f.a / 14, .5, 2);
 			if (s <= -cw - Lw || f.s >= e.reach + back) return;
@@ -28747,7 +28650,7 @@
 		});
 		if (d0.H > 0 && e.blocks > 0) ctx.stones += dropBlocks(ctx, e, t, dAt);
 	}
-	var FONDU = .5;
+	var FONDU$1 = .5;
 	function fondu(t, off, x, y, dmin, W) {
 		if (!(W > 0)) return off(frameOf$2(t, x, y).a);
 		const P = t.pts, lim = dmin + W, G = paquets(t);
@@ -30288,7 +30191,7 @@
 	}
 	// src/core/operators/relief.ts
 	var BAND$1 = 12;
-	var relief$1 = {
+	var relief$2 = {
 		kind: "relief",
 		label: "Relief continu",
 		version: 1,
@@ -32987,7 +32890,7 @@
 		path,
 		stream,
 		stones,
-		relief$1,
+		relief$2,
 		plateau$1,
 		cliff,
 		valley,
@@ -34776,7 +34679,7 @@
 		.65,
 		.58
 	];
-	var PART = .25;
+	var PART$1 = .25;
 	var COUDE = Math.sin(2 * Math.PI / 180);
 	var connues = /* @__PURE__ */ new Map();
 	function pierresDe(nom, { px, n }) {
@@ -35116,7 +35019,7 @@
 			6,
 			7
 		].map((q) => [r * ech * Math.cos(q * Math.PI / 4), r * ech * Math.sin(q * Math.PI / 4)]) : [[0, 0]]);
-		for (const v of tous.filter((o) => o.touche && o.chez >= PART * o.tout).sort((a, b) => b.chez / b.tout - a.chez / a.tout || b.tout - a.tout)) {
+		for (const v of tous.filter((o) => o.touche && o.chez >= PART$1 * o.tout).sort((a, b) => b.chez / b.tout - a.chez / a.tout || b.tout - a.tout)) {
 			const P = placer(v);
 			pose: for (const e of ECHELLES) for (const [dx, dy] of pousse) {
 				const Q = {
@@ -35328,7 +35231,7 @@
 	];
 	var AVANT_PAS = .25;
 	var AVANT_TOL = .1;
-	var BORD = 1;
+	var BORD$1 = 1;
 	var PENTE = [40, 50].map((d) => Math.tan(d * Math.PI / 180));
 	var cartes = /* @__PURE__ */ new Map();
 	function carteSol(nom) {
@@ -35456,13 +35359,13 @@
 			(j0 + c) * s
 		]) : null;
 		if (!touche && !traces && !pierres) return null;
-		const R = Math.ceil(BORD / s), poids = new Float32Array(n1 * n1);
+		const R = Math.ceil(BORD$1 / s), poids = new Float32Array(n1 * n1);
 		for (let j = 0; j < n1; j++) for (let i = 0; i < n1; i++) {
 			const a = i0 + i, b = j0 + j;
 			if (!M[b * hf.nx + a]) continue;
-			let d = BORD;
+			let d = BORD$1;
 			for (let y = Math.max(0, b - R); y <= Math.min(hf.ny - 1, b + R); y++) for (let x = Math.max(0, a - R); x <= Math.min(hf.nx - 1, a + R); x++) if (!M[y * hf.nx + x]) d = Math.min(d, Math.hypot(x - a, y - b) * s);
-			poids[j * n1 + i] = d / BORD;
+			poids[j * n1 + i] = d / BORD$1;
 		}
 		const passe = traces && poidsTraces(hf, i0, j0, n1, t.traces.interdit);
 		let creuse = touche;
@@ -35524,15 +35427,15 @@
 	}
 	function poidsTraces(hf, i0, j0, n1, interdit) {
 		if (interdit && interdit.length !== hf.nx * hf.ny) throw new Error("masque des traces : taille incohérente");
-		const s = hf.step, R = Math.ceil(BORD / s), out = new Float32Array(n1 * n1), z = (i, j) => hf.data[j * hf.nx + i];
+		const s = hf.step, R = Math.ceil(BORD$1 / s), out = new Float32Array(n1 * n1), z = (i, j) => hf.data[j * hf.nx + i];
 		for (let j = 0; j < n1; j++) for (let i = 0; i < n1; i++) {
 			const a = i0 + i, b = j0 + j, a0 = Math.max(0, a - 1), a1 = Math.min(hf.nx - 1, a + 1), b0 = Math.max(0, b - 1), b1 = Math.min(hf.ny - 1, b + 1);
 			const p = Math.hypot((z(a1, b) - z(a0, b)) / ((a1 - a0) * s), (z(a, b1) - z(a, b0)) / ((b1 - b0) * s));
-			let d = BORD;
+			let d = BORD$1;
 			if (interdit) {
 				for (let y = Math.max(0, b - R); y <= Math.min(hf.ny - 1, b + R); y++) for (let x = Math.max(0, a - R); x <= Math.min(hf.nx - 1, a + R); x++) if (interdit[y * hf.nx + x]) d = Math.min(d, Math.hypot(x - a, y - b) * s);
 			}
-			out[j * n1 + i] = d / BORD * Math.min(1, Math.max(0, (PENTE[1] - p) / (PENTE[1] - PENTE[0])));
+			out[j * n1 + i] = d / BORD$1 * Math.min(1, Math.max(0, (PENTE[1] - p) / (PENTE[1] - PENTE[0])));
 		}
 		return out;
 	}
@@ -39621,6 +39524,529 @@
 		warnings.push(`Empreinte de la pièce illisible : cercle de ${DEFAULT_FOOTPRINT.w} mm.`);
 		return { ...DEFAULT_FOOTPRINT };
 	}
+	// src/core/sculptDents.ts
+	var DIR = 16;
+	var PRES = 4;
+	var LOIN$2 = 8;
+	var RANG$1 = [.06, .25];
+	var LIGNE = [1.7, 2.5];
+	var PART = [.08, .3];
+	var ALTERNE$1 = [.04, .15];
+	var LENT = .07;
+	var FORT = [.6, 1];
+	var GAIN = [.85, 1.05];
+	var ramp$2 = (a, b, v) => {
+		const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+		return t * t * (3 - 2 * t);
+	};
+	var AXES = Array.from({ length: DIR }, (_, a) => [Math.cos(a * Math.PI / DIR), Math.sin(a * Math.PI / DIR)]);
+	function flou(src, dur, n, m) {
+		const out = new Float64Array(n * m), un = (a, to, pas) => {
+			for (let k = 0; k < to.length; k++) {
+				const c = pas === 1 ? k % n : Math.floor(k / n), fin = pas === 1 ? n - 1 : m - 1;
+				to[k] = c > 0 && c < fin && !dur[k] && !dur[k - pas] && !dur[k + pas] ? (a[k - pas] + 2 * a[k] + a[k + pas]) / 4 : a[k];
+			}
+		};
+		const t = new Float64Array(n * m);
+		un(src, t, 1);
+		un(t, out, n);
+		return out;
+	}
+	var relief$1 = (src, dur, n, m) => {
+		const f = flou(flou(src, dur, n, m), dur, n, m);
+		for (let k = 0; k < f.length; k++) f[k] = src[k] - f[k];
+		return f;
+	};
+	function dents(H, d, dur, n, m) {
+		const r = relief$1(H, dur, n, m), rd = relief$1(d, dur, n, m), K = n * m;
+		const e = new Float64Array(K), ed = new Float64Array(K);
+		for (let k = 0; k < K; k++) if (!dur[k]) {
+			e[k] = r[k] * r[k];
+			ed[k] = rd[k] * rd[k];
+		}
+		const E = flou(e, dur, n, m), ED = flou(ed, dur, n, m);
+		const haut = (i, j) => {
+			let v = 0;
+			for (let y = Math.max(0, j - 1); y <= Math.min(m - 1, j + 1); y++) for (let x = Math.max(0, i - 1); x <= Math.min(n - 1, i + 1); x++) v = Math.max(v, Math.abs(rd[y * n + x]));
+			return v;
+		};
+		let out = null;
+		for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+			const k = j * n + i;
+			if (dur[k] || E[k] < 1e-4 || ED[k] < PART[0] * E[k]) continue;
+			const lire = (f, x, y) => {
+				if (x < 0 || y < 0 || x > n - 1 || y > m - 1) return NaN;
+				const a = Math.min(n - 2, Math.floor(x)), b = Math.min(m - 2, Math.floor(y)), u = x - a, v = y - b, q = b * n + a;
+				if (dur[q] || dur[q + 1] || dur[q + n] || dur[q + n + 1]) return NaN;
+				return (f[q] * (1 - u) + f[q + 1] * u) * (1 - v) + (f[q + n] * (1 - u) + f[q + n + 1] * u) * v;
+			};
+			let max = 0, som = 0, axe = -1;
+			for (let a = 0; a < DIR; a++) {
+				let s = 0, c = 0;
+				for (let t = PRES; t <= LOIN$2; t++) for (const g of [-t, t]) {
+					const w = lire(ED, i + g * AXES[a][0], j + g * AXES[a][1]);
+					if (w === w) {
+						s += w;
+						c++;
+					}
+				}
+				const w = c >= 4 ? s / c : 0;
+				som += w;
+				if (w > max) {
+					max = w;
+					axe = a;
+				}
+			}
+			if (axe < 0) continue;
+			const w = ramp$2(RANG$1[0], RANG$1[1], max / ED[k]) * ramp$2(LIGNE[0], LIGNE[1], max * DIR / som) * ramp$2(PART[0], PART[1], ED[k] / E[k]) * (1 - ramp$2(FORT[0], FORT[1], haut(i, j)));
+			if (w <= 0) continue;
+			const rang = Array.from({ length: 17 }, (_, t) => lire(rd, i + (t - LOIN$2) * AXES[axe][0], j + (t - LOIN$2) * AXES[axe][1]));
+			let va = 0, en = 0;
+			for (let t = 1; t < 16; t++) {
+				const v = rang[t], o = v - (rang[t - 1] + rang[t + 1]) / 2;
+				if (o === o) {
+					va += o * o;
+					en += v * v;
+				}
+			}
+			const alterne = en > 0 ? ramp$2(ALTERNE$1[0], ALTERNE$1[1], va / en) : 0;
+			const borne = 2 * Math.sqrt(Math.max(max, E[k]));
+			let s = 0, c = 0;
+			for (let t = -8; t <= LOIN$2; t++) {
+				const v = t === 0 ? r[k] : lire(r, i + t * AXES[axe][0], j + t * AXES[axe][1]), p = 1 - Math.abs(t) / 9;
+				if (v === v) {
+					s += p * Math.max(-borne, Math.min(borne, v));
+					c += p;
+				}
+			}
+			(out ??= new Float64Array(K))[k] = w * (alterne * (s / c - r[k]) + (1 - alterne) * Math.max(-.07, Math.min(LENT, s / c - r[k])));
+		}
+		if (!out) return null;
+		const apres = relief$1(Array.from(out, (o, k) => H[k] + o), dur, n, m);
+		for (let k = 0; k < K; k++) apres[k] = dur[k] ? 0 : apres[k] * apres[k];
+		const EA = flou(flou(apres, dur, n, m), dur, n, m), EB = flou(E, dur, n, m);
+		for (let k = 0; k < K; k++) if (out[k]) out[k] *= 1 - ramp$2(GAIN[0], GAIN[1], EA[k] / (EB[k] + 1e-9));
+		return out;
+	}
+	var COURBE = .12;
+	var DENT = [1.5, 3];
+	var ALTERNE = [.25, .6];
+	var RANG = [.25, .5];
+	var LOIN$1 = 9;
+	var BORD = [1, 3];
+	var CHOIX = [.4, .7];
+	var FONDU = 1.5;
+	var REPRISE = [.04, .16];
+	var ramp$1 = (a, b, v) => {
+		const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+		return t * t * (3 - 2 * t);
+	};
+	var borne = (v, m) => m * Math.tanh(v / m);
+	var VIFS_REPRISE = [.4, 1];
+	var VIFS = /* @__PURE__ */ new Set([
+		SURFACE.eau,
+		SURFACE.caillou,
+		SURFACE.zone,
+		SURFACE.lave,
+		SURFACE.ballast
+	]);
+	function bordsNets(hf, st, surface, taille, pose) {
+		const { nx, ny, step, data } = hf, out = new Uint8Array(nx * ny), r = Math.max(1, Math.round(st / step));
+		for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+			const q = j * nx + i, s = surface ? surface[q] : 0;
+			if (pose?.[q]) {
+				out[q] = 1;
+				continue;
+			}
+			if (taille && taille[q] && taille[q] !== 3) continue;
+			if (VIFS.has(s)) out[q] = 2;
+			else if (s === SURFACE.roche) out[q] = 3;
+			else if (s === SURFACE.pave || s === SURFACE.trottoir) {
+				const a = Math.max(0, Math.min(nx - 1 - r, Math.floor(i / r) * r)), b = Math.max(0, Math.min(ny - 1 - r, Math.floor(j / r) * r)), u = (i - a) / r, v = (j - b) / r, k = b * nx + a;
+				const lin = (data[k] * (1 - u) + data[k + r] * u) * (1 - v) + (data[k + r * nx] * (1 - u) + data[k + r * nx + r] * u) * v;
+				if (Math.abs(data[q] - lin) > .08) out[q] = 1;
+			}
+		}
+		return out;
+	}
+	function suivreNoeuds(hf, s, v) {
+		const { nx, ny, step, data } = hf, st = s.step, n = s.nx, m = s.ny, d = s.data;
+		if (step >= st) return;
+		if (!v.partout && !v.taille) return;
+		if (v.nodes.length !== d.length || v.dur.length !== data.length) return;
+		const K = n * m;
+		const dur = new Uint8Array(K), laisse = new Uint8Array(K), vif = new Uint8Array(K), H = new Float64Array(K), h = Math.floor(st / step / 2);
+		for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+			const k = j * n + i, a = Math.round(i * st / step), b = Math.round(j * st / step);
+			H[k] = v.nodes[k] + d[k];
+			for (let y = Math.max(0, b - h); y <= Math.min(ny - 1, b + h) && !dur[k]; y++) for (let x = Math.max(0, a - h); x <= Math.min(nx - 1, a + h); x++) if (v.dur[y * nx + x]) {
+				const e = v.dur[y * nx + x];
+				if (e === 1) {
+					dur[k] = 1;
+					break;
+				}
+				if (e === 2) vif[k] = 1;
+				else laisse[k] = 1;
+			}
+			if (dur[k] || vif[k]) laisse[k] = 1;
+		}
+		const autour = voisins(vif, n, m);
+		const N = Float64Array.from(H), taille = new Uint8Array(K), bande = new Uint8Array(K);
+		const fin = (k) => Math.min(ny - 1, Math.round(Math.floor(k / n) * st / step)) * nx + Math.min(nx - 1, Math.round(k % n * st / step));
+		if (v.taille) for (let k = 0; k < K; k++) {
+			const z = v.taille[fin(k)];
+			taille[k] = z === 1 || z === 2 ? 1 : 0;
+			bande[k] = z === 4 ? 1 : 0;
+		}
+		const prox = taille.includes(1) ? voisins(voisins(taille, n, m), n, m) : null;
+		if (v.partout && prox) {
+			const G = new Float64Array(K);
+			for (let k = 0; k < K; k++) G[k] = v.fin[k] + d[k];
+			const carre = (a) => {
+				const e = relief$1(a, dur, n, m);
+				for (let k = 0; k < K; k++) e[k] *= e[k];
+				return flou(flou(sansPointe(e, n, m), dur, n, m), dur, n, m);
+			};
+			const EV = carre(H), EF = carre(G);
+			for (let k = 0; k < K; k++) if (prox[k] && !dur[k]) N[k] += ramp$1(CHOIX[0], CHOIX[1], EV[k] / (EV[k] + EF[k] + 1e-4)) * (G[k] - H[k]);
+		}
+		if (prox) {
+			const aucun = new Uint8Array(K), pres = gauss(gauss(prox, aucun, n, m), aucun, n, m), N0 = Float64Array.from(N);
+			const lisse = (src) => gauss(mediane(src, dur, n, m), dur, n, m), f1 = lisse(N0), f2 = lisse(f1), nu = lisse(v.nodes);
+			const C = new Float64Array(K), C2 = new Float64Array(K), S = new Float64Array(K);
+			for (let k = 0; k < K; k++) if (!dur[k]) {
+				C[k] = f1[k] - N0[k];
+				C2[k] = f2[k] - N0[k];
+				S[k] = C[k] - (nu[k] - v.nodes[k]);
+			}
+			const large = gauss(gauss(C2, dur, n, m), dur, n, m);
+			for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+				const k = j * n + i, c = C2[k] - large[k];
+				if (pres[k] <= 0 || dur[k] || autour[k] || Math.abs(c) < .001) continue;
+				let som = 0, abs = 0, r1 = 0, r2 = 0, r3 = 0;
+				for (let y = Math.max(0, j - LOIN$1); y <= Math.min(m - 1, j + LOIN$1); y++) for (let x = Math.max(0, i - LOIN$1); x <= Math.min(n - 1, i + LOIN$1); x++) {
+					const w = C[y * n + x], e = C[k] < 0 ? -S[y * n + x] : S[y * n + x], gx = Math.abs(x - i), gy = Math.abs(y - j);
+					if (gx <= 3 && gy <= 3) {
+						som += w;
+						abs += Math.abs(w);
+					}
+					if (e <= r3 || gx < 2 && gy < 2) continue;
+					if (e > r1) {
+						r3 = r2;
+						r2 = r1;
+						r1 = e;
+					} else if (e > r2) {
+						r3 = r2;
+						r2 = e;
+					} else r3 = e;
+				}
+				if (abs > 0 && C[k] !== 0) N[k] += pres[k] * ramp$1(RANG[0], RANG[1], r3 / Math.abs(C[k])) * ramp$1(ALTERNE[0], ALTERNE[1], 1 - Math.abs(som) / abs) * c * (1 - ramp$1(DENT[0], DENT[1], Math.abs(c)));
+			}
+		}
+		const ote = v.partout ? dentsParSol(N, d, laisse, v.sol, n, m) : null, corr = new Float64Array(K);
+		if (ote) {
+			const o2 = dentsParSol(N.map((h, k) => h + ote[k]), ote.map((o, k) => o + d[k]), laisse, v.sol, n, m);
+			if (o2) for (let k = 0; k < K; k++) ote[k] += o2[k];
+		}
+		if (ote) {
+			for (let k = 0; k < K; k++) if (ote[k]) {
+				N[k] += ote[k];
+				corr[k] = ramp$1(.004, .02, Math.abs(ote[k]));
+			}
+		}
+		const part = new Float64Array(K);
+		for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+			const k = j * n + i, [a, b] = autour[k] ? VIFS_REPRISE : REPRISE;
+			if ((prox && prox[k] || bande[k]) && !autour[k]) {
+				part[k] = 1;
+				continue;
+			}
+			if (!v.partout) continue;
+			let pli = 0;
+			if (i > 0 && i + 1 < n) pli = Math.abs(d[k - 1] + d[k + 1] - 2 * d[k]);
+			if (j > 0 && j + 1 < m) pli = Math.max(pli, Math.abs(d[k - n] + d[k + n] - 2 * d[k]));
+			part[k] = ramp$1(a, b, pli);
+		}
+		if (ote) {
+			for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) if (corr[j * n + i]) for (let y = Math.max(0, j - 1); y <= Math.min(m - 1, j + 1); y++) for (let x = Math.max(0, i - 1); x <= Math.min(n - 1, i + 1); x++) part[y * n + x] = Math.max(part[y * n + x], corr[j * n + i]);
+		}
+		const g1 = voisins(dur, n, m), g2 = voisins(g1, n, m);
+		for (let k = 0; k < K; k++) if (g1[k]) part[k] = 0;
+		const net = new Float32Array(nx * ny), hors = new Float32Array(nx * ny);
+		let agit = false;
+		for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+			const q = j * nx + i, a = Math.min(n - 2, Math.floor(i * step / st)), k = Math.min(m - 2, Math.floor(j * step / st)) * n + a;
+			net[q] = v.dur[q] === 1 ? 0 : 1e6;
+			const on = d[k] !== 0 || d[k + 1] !== 0 || d[k + n] !== 0 || d[k + n + 1] !== 0;
+			hors[q] = on ? 1e6 : 0;
+			if (on) agit = true;
+		}
+		if (!agit) return;
+		spread(net, nx, ny, step);
+		spread(hors, nx, ny, step);
+		const at = (i, j) => N[Math.min(m - 1, Math.max(0, j)) * n + Math.min(n - 1, Math.max(0, i))];
+		for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+			const q = j * nx + i;
+			if (hors[q] <= 0 || net[q] <= BORD[0]) continue;
+			const fx = i * step / st, fy = j * step / st;
+			if (fx > n - 1 || fy > m - 1) continue;
+			const a = Math.min(n - 2, Math.floor(fx)), b = Math.min(m - 2, Math.floor(fy)), u = fx - a, w = fy - b, k = b * n + a;
+			const W = ((part[k] * (1 - u) + part[k + 1] * u) * (1 - w) + (part[k + n] * (1 - u) + part[k + n + 1] * u) * w) * ramp$1(0, FONDU * st, hors[q]) * ramp$1(BORD[0], BORD[1], net[q]);
+			if (W <= 0) continue;
+			const lin = (N[k] * (1 - u) + N[k + 1] * u) * (1 - w) + (N[k + n] * (1 - u) + N[k + n + 1] * u) * w;
+			let cub = 0;
+			const cu = poids(u), cw = poids(w);
+			for (let y = 0; y < 4; y++) {
+				let l = 0;
+				for (let x = 0; x < 4; x++) l += cu[x] * at(a - 1 + x, b - 1 + y);
+				cub += cw[y] * l;
+			}
+			const c = 1 - ((g2[k] * (1 - u) + g2[k + 1] * u) * (1 - w) + (g2[k + n] * (1 - u) + g2[k + n + 1] * u) * w);
+			data[q] += W * (lin + borne(cub - lin, COURBE) * c - data[q]);
+		}
+	}
+	function dentsParSol(N, d, laisse, sol, n, m) {
+		if (!sol || !sol.includes(1)) return dents(N, d, laisse, n, m);
+		const a = laisse.slice(), b = laisse.slice(), bord = voisins(voisins(sol, n, m), n, m);
+		for (let k = 0; k < sol.length; k++) if (sol[k]) a[k] = 1;
+		else b[k] = 1;
+		const terre = dents(N, d, a, n, m), chaussee = dents(N, d, b, n, m), out = terre ?? new Float64Array(sol.length);
+		for (let k = 0; k < sol.length; k++) if (bord[k]) out[k] = sol[k] && chaussee ? chaussee[k] : 0;
+		return out;
+	}
+	var poids = (t) => [
+		((-t + 2) * t - 1) * t / 2,
+		((3 * t - 5) * t * t + 2) / 2,
+		((-3 * t + 4) * t + 1) * t / 2,
+		(t - 1) * t * t / 2
+	];
+	function mediane(src, dur, n, m) {
+		const out = new Float64Array(n * m), t = [];
+		for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+			const k = j * n + i;
+			out[k] = src[k];
+			if (dur[k]) continue;
+			t.length = 0;
+			for (const [x, y] of PAIRES) {
+				if (i - x < 0 || i + x >= n || j - y < 0 || j + y >= m || i + x < 0) continue;
+				const p = k + y * n + x, o = k - y * n - x;
+				if (dur[p] || dur[o]) continue;
+				t.push(src[p], src[o]);
+			}
+			t.push(src[k]);
+			t.sort((a, b) => a - b);
+			out[k] = t[t.length >> 1];
+		}
+		return out;
+	}
+	var PAIRES = [
+		[1, 0],
+		[0, 1],
+		[1, 1],
+		[-1, 1]
+	];
+	function gauss(src, dur, n, m) {
+		const out = new Float64Array(n * m), g1 = Math.exp(-1 / .72), g2 = g1 * g1;
+		for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+			const k = j * n + i;
+			if (dur[k]) {
+				out[k] = src[k];
+				continue;
+			}
+			let v = src[k], p = 1;
+			for (const [x, y] of PAIRES) {
+				if (i - x < 0 || i + x >= n || i + x < 0 || i - x >= n || j - y < 0 || j + y >= m) continue;
+				const a = k + y * n + x, o = k - y * n - x;
+				if (dur[a] || dur[o]) continue;
+				const g = x && y ? g2 : g1;
+				v += g * (src[a] + src[o]);
+				p += 2 * g;
+			}
+			out[k] = v / p;
+		}
+		return out;
+	}
+	function sansPointe(e, n, m) {
+		const out = new Float64Array(n * m);
+		for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+			let a = 0, b = 0, c = 0;
+			for (let y = Math.max(0, j - 1); y <= Math.min(m - 1, j + 1); y++) for (let x = Math.max(0, i - 1); x <= Math.min(n - 1, i + 1); x++) {
+				const v = e[y * n + x];
+				if (v > a) {
+					c = b;
+					b = a;
+					a = v;
+				} else if (v > b) {
+					c = b;
+					b = v;
+				} else if (v > c) c = v;
+			}
+			out[j * n + i] = Math.min(e[j * n + i], c);
+		}
+		return out;
+	}
+	function voisins(src, n, m) {
+		const t = new Float64Array(n * m), out = new Float64Array(n * m);
+		for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+			const k = j * n + i;
+			t[k] = Math.max(src[k], i > 0 ? src[k - 1] : 0, i + 1 < n ? src[k + 1] : 0);
+		}
+		for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+			const k = j * n + i;
+			out[k] = Math.max(t[k], j > 0 ? t[k - n] : 0, j + 1 < m ? t[k + n] : 0);
+		}
+		return out;
+	}
+	function spread(D, w, h, step) {
+		const e = step, x = step * Math.SQRT2;
+		for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) {
+			const c = b * w + a;
+			if (a > 0) D[c] = Math.min(D[c], D[c - 1] + e);
+			if (b > 0) {
+				D[c] = Math.min(D[c], D[c - w] + e);
+				if (a > 0) D[c] = Math.min(D[c], D[c - w - 1] + x);
+				if (a + 1 < w) D[c] = Math.min(D[c], D[c - w + 1] + x);
+			}
+		}
+		for (let b = h - 1; b >= 0; b--) for (let a = w - 1; a >= 0; a--) {
+			const c = b * w + a;
+			if (a + 1 < w) D[c] = Math.min(D[c], D[c + 1] + e);
+			if (b + 1 < h) {
+				D[c] = Math.min(D[c], D[c + w] + e);
+				if (a + 1 < w) D[c] = Math.min(D[c], D[c + w + 1] + x);
+				if (a > 0) D[c] = Math.min(D[c], D[c + w - 1] + x);
+			}
+		}
+	}
+	// src/core/sculptMask.ts
+	var DEFAULT_MASKS = {
+		slope: "all",
+		angle: 25,
+		elements: false,
+		gap: 1
+	};
+	function nodeSlopes(base, s, nx, ny, step = 2) {
+		const n = nx * ny, h = new Float32Array(n), out = new Float32Array(n);
+		const b = base && base.length === n ? base : null, d = s && s.nx === nx && s.ny === ny ? s.data : null;
+		if (b) h.set(b);
+		if (d) for (let k = 0; k < n; k++) h[k] += d[k];
+		for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+			const k = j * nx + i, z = h[k];
+			let gx = 0, gy = 0;
+			if (i > 0) gx = Math.abs(z - h[k - 1]);
+			if (i + 1 < nx) gx = Math.max(gx, Math.abs(z - h[k + 1]));
+			if (j > 0) gy = Math.abs(z - h[k - nx]);
+			if (j + 1 < ny) gy = Math.max(gy, Math.abs(z - h[k + nx]));
+			out[k] = Math.hypot(gx, gy) / step;
+		}
+		return out;
+	}
+	function slopeWeights(tan, mode, angle) {
+		if (mode === "all") return null;
+		const rad = Math.PI / 180;
+		const lo = Math.tan(Math.max(.1, angle - 2) * rad), hi = Math.tan(Math.min(89, angle + 2) * rad);
+		const out = new Float32Array(tan.length), steep = mode === "steep";
+		for (let k = 0; k < tan.length; k++) {
+			const t = tan[k] <= lo ? 0 : tan[k] >= hi ? 1 : (tan[k] - lo) / (hi - lo);
+			out[k] = steep ? t : 1 - t;
+		}
+		return out;
+	}
+	var PROTECTED_SURFACES = [
+		SURFACE.chemin,
+		SURFACE.eau,
+		SURFACE.pave,
+		SURFACE.trottoir,
+		SURFACE.ballast
+	];
+	var wallReach = (e) => {
+		const w = clampWall(e);
+		return w.thickness / 2 + (w.coping ? copingStyleOf(w) === 1 ? .5 : isDry(w) ? .4 : .2 : 0);
+	};
+	function footprintWeights(elements, nx, ny, gap, step = 2) {
+		if (!elements || !elements.length) return null;
+		const g = Math.max(0, gap), eps = 1e-6;
+		let out = null;
+		const box = (x0, x1, y0, y1, inside) => {
+			const i0 = Math.max(0, Math.ceil(x0 / step - eps)), i1 = Math.min(nx - 1, Math.floor(x1 / step + eps));
+			const j0 = Math.max(0, Math.ceil(y0 / step - eps)), j1 = Math.min(ny - 1, Math.floor(y1 / step + eps));
+			for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+				const k = j * nx + i;
+				if (out && out[k] === 0) continue;
+				if (inside(i * step, j * step)) (out ??= new Float32Array(nx * ny).fill(1))[k] = 0;
+			}
+		};
+		for (const e0 of elements) {
+			const e = e0.kind === "walledTerrace" ? terraceWall(e0) : e0;
+			if (e.kind === "wall") {
+				if (e.ctrl.length < 2) continue;
+				const w = clampWall(e), t = wallTrack(w), pil = pillarsOn(w, t.len), pw = pillarWidth(w), P = t.pts;
+				const floor = step - WALL_CORE_INSET;
+				const hw = Math.max(wallReach(w) + g, w.thickness / 2 - WALL_CORE_INSET + step), hp = Math.max(pw / 2 + g, pw / 2 + floor);
+				const ov = Math.max(g, floor), R = Math.max(hw, hp * Math.SQRT2) + ov + step;
+				const inside = (x, y) => {
+					const f = frameOf$2(t, x, y);
+					if (pil.start && f.a <= pw || pil.end && f.a >= t.len - pw) return Math.abs(f.s) <= hp + eps && f.over <= ov + eps;
+					return f.over > 0 ? Math.abs(f.s) <= hw + eps && f.over <= ov + eps : f.d <= hw + eps;
+				};
+				for (let k = 0; k + 1 < P.length; k++) box(Math.min(P[k][0], P[k + 1][0]) - R, Math.max(P[k][0], P[k + 1][0]) + R, Math.min(P[k][1], P[k + 1][1]) - R, Math.max(P[k][1], P[k + 1][1]) + R, inside);
+			} else if (e.kind === "decor") {
+				const R = Math.hypot(e.w, e.d) / 2 + g + step;
+				box(e.x - R, e.x + R, e.y - R, e.y + R, (x, y) => footSdf(e, x, y) <= g + eps);
+			}
+		}
+		return out;
+	}
+	function fitPaint(m, nx, ny) {
+		const data = new Float32Array(nx * ny);
+		if (m) for (let j = 0; j < Math.min(ny, m.ny); j++) for (let i = 0; i < Math.min(nx, m.nx); i++) data[j * nx + i] = m.data[j * m.nx + i];
+		return {
+			nx,
+			ny,
+			data
+		};
+	}
+	var falloff = (r, R, hard = 0) => {
+		if (r >= R) return 0;
+		const h = Math.min(.95, Math.max(0, hard)) * R;
+		return r <= h ? 1 : .5 * (1 + Math.cos(Math.PI * (r - h) / (R - h)));
+	};
+	function paintDab(m, x, y, radius, hardness, erase, step = 2) {
+		const i0 = Math.max(0, Math.floor((x - radius) / step)), i1 = Math.min(m.nx - 1, Math.ceil((x + radius) / step));
+		const j0 = Math.max(0, Math.floor((y - radius) / step)), j1 = Math.min(m.ny - 1, Math.ceil((y + radius) / step));
+		for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+			const w = falloff(Math.hypot(i * step - x, j * step - y), radius, hardness);
+			if (w <= 0) continue;
+			const k = j * m.nx + i;
+			m.data[k] = erase ? Math.min(m.data[k], 1 - w) : Math.max(m.data[k], w);
+		}
+	}
+	function paintSegment(m, from, to, radius, hardness, erase, carry, step = 2) {
+		const L = Math.hypot(to[0] - from[0], to[1] - from[1]), sp = Math.max(.5, radius / 4);
+		let t = sp - carry;
+		while (t <= L) {
+			const u = L === 0 ? 0 : t / L;
+			paintDab(m, from[0] + (to[0] - from[0]) * u, from[1] + (to[1] - from[1]) * u, radius, hardness, erase, step);
+			t += sp;
+		}
+		return L - (t - sp);
+	}
+	function combineGuard(nodes, slope, elements, paint) {
+		const a = guardFor(slope, nodes), b = guardFor(elements, nodes), c = paint ? guardFor(paint.data, nodes) : null;
+		if (!a && !b && !c) return null;
+		const out = new Float32Array(nodes);
+		let low = 1;
+		for (let k = 0; k < nodes; k++) {
+			let w = 1;
+			if (a) w *= a[k];
+			if (b) w *= b[k];
+			if (c) w *= 1 - c[k];
+			w = w >= 1 ? 1 : w > 0 ? w : 0;
+			out[k] = w;
+			if (w < low) low = w;
+		}
+		return low < 1 ? out : null;
+	}
 	// src/core/sculptWalls.ts
 	function sculptWalls(cfg, elements) {
 		const walls = wallsOf(elements).filter((e) => e.ctrl.length >= 2);
@@ -39804,13 +40230,65 @@
 			walls: sculptWalls(cfg, landscape?.elements ?? elements)
 		};
 	}
+	var vus = /* @__PURE__ */ new WeakMap();
+	function suivreApercu(hf, stage, sculpt) {
+		if (isEmptySculpt(sculpt)) return;
+		const { cfg, terrain, landscape } = stage, s = sculpt, pas = previewStep(cfg), partout = pas > effectiveStep(cfg) + 1e-9 && pas >= s.step - 1e-9;
+		const taille = landscape?.talus?.zone ?? null;
+		if (terrain.step >= s.step || !partout && !taille) return;
+		let nodes = vus.get(stage);
+		if (!nodes) {
+			const t = partout ? buildTerrain({
+				...cfg,
+				step: pas
+			}, stage.elements, stage.mod, stage.finish).terrain : terrain;
+			vus.set(stage, nodes = terrainOnSculptGrid(t, cfg));
+		}
+		const pose = new Uint8Array(terrain.data.length), W = stage.walls?.wall, st = s.step;
+		const { nx, ny, step } = terrain, marque = (x0, x1, y0, y1, dans) => {
+			for (let j = Math.max(0, Math.ceil(y0 / step)); j <= Math.min(ny - 1, Math.floor(y1 / step)); j++) for (let i = Math.max(0, Math.ceil(x0 / step)); i <= Math.min(nx - 1, Math.floor(x1 / step)); i++) if (dans(i * step, j * step)) pose[j * nx + i] = 1;
+		};
+		if (W && W.length === s.data.length) {
+			for (let k = 0; k < W.length; k++) if (W[k]) {
+				const x = k % s.nx * st, y = Math.floor(k / s.nx) * st;
+				marque(x - st, x + st, y - st, y + st, () => true);
+			}
+		}
+		const m = Math.round(3 * st / step), pres = (i, j) => {
+			if (taille) {
+				for (let y = Math.max(0, j - m); y <= Math.min(ny - 1, j + m); y++) for (let x = Math.max(0, i - m); x <= Math.min(nx - 1, i + m); x++) if (taille[y * nx + x] === 2 || taille[y * nx + x] === 1) return true;
+			}
+			return false;
+		};
+		for (let k = 0; k < nodes.length; k++) {
+			const x = Math.min(nx - 1, Math.round(k % s.nx * st / step)), y = Math.min(ny - 1, Math.round(Math.floor(k / s.nx) * st / step)), q = y * nx + x;
+			if (Math.abs(nodes[k] - terrain.data[q]) > .1 && !pres(x, y)) marque((x - 1) * step, (x + 1) * step, (y - 1) * step, (y + 1) * step, () => true);
+		}
+		for (const e of landscape?.elements ?? stage.elements ?? []) if (e.kind === "decor" && !e.accessoire) {
+			const R = Math.max(shieldExtent(e, pas), Math.hypot(e.w, e.d) / 2) + 2 + pas;
+			marque(e.x - R, e.x + R, e.y - R, e.y + R, (x, y) => footSdf(e, x, y) <= 1 || anchored(e) && shieldSdf(e, x, y, pas) < 1.5 + pas);
+		}
+		const surf = landscape?.surface, sol = surf ? new Uint8Array(nodes.length) : null;
+		if (surf && sol) for (let k = 0; k < sol.length; k++) {
+			const q = Math.min(ny - 1, Math.round(Math.floor(k / s.nx) * st / step)) * nx + Math.min(nx - 1, Math.round(k % s.nx * st / step));
+			sol[k] = PROTECTED_SURFACES.includes(surf[q]) && !(taille && taille[q] && taille[q] !== 3) ? 1 : 0;
+		}
+		suivreNoeuds(hf, s, {
+			sol,
+			nodes,
+			fin: partout ? terrainOnSculptGrid(terrain, cfg) : nodes,
+			dur: bordsNets(terrain, st, landscape?.surface ?? null, taille, pose),
+			taille,
+			partout
+		});
+	}
 	function sculptTable(stage, sculpt = null) {
 		const { cfg, elements, mod, finish, terrain, landscape } = stage;
 		const sculpted = new Heightfield(terrain.nx, terrain.ny, terrain.step, Float32Array.from(terrain.data));
 		const decor = (elements ?? []).filter((e) => e.kind === "decor");
 		const bare = cfg.piece && !isEmptySculpt(sculpt) ? new Heightfield(terrain.nx, terrain.ny, terrain.step, Float32Array.from(terrain.data)) : null;
 		applySculpt(sculpted, sculpt, bare, stage.walls?.wall ?? null);
-		lisserTalus(sculpted, sculpt, landscape?.talus);
+		suivreApercu(sculpted, stage, sculpt);
 		if (!isEmptySculpt(sculpt)) shieldAnchors(sculpted, terrain, decor);
 		applyFinish(sculpted, cfg, landscape?.surface ?? null, finish);
 		const origin = mod ? originRelief(mod, cfg.base, terrain.step, terrain.nx) : null;
@@ -48074,129 +48552,6 @@
 			const k = (p.j0 + j) * s.nx + p.i0 + i;
 			s.data[k] = Math.round((s.data[k] + v) / SCULPT_QUANTUM) * SCULPT_QUANTUM;
 		}
-	}
-	// src/core/sculptMask.ts
-	var DEFAULT_MASKS = {
-		slope: "all",
-		angle: 25,
-		elements: false,
-		gap: 1
-	};
-	function nodeSlopes(base, s, nx, ny, step = 2) {
-		const n = nx * ny, h = new Float32Array(n), out = new Float32Array(n);
-		const b = base && base.length === n ? base : null, d = s && s.nx === nx && s.ny === ny ? s.data : null;
-		if (b) h.set(b);
-		if (d) for (let k = 0; k < n; k++) h[k] += d[k];
-		for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-			const k = j * nx + i, z = h[k];
-			let gx = 0, gy = 0;
-			if (i > 0) gx = Math.abs(z - h[k - 1]);
-			if (i + 1 < nx) gx = Math.max(gx, Math.abs(z - h[k + 1]));
-			if (j > 0) gy = Math.abs(z - h[k - nx]);
-			if (j + 1 < ny) gy = Math.max(gy, Math.abs(z - h[k + nx]));
-			out[k] = Math.hypot(gx, gy) / step;
-		}
-		return out;
-	}
-	function slopeWeights(tan, mode, angle) {
-		if (mode === "all") return null;
-		const rad = Math.PI / 180;
-		const lo = Math.tan(Math.max(.1, angle - 2) * rad), hi = Math.tan(Math.min(89, angle + 2) * rad);
-		const out = new Float32Array(tan.length), steep = mode === "steep";
-		for (let k = 0; k < tan.length; k++) {
-			const t = tan[k] <= lo ? 0 : tan[k] >= hi ? 1 : (tan[k] - lo) / (hi - lo);
-			out[k] = steep ? t : 1 - t;
-		}
-		return out;
-	}
-	SURFACE.chemin, SURFACE.eau, SURFACE.pave, SURFACE.trottoir, SURFACE.ballast;
-	var wallReach = (e) => {
-		const w = clampWall(e);
-		return w.thickness / 2 + (w.coping ? copingStyleOf(w) === 1 ? .5 : isDry(w) ? .4 : .2 : 0);
-	};
-	function footprintWeights(elements, nx, ny, gap, step = 2) {
-		if (!elements || !elements.length) return null;
-		const g = Math.max(0, gap), eps = 1e-6;
-		let out = null;
-		const box = (x0, x1, y0, y1, inside) => {
-			const i0 = Math.max(0, Math.ceil(x0 / step - eps)), i1 = Math.min(nx - 1, Math.floor(x1 / step + eps));
-			const j0 = Math.max(0, Math.ceil(y0 / step - eps)), j1 = Math.min(ny - 1, Math.floor(y1 / step + eps));
-			for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-				const k = j * nx + i;
-				if (out && out[k] === 0) continue;
-				if (inside(i * step, j * step)) (out ??= new Float32Array(nx * ny).fill(1))[k] = 0;
-			}
-		};
-		for (const e0 of elements) {
-			const e = e0.kind === "walledTerrace" ? terraceWall(e0) : e0;
-			if (e.kind === "wall") {
-				if (e.ctrl.length < 2) continue;
-				const w = clampWall(e), t = wallTrack(w), pil = pillarsOn(w, t.len), pw = pillarWidth(w), P = t.pts;
-				const floor = step - WALL_CORE_INSET;
-				const hw = Math.max(wallReach(w) + g, w.thickness / 2 - WALL_CORE_INSET + step), hp = Math.max(pw / 2 + g, pw / 2 + floor);
-				const ov = Math.max(g, floor), R = Math.max(hw, hp * Math.SQRT2) + ov + step;
-				const inside = (x, y) => {
-					const f = frameOf$2(t, x, y);
-					if (pil.start && f.a <= pw || pil.end && f.a >= t.len - pw) return Math.abs(f.s) <= hp + eps && f.over <= ov + eps;
-					return f.over > 0 ? Math.abs(f.s) <= hw + eps && f.over <= ov + eps : f.d <= hw + eps;
-				};
-				for (let k = 0; k + 1 < P.length; k++) box(Math.min(P[k][0], P[k + 1][0]) - R, Math.max(P[k][0], P[k + 1][0]) + R, Math.min(P[k][1], P[k + 1][1]) - R, Math.max(P[k][1], P[k + 1][1]) + R, inside);
-			} else if (e.kind === "decor") {
-				const R = Math.hypot(e.w, e.d) / 2 + g + step;
-				box(e.x - R, e.x + R, e.y - R, e.y + R, (x, y) => footSdf(e, x, y) <= g + eps);
-			}
-		}
-		return out;
-	}
-	function fitPaint(m, nx, ny) {
-		const data = new Float32Array(nx * ny);
-		if (m) for (let j = 0; j < Math.min(ny, m.ny); j++) for (let i = 0; i < Math.min(nx, m.nx); i++) data[j * nx + i] = m.data[j * m.nx + i];
-		return {
-			nx,
-			ny,
-			data
-		};
-	}
-	var falloff = (r, R, hard = 0) => {
-		if (r >= R) return 0;
-		const h = Math.min(.95, Math.max(0, hard)) * R;
-		return r <= h ? 1 : .5 * (1 + Math.cos(Math.PI * (r - h) / (R - h)));
-	};
-	function paintDab(m, x, y, radius, hardness, erase, step = 2) {
-		const i0 = Math.max(0, Math.floor((x - radius) / step)), i1 = Math.min(m.nx - 1, Math.ceil((x + radius) / step));
-		const j0 = Math.max(0, Math.floor((y - radius) / step)), j1 = Math.min(m.ny - 1, Math.ceil((y + radius) / step));
-		for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-			const w = falloff(Math.hypot(i * step - x, j * step - y), radius, hardness);
-			if (w <= 0) continue;
-			const k = j * m.nx + i;
-			m.data[k] = erase ? Math.min(m.data[k], 1 - w) : Math.max(m.data[k], w);
-		}
-	}
-	function paintSegment(m, from, to, radius, hardness, erase, carry, step = 2) {
-		const L = Math.hypot(to[0] - from[0], to[1] - from[1]), sp = Math.max(.5, radius / 4);
-		let t = sp - carry;
-		while (t <= L) {
-			const u = L === 0 ? 0 : t / L;
-			paintDab(m, from[0] + (to[0] - from[0]) * u, from[1] + (to[1] - from[1]) * u, radius, hardness, erase, step);
-			t += sp;
-		}
-		return L - (t - sp);
-	}
-	function combineGuard(nodes, slope, elements, paint) {
-		const a = guardFor(slope, nodes), b = guardFor(elements, nodes), c = paint ? guardFor(paint.data, nodes) : null;
-		if (!a && !b && !c) return null;
-		const out = new Float32Array(nodes);
-		let low = 1;
-		for (let k = 0; k < nodes; k++) {
-			let w = 1;
-			if (a) w *= a[k];
-			if (b) w *= b[k];
-			if (c) w *= 1 - c[k];
-			w = w >= 1 ? 1 : w > 0 ? w : 0;
-			out[k] = w;
-			if (w < low) low = w;
-		}
-		return low < 1 ? out : null;
 	}
 	var TURN = 28 * Math.PI / 180;
 	var TILT = 38 * Math.PI / 180;
@@ -73093,8 +73448,8 @@ var TOP_VAR = .35;
 var FACET0 = .08;
 var FACET = .25;
 var PEAK = .4;
-var EDGE$1 = 2;
-var STEEP$1 = 3;
+var EDGE = 2;
+var STEEP = 3;
 var RAGGED = .8;
 var GRAIN = .04;
 var TILT$1 = .3;
@@ -73227,8 +73582,8 @@ function borderBlocks(e, t, ground) {
 				t1: cuts[k + 1].t,
 				s0,
 				s1,
-				i0: r === 0 ? (rnd() * 2 - 1) * EDGE$1 * v : 0,
-				i1: r === rows - 1 ? (rnd() * 2 - 1) * EDGE$1 * v : 0,
+				i0: r === 0 ? (rnd() * 2 - 1) * EDGE * v : 0,
+				i1: r === rows - 1 ? (rnd() * 2 - 1) * EDGE * v : 0,
 				top: height * (1 - TOP_VAR * v * rnd()),
 				pa: (rnd() - .5) * PEAK * L,
 				ps: (rnd() - .5) * PEAK * D,
@@ -73311,7 +73666,7 @@ function stampBorder(ctx, e) {
 		return snap[j * hf.nx + i];
 	};
 	const blocks = borderBlocks(e, t, sample);
-	const [x0, x1, y0, y1] = t.box, m = half + EDGE$1 + RAGGED + 1;
+	const [x0, x1, y0, y1] = t.box, m = half + EDGE + RAGGED + 1;
 	const open = openings(ctx, [
 		x0 - m,
 		x1 + m,
@@ -73342,7 +73697,7 @@ function stampBorder(ctx, e) {
 	};
 	forBox(hf, x0 - m, x1 + m, y0 - m, y1 + m, (q, x, y) => {
 		const f = frameOf$2(t, x, y);
-		if (f.over > 0 || f.d > half + EDGE$1 + RAGGED) return;
+		if (f.over > 0 || f.d > half + EDGE + RAGGED) return;
 		const s = f.s, a = f.a;
 		const b = find(a, s);
 		if (!b || b.gone) return;
@@ -73355,7 +73710,7 @@ function stampBorder(ctx, e) {
 		const am = (b.a0 + b.a1) / 2 + (b.t0 + b.t1) / 2 * s + b.pa, sm = (b.s0 + b.s1) / 2 + b.ps;
 		let facet = 0;
 		for (const [ga, gs] of b.facets) facet = Math.min(facet, ga * (a - am) + gs * (s - sm));
-		const z = b.base + Math.min(b.top + facet + GRAIN * height * noise.fbm(a / 3 + 50, s / 3 - 50, 3), d * STEEP$1);
+		const z = b.base + Math.min(b.top + facet + GRAIN * height * noise.fbm(a / 3 + 50, s / 3 - 50, 3), d * STEEP);
 		if (z > hf.data[q]) {
 			hf.data[q] = z;
 			ctx.surf[q] = SURFACE.roche;
@@ -73382,7 +73737,7 @@ function signedArea$1(P) {
 	for (let i = 0, j = P.length - 1; i < P.length; j = i++) a += P[j][0] * P[i][1] - P[i][0] * P[j][1];
 	return a / 2;
 }
-var KEEP$2 = .01;
+var KEEP$1 = .01;
 function roundCorners(P, r) {
 	const n = P.length, out = [], radius = new Array(n).fill(0), tangent = new Array(n).fill(0);
 	if (!(r > 0) || n < 3) return {
@@ -73410,7 +73765,7 @@ function roundCorners(P, r) {
 		}
 		const half = sin / (1 + dot);
 		const t = Math.min(r / half, la / 2, lc / 2), re = t * half;
-		if (re * (1 / Math.sqrt((1 - dot) / 2) - 1) < KEEP$2) {
+		if (re * (1 / Math.sqrt((1 - dot) / 2) - 1) < KEEP$1) {
 			push(b[0], b[1]);
 			continue;
 		}
@@ -80236,7 +80591,7 @@ function applyCliff(ctx, e) {
 	const [x0, x1, y0, y1] = t.box;
 	forBox(ctx.hf, x0 - m, x1 + m, y0 - m, y1 + m, (q, x, y) => {
 		const f = frameOf$2(t, x, y);
-		const { h, cw, back, H, Lw } = off && f.s > e.reach ? dims(Math.max(.05, e.height + fondu(t, off, x, y, f.d, FONDU$1 * (f.s - e.reach)))) : dAt(f.a);
+		const { h, cw, back, H, Lw } = off && f.s > e.reach ? dims(Math.max(.05, e.height + fondu(t, off, x, y, f.d, FONDU$2 * (f.s - e.reach)))) : dAt(f.a);
 		if (f.over >= back) return;
 		const s = f.s + e.rough * n.fbm(f.a / 14, .5, 2);
 		if (s <= -cw - Lw || f.s >= e.reach + back) return;
@@ -80258,7 +80613,7 @@ function applyCliff(ctx, e) {
 	});
 	if (d0.H > 0 && e.blocks > 0) ctx.stones += dropBlocks(ctx, e, t, dAt);
 }
-var FONDU$1 = .5;
+var FONDU$2 = .5;
 function fondu(t, off, x, y, dmin, W) {
 	if (!(W > 0)) return off(frameOf$2(t, x, y).a);
 	const P = t.pts, lim = dmin + W, G = paquets(t);
@@ -81713,11 +82068,7 @@ function noteSol(ctx, sol, bord, ext, partage) {
 		c.masque[q] = k;
 	};
 }
-var SIGMA = .75;
-var LINE$1 = 2;
-var EDGE = 2;
-var KEEP$1 = [.8, 1.6];
-var STEEP = [.15, .35];
+// src/core/talusLisse.ts
 var HARD = /* @__PURE__ */ new Set([
 	SURFACE.eau,
 	SURFACE.roche,
@@ -81736,100 +82087,6 @@ function closeTalus(t, hf) {
 	const { zone, photo } = t;
 	for (let q = 0; q < zone.length; q++) if (photo[q] === photo[q] && hf.data[q] !== photo[q]) zone[q] = 3;
 	return { zone };
-}
-var ramp$1 = (a, b, v) => {
-	const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
-	return t * t * (3 - 2 * t);
-};
-function lisserTalus(hf, s, tz) {
-	if (!s || !tz || tz.zone.length !== hf.data.length || hf.step >= s.step) return;
-	const { nx, ny, step, data } = hf, zone = tz.zone;
-	let i0 = nx, i1 = -1, j0 = ny, j1 = -1;
-	for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (zone[j * nx + i] === 2) {
-		if (i < i0) i0 = i;
-		if (i > i1) i1 = i;
-		if (j < j0) j0 = j;
-		if (j > j1) j1 = j;
-	}
-	if (i1 < 0) return;
-	const m = Math.ceil(3.5 * s.step / step), sig = SIGMA * s.step, r = Math.ceil(3 * sig / step);
-	i0 = Math.max(0, i0 - m);
-	i1 = Math.min(nx - 1, i1 + m);
-	j0 = Math.max(0, j0 - m);
-	j1 = Math.min(ny - 1, j1 + m);
-	const w = i1 - i0 + 1, h = j1 - j0 + 1, line = new Float32Array(w * h), stop = new Float32Array(w * h);
-	const st = s.step, n = s.nx, d = s.data;
-	for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) {
-		const c = b * w + a, i = i0 + a, j = j0 + b, z = zone[j * nx + i];
-		line[c] = z === 2 ? 0 : 1e6;
-		const u = Math.min(s.nx - 2, Math.floor(i * step / st)), k = Math.min(s.ny - 2, Math.floor(j * step / st)) * n + u;
-		stop[c] = z === 3 || !(d[k] || d[k + 1] || d[k + n] || d[k + n + 1]) ? 0 : 1e6;
-	}
-	spread(line, w, h, step);
-	spread(stop, w, h, step);
-	const slope = (i, j) => {
-		const a = Math.max(0, i - 2), b = Math.min(s.nx - 1, i + 2), e = Math.max(0, j - 2), f = Math.min(s.ny - 1, j + 2);
-		return Math.hypot((d[j * n + b] - d[j * n + a]) / ((b - a) * st), (d[f * n + i] - d[e * n + i]) / ((f - e) * st));
-	};
-	const pente = (x, y) => {
-		const i = Math.min(s.nx - 2, Math.floor(x / st)), j = Math.min(s.ny - 2, Math.floor(y / st)), u = x / st - i, v = y / st - j;
-		return (slope(i, j) * (1 - u) + slope(i + 1, j) * u) * (1 - v) + (slope(i, j + 1) * (1 - u) + slope(i + 1, j + 1) * u) * v;
-	};
-	const g = Array.from({ length: 2 * r + 1 }, (_, k) => Math.exp(-(((k - r) * step) ** 2) / (2 * sig * sig)));
-	const sx = new Float64Array(w * h), nxw = new Float64Array(w * h);
-	for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) {
-		let v = 0, p = 0;
-		for (let k = -r; k <= r; k++) {
-			const i = i0 + a + k, q = (j0 + b) * nx + i;
-			if (i < 0 || i >= nx || zone[q] === 3) continue;
-			v += g[k + r] * data[q];
-			p += g[k + r];
-		}
-		sx[b * w + a] = v;
-		nxw[b * w + a] = p;
-	}
-	const out = new Float32Array(w * h);
-	for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) {
-		const c = b * w + a, z = data[(j0 + b) * nx + i0 + a];
-		out[c] = z;
-		const edge = ramp$1(0, EDGE, stop[c]);
-		if (edge <= 0) continue;
-		const ligne = 1 - ramp$1(LINE$1 * st, 3.5 * st, line[c]);
-		const raide = ligne > 0 || zone[(j0 + b) * nx + i0 + a] ? ramp$1(STEEP[0], STEEP[1], pente((i0 + a) * step, (j0 + b) * step)) : 0;
-		if (ligne <= 0 && raide <= 0) continue;
-		let v = 0, p = 0;
-		for (let k = -r; k <= r; k++) {
-			const e = b + k;
-			if (e >= 0 && e < h) {
-				v += g[k + r] * sx[e * w + a];
-				p += g[k + r] * nxw[e * w + a];
-			}
-		}
-		const gap = v / p - z;
-		out[c] = z + gap * edge * Math.max(raide, ligne * (1 - ramp$1(KEEP$1[0], KEEP$1[1], Math.abs(gap))));
-	}
-	for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) data[(j0 + b) * nx + i0 + a] = out[b * w + a];
-}
-function spread(D, w, h, step) {
-	const e = step, x = step * Math.SQRT2;
-	for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) {
-		const c = b * w + a;
-		if (a > 0) D[c] = Math.min(D[c], D[c - 1] + e);
-		if (b > 0) {
-			D[c] = Math.min(D[c], D[c - w] + e);
-			if (a > 0) D[c] = Math.min(D[c], D[c - w - 1] + x);
-			if (a + 1 < w) D[c] = Math.min(D[c], D[c - w + 1] + x);
-		}
-	}
-	for (let b = h - 1; b >= 0; b--) for (let a = w - 1; a >= 0; a--) {
-		const c = b * w + a;
-		if (a + 1 < w) D[c] = Math.min(D[c], D[c + 1] + e);
-		if (b + 1 < h) {
-			D[c] = Math.min(D[c], D[c + w] + e);
-			if (a + 1 < w) D[c] = Math.min(D[c], D[c + w + 1] + x);
-			if (a > 0) D[c] = Math.min(D[c], D[c + w - 1] + x);
-		}
-	}
 }
 // src/core/operators/path.ts
 var PATH_RAMP = Math.tan(6 * Math.PI / 180);
@@ -82371,7 +82628,8 @@ function applyCut(hf, surf, tr, ruts, bank, note, trace) {
 			note?.(q);
 		}
 		const kind = Math.abs(edgeD[q] - half) < step || mask[b * W + a] === 1 && soft[b * W + a] < 1 ? 2 : mask[b * W + a] === 1 ? 1 : 0;
-		if (kind && (trace.zone[q] === 3 || kind > trace.zone[q])) trace.zone[q] = kind;
+		if (kind && (trace.zone[q] === 3 || trace.zone[q] === 4 || kind > trace.zone[q])) trace.zone[q] = kind;
+		else if (!kind && dd < half && (ruts <= 0 || rs >= 1.4) && (trace.zone[q] === 0 || trace.zone[q] === 3)) trace.zone[q] = 4;
 	}
 	const m = Math.ceil(12 / step);
 	for (let j = Math.max(0, J0 - m); j <= Math.min(ny - 1, J1 + m); j++) for (let q = j * nx + Math.max(0, I0 - m); q <= j * nx + Math.min(nx - 1, I1 + m); q++) photoTalus(trace, q, data[q], surf[q]);
@@ -84550,6 +84808,10 @@ function sampleOnGrid(hf, nx, ny, step) {
 		out[j * nx + i] = (hf.get(a, b) * (1 - u) + hf.get(a + 1, b) * u) * (1 - v) + (hf.get(a, b + 1) * (1 - u) + hf.get(a + 1, b + 1) * u) * v;
 	}
 	return out;
+}
+function terrainOnSculptGrid(terrain, cfg) {
+	const [nx, ny] = sculptDims(cfg);
+	return sampleOnGrid(terrain, nx, ny, sculptStepOf(cfg));
 }
 var TALUS_OCTILE = 1.0824;
 function talusSlopeFor(chosen, redFrom) {
@@ -87197,7 +87459,7 @@ function applyRavine(ctx, e) {
 }
 // src/core/operators/relief.ts
 var BAND$1 = 12;
-var relief$1 = {
+var relief$2 = {
 	kind: "relief",
 	label: "Relief continu",
 	version: 1,
@@ -87516,7 +87778,7 @@ function poidsParoi(hf, surface) {
 		return N[q] = w;
 	};
 	const f = (x, y) => {
-		const a = borne$3(x / s, [0, hf.nx - 1.001]), b = borne$3(y / s, [0, hf.ny - 1.001]), i = Math.floor(a), j = Math.floor(b), p = a - i, q = b - j;
+		const a = borne$4(x / s, [0, hf.nx - 1.001]), b = borne$4(y / s, [0, hf.ny - 1.001]), i = Math.floor(a), j = Math.floor(b), p = a - i, q = b - j;
 		return (noeud(i, j) * (1 - p) + noeud(i + 1, j) * p) * (1 - q) + (noeud(i, j + 1) * (1 - p) + noeud(i + 1, j + 1) * p) * q;
 	};
 	memoPoids.set(hf.data, {
@@ -87525,7 +87787,7 @@ function poidsParoi(hf, surface) {
 	});
 	return f;
 }
-var borne$3 = (v, [a, b]) => Math.min(b, Math.max(a, v));
+var borne$4 = (v, [a, b]) => Math.min(b, Math.max(a, v));
 function calerRoche(hf, surface, e, portee = 15) {
 	if (!surface) return null;
 	const s = hf.step, raide = faceRaide(hf, surface);
@@ -87541,7 +87803,7 @@ function calerRoche(hf, surface, e, portee = 15) {
 		}
 	}
 	if (bi < 0) return null;
-	const L = borne$3(e.largeur, ROCHE_REELLE_BOUNDS.largeur), A = Math.ceil(Math.max(3, L / 6) / s);
+	const L = borne$4(e.largeur, ROCHE_REELLE_BOUNDS.largeur), A = Math.ceil(Math.max(3, L / 6) / s);
 	let gx = 0, gy = 0;
 	for (let j = bj - A; j <= bj + A; j++) for (let i = bi - A; i <= bi + A; i++) {
 		if ((i - bi) ** 2 + (j - bj) ** 2 > A * A || !raide(i, j)) continue;
@@ -87552,7 +87814,7 @@ function calerRoche(hf, surface, e, portee = 15) {
 	if (Math.hypot(gx, gy) < 1e-6) return null;
 	const dir = Math.atan2(-gy, -gx), ex = Math.cos(dir), ey = Math.sin(dir);
 	const h = (w) => {
-		const x = borne$3((bi * s + w * ex) / s, [0, hf.nx - 1.001]), y = borne$3((bj * s + w * ey) / s, [0, hf.ny - 1.001]), i = Math.floor(x), j = Math.floor(y), p = x - i, q = y - j;
+		const x = borne$4((bi * s + w * ex) / s, [0, hf.nx - 1.001]), y = borne$4((bj * s + w * ey) / s, [0, hf.ny - 1.001]), i = Math.floor(x), j = Math.floor(y), p = x - i, q = y - j;
 		return (hf.get(i, j) * (1 - p) + hf.get(i + 1, j) * p) * (1 - q) + (hf.get(i, j + 1) * (1 - p) + hf.get(i + 1, j + 1) * p) * q;
 	};
 	const mur = (w) => {
@@ -87564,7 +87826,7 @@ function calerRoche(hf, surface, e, portee = 15) {
 		while (Math.abs(w) < 60 && !mur(w + sens * pas) && (h(w) - h(w + sens * pas)) * sens >= pied * pas) w += sens * pas;
 		return w;
 	};
-	const haut = longe(-1), bas = longe(1), z = borne$3(e.z, [h(bas), h(haut)]);
+	const haut = longe(-1), bas = longe(1), z = borne$4(e.z, [h(bas), h(haut)]);
 	let w = haut;
 	while (w < bas && h(w) > z) w += pas;
 	const u = -(e.x - bi * s) * ey + (e.y - bj * s) * ex;
@@ -87575,8 +87837,8 @@ function calerRoche(hf, surface, e, portee = 15) {
 		z,
 		dir,
 		largeur: L,
-		profondeur: borne$3(e.profondeur, ROCHE_REELLE_BOUNDS.profondeur),
-		inclinaison: borne$3(e.inclinaison, ROCHE_REELLE_BOUNDS.inclinaison),
+		profondeur: borne$4(e.profondeur, ROCHE_REELLE_BOUNDS.profondeur),
+		inclinaison: borne$4(e.inclinaison, ROCHE_REELLE_BOUNDS.inclinaison),
 		miroir: e.miroir
 	};
 }
@@ -87679,7 +87941,7 @@ var rocheReelle = {
 	},
 	drag: (e, _key, x, y) => ({
 		...e,
-		largeur: borne$3(2 * Math.abs(repere(e, x, y)[0]), ROCHE_REELLE_BOUNDS.largeur)
+		largeur: borne$4(2 * Math.abs(repere(e, x, y)[0]), ROCHE_REELLE_BOUNDS.largeur)
 	}),
 	outline: (e) => ({
 		closed: true,
@@ -90305,7 +90567,7 @@ function ligneRayon(ctrl, R, pas, ferme = false) {
 // src/core/operators/traces.ts
 var PAS$1 = 1.5;
 var FERME = 3;
-var BORD$1 = 4;
+var BORD$2 = 4;
 var SORTIE = 12;
 var typeTrace = (e) => TYPES_TRACE[Math.round(e.genre)] ?? "charrette";
 var cote$1 = (e, k) => optional(e[k], TRACE_COTES[typeTrace(e)][k], TRACE_BOUNDS[k][0], TRACE_BOUNDS[k][1]);
@@ -90327,7 +90589,7 @@ function traceDe(e, table) {
 	if (table && !boucle(e.ctrl)) {
 		const sort = ([x, y], [a, b]) => {
 			const l = Math.hypot(x - a, y - b);
-			if (!l || Math.min(x, y, table[0] - x, table[1] - y) > BORD$1) return null;
+			if (!l || Math.min(x, y, table[0] - x, table[1] - y) > BORD$2) return null;
 			return [x + (x - a) / l * SORTIE, y + (y - b) / l * SORTIE];
 		};
 		const n = P.length, k = Math.min(2, n - 1), d = sort(P[0], P[k]), f = sort(P[n - 1], P[n - 1 - k]);
@@ -90565,7 +90827,7 @@ var OPERATORS = [
 	path,
 	stream,
 	stones,
-	relief$1,
+	relief$2,
 	plateau,
 	cliff,
 	valley,
@@ -94254,7 +94516,7 @@ var PIERRE$1 = {
 };
 var COIN = 20 * Math.PI / 180;
 var LISIERE = .4;
-var LOIN = 1e3;
+var LOIN$2 = 1e3;
 var hasard = (x, y, s) => {
 	let n = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(s, 1274126177);
 	n = Math.imul(n ^ n >>> 13, 1103515245);
@@ -94418,7 +94680,7 @@ function poserPierres(b, coupe) {
 	const { mini, maxi, joint: J, bras } = PIERRE$1;
 	return traceBordure(b).chaines.map((C, c) => {
 		const out = [], lit = (s) => coupe(...C.au(Math.min(C.l, Math.max(0, s)))), brasDe = (coin) => bras[0] + (bras[1] - bras[0]) * hasard(coin, 3, b.graine);
-		if (C.l < .5) return C.a >= 0 || C.b >= 0 ? [-1e3, C.l + LOIN] : [];
+		if (C.l < .5) return C.a >= 0 || C.b >= 0 ? [-1e3, C.l + LOIN$2] : [];
 		const N = Math.max(1, Math.ceil(C.l / .5)), en = (k) => k * C.l / N;
 		const net = (a, z) => {
 			const va = lit(a);
@@ -94469,7 +94731,7 @@ function poserPierres(b, coupe) {
 					if (coinZ) gz = cale(gz);
 					reste = 0;
 				}
-				if (coinA) out.push(-1e3, coinZ && !gz ? C.l + LOIN : a + ga);
+				if (coinA) out.push(-1e3, coinZ && !gz ? C.l + LOIN$2 : a + ga);
 				if (n) {
 					const total = (coinZ ? z - gz - J : z) - (coinA ? a + ga + J : a) - (n - 1) * J, L = longueurs(n, total, () => hasard(tir++, c + 7, b.graine));
 					let s = coinA ? a + ga + J : a;
@@ -94478,7 +94740,7 @@ function poserPierres(b, coupe) {
 						s += l + J;
 					}
 				}
-				if (coinZ && gz) out.push(z - gz, C.l + LOIN);
+				if (coinZ && gz) out.push(z - gz, C.l + LOIN$2);
 			}
 			if (bute) out.push(fin, fin);
 		}
@@ -94905,7 +95167,7 @@ function encodeSols(s) {
 		} } : {}
 	};
 }
-var borne$2 = (v, [lo, hi]) => Math.min(hi, Math.max(lo, v));
+var borne$3 = (v, [lo, hi]) => Math.min(hi, Math.max(lo, v));
 function lireTraces(o, len) {
 	const traces = [];
 	for (const t of o.traces) {
@@ -94920,10 +95182,10 @@ function lireTraces(o, len) {
 		traces.push({
 			type: t.type,
 			ligne: t.ligne,
-			voie: borne$2(t.voie, TRACE_BOUNDS.voie),
-			largeur: borne$2(t.largeur, TRACE_BOUNDS.largeur),
-			profondeur: borne$2(t.profondeur, TRACE_BOUNDS.profondeur),
-			usure: borne$2(t.usure, TRACE_BOUNDS.usure),
+			voie: borne$3(t.voie, TRACE_BOUNDS.voie),
+			largeur: borne$3(t.largeur, TRACE_BOUNDS.largeur),
+			profondeur: borne$3(t.profondeur, TRACE_BOUNDS.profondeur),
+			usure: borne$3(t.usure, TRACE_BOUNDS.usure),
 			graine: t.graine
 		});
 	}
@@ -94976,8 +95238,8 @@ function decodeSols(raw, len) {
 			if (s.trace !== void 0 && (!Array.isArray(s.trace) || s.trace.length < 4 || s.trace.length % 2 || !s.trace.every(fini))) return null;
 			sols.push({
 				motif: s.motif,
-				echelle: borne$2(s.echelle, SOL_BOUNDS.echelle),
-				profondeur: borne$2(s.profondeur, SOL_BOUNDS.profondeur),
+				echelle: borne$3(s.echelle, SOL_BOUNDS.echelle),
+				profondeur: borne$3(s.profondeur, SOL_BOUNDS.profondeur),
 				x: s.x,
 				y: s.y,
 				angle: s.angle,
@@ -97990,6 +98252,626 @@ function forEachReinforced(hf, cfg, site, visit) {
 		if (hf.get(i, j) < target && visit(i, j, target)) return;
 	}
 }
+// src/core/sculptDents.ts
+var DIR = 16;
+var PRES = 4;
+var LOIN$1 = 8;
+var RANG$1 = [.06, .25];
+var LIGNE = [1.7, 2.5];
+var PART = [.08, .3];
+var ALTERNE$1 = [.04, .15];
+var LENT = .07;
+var FORT = [.6, 1];
+var GAIN = [.85, 1.05];
+var ramp$2 = (a, b, v) => {
+	const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+	return t * t * (3 - 2 * t);
+};
+var AXES = Array.from({ length: DIR }, (_, a) => [Math.cos(a * Math.PI / DIR), Math.sin(a * Math.PI / DIR)]);
+function flou(src, dur, n, m) {
+	const out = new Float64Array(n * m), un = (a, to, pas) => {
+		for (let k = 0; k < to.length; k++) {
+			const c = pas === 1 ? k % n : Math.floor(k / n), fin = pas === 1 ? n - 1 : m - 1;
+			to[k] = c > 0 && c < fin && !dur[k] && !dur[k - pas] && !dur[k + pas] ? (a[k - pas] + 2 * a[k] + a[k + pas]) / 4 : a[k];
+		}
+	};
+	const t = new Float64Array(n * m);
+	un(src, t, 1);
+	un(t, out, n);
+	return out;
+}
+var relief$1 = (src, dur, n, m) => {
+	const f = flou(flou(src, dur, n, m), dur, n, m);
+	for (let k = 0; k < f.length; k++) f[k] = src[k] - f[k];
+	return f;
+};
+function dents(H, d, dur, n, m) {
+	const r = relief$1(H, dur, n, m), rd = relief$1(d, dur, n, m), K = n * m;
+	const e = new Float64Array(K), ed = new Float64Array(K);
+	for (let k = 0; k < K; k++) if (!dur[k]) {
+		e[k] = r[k] * r[k];
+		ed[k] = rd[k] * rd[k];
+	}
+	const E = flou(e, dur, n, m), ED = flou(ed, dur, n, m);
+	const haut = (i, j) => {
+		let v = 0;
+		for (let y = Math.max(0, j - 1); y <= Math.min(m - 1, j + 1); y++) for (let x = Math.max(0, i - 1); x <= Math.min(n - 1, i + 1); x++) v = Math.max(v, Math.abs(rd[y * n + x]));
+		return v;
+	};
+	let out = null;
+	for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+		const k = j * n + i;
+		if (dur[k] || E[k] < 1e-4 || ED[k] < PART[0] * E[k]) continue;
+		const lire = (f, x, y) => {
+			if (x < 0 || y < 0 || x > n - 1 || y > m - 1) return NaN;
+			const a = Math.min(n - 2, Math.floor(x)), b = Math.min(m - 2, Math.floor(y)), u = x - a, v = y - b, q = b * n + a;
+			if (dur[q] || dur[q + 1] || dur[q + n] || dur[q + n + 1]) return NaN;
+			return (f[q] * (1 - u) + f[q + 1] * u) * (1 - v) + (f[q + n] * (1 - u) + f[q + n + 1] * u) * v;
+		};
+		let max = 0, som = 0, axe = -1;
+		for (let a = 0; a < DIR; a++) {
+			let s = 0, c = 0;
+			for (let t = PRES; t <= LOIN$1; t++) for (const g of [-t, t]) {
+				const w = lire(ED, i + g * AXES[a][0], j + g * AXES[a][1]);
+				if (w === w) {
+					s += w;
+					c++;
+				}
+			}
+			const w = c >= 4 ? s / c : 0;
+			som += w;
+			if (w > max) {
+				max = w;
+				axe = a;
+			}
+		}
+		if (axe < 0) continue;
+		const w = ramp$2(RANG$1[0], RANG$1[1], max / ED[k]) * ramp$2(LIGNE[0], LIGNE[1], max * DIR / som) * ramp$2(PART[0], PART[1], ED[k] / E[k]) * (1 - ramp$2(FORT[0], FORT[1], haut(i, j)));
+		if (w <= 0) continue;
+		const rang = Array.from({ length: 17 }, (_, t) => lire(rd, i + (t - LOIN$1) * AXES[axe][0], j + (t - LOIN$1) * AXES[axe][1]));
+		let va = 0, en = 0;
+		for (let t = 1; t < 16; t++) {
+			const v = rang[t], o = v - (rang[t - 1] + rang[t + 1]) / 2;
+			if (o === o) {
+				va += o * o;
+				en += v * v;
+			}
+		}
+		const alterne = en > 0 ? ramp$2(ALTERNE$1[0], ALTERNE$1[1], va / en) : 0;
+		const borne = 2 * Math.sqrt(Math.max(max, E[k]));
+		let s = 0, c = 0;
+		for (let t = -8; t <= LOIN$1; t++) {
+			const v = t === 0 ? r[k] : lire(r, i + t * AXES[axe][0], j + t * AXES[axe][1]), p = 1 - Math.abs(t) / 9;
+			if (v === v) {
+				s += p * Math.max(-borne, Math.min(borne, v));
+				c += p;
+			}
+		}
+		(out ??= new Float64Array(K))[k] = w * (alterne * (s / c - r[k]) + (1 - alterne) * Math.max(-.07, Math.min(LENT, s / c - r[k])));
+	}
+	if (!out) return null;
+	const apres = relief$1(Array.from(out, (o, k) => H[k] + o), dur, n, m);
+	for (let k = 0; k < K; k++) apres[k] = dur[k] ? 0 : apres[k] * apres[k];
+	const EA = flou(flou(apres, dur, n, m), dur, n, m), EB = flou(E, dur, n, m);
+	for (let k = 0; k < K; k++) if (out[k]) out[k] *= 1 - ramp$2(GAIN[0], GAIN[1], EA[k] / (EB[k] + 1e-9));
+	return out;
+}
+var COURBE = .12;
+var DENT = [1.5, 3];
+var ALTERNE = [.25, .6];
+var RANG = [.25, .5];
+var LOIN = 9;
+var BORD$1 = [1, 3];
+var CHOIX$1 = [.4, .7];
+var FONDU$1 = 1.5;
+var REPRISE = [.04, .16];
+var ramp$1 = (a, b, v) => {
+	const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+	return t * t * (3 - 2 * t);
+};
+var borne$2 = (v, m) => m * Math.tanh(v / m);
+var VIFS_REPRISE = [.4, 1];
+var VIFS = /* @__PURE__ */ new Set([
+	SURFACE.eau,
+	SURFACE.caillou,
+	SURFACE.zone,
+	SURFACE.lave,
+	SURFACE.ballast
+]);
+function bordsNets(hf, st, surface, taille, pose) {
+	const { nx, ny, step, data } = hf, out = new Uint8Array(nx * ny), r = Math.max(1, Math.round(st / step));
+	for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+		const q = j * nx + i, s = surface ? surface[q] : 0;
+		if (pose?.[q]) {
+			out[q] = 1;
+			continue;
+		}
+		if (taille && taille[q] && taille[q] !== 3) continue;
+		if (VIFS.has(s)) out[q] = 2;
+		else if (s === SURFACE.roche) out[q] = 3;
+		else if (s === SURFACE.pave || s === SURFACE.trottoir) {
+			const a = Math.max(0, Math.min(nx - 1 - r, Math.floor(i / r) * r)), b = Math.max(0, Math.min(ny - 1 - r, Math.floor(j / r) * r)), u = (i - a) / r, v = (j - b) / r, k = b * nx + a;
+			const lin = (data[k] * (1 - u) + data[k + r] * u) * (1 - v) + (data[k + r * nx] * (1 - u) + data[k + r * nx + r] * u) * v;
+			if (Math.abs(data[q] - lin) > .08) out[q] = 1;
+		}
+	}
+	return out;
+}
+function suivreNoeuds(hf, s, v) {
+	const { nx, ny, step, data } = hf, st = s.step, n = s.nx, m = s.ny, d = s.data;
+	if (step >= st) return;
+	if (!v.partout && !v.taille) return;
+	if (v.nodes.length !== d.length || v.dur.length !== data.length) return;
+	const K = n * m;
+	const dur = new Uint8Array(K), laisse = new Uint8Array(K), vif = new Uint8Array(K), H = new Float64Array(K), h = Math.floor(st / step / 2);
+	for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+		const k = j * n + i, a = Math.round(i * st / step), b = Math.round(j * st / step);
+		H[k] = v.nodes[k] + d[k];
+		for (let y = Math.max(0, b - h); y <= Math.min(ny - 1, b + h) && !dur[k]; y++) for (let x = Math.max(0, a - h); x <= Math.min(nx - 1, a + h); x++) if (v.dur[y * nx + x]) {
+			const e = v.dur[y * nx + x];
+			if (e === 1) {
+				dur[k] = 1;
+				break;
+			}
+			if (e === 2) vif[k] = 1;
+			else laisse[k] = 1;
+		}
+		if (dur[k] || vif[k]) laisse[k] = 1;
+	}
+	const autour = voisins(vif, n, m);
+	const N = Float64Array.from(H), taille = new Uint8Array(K), bande = new Uint8Array(K);
+	const fin = (k) => Math.min(ny - 1, Math.round(Math.floor(k / n) * st / step)) * nx + Math.min(nx - 1, Math.round(k % n * st / step));
+	if (v.taille) for (let k = 0; k < K; k++) {
+		const z = v.taille[fin(k)];
+		taille[k] = z === 1 || z === 2 ? 1 : 0;
+		bande[k] = z === 4 ? 1 : 0;
+	}
+	const prox = taille.includes(1) ? voisins(voisins(taille, n, m), n, m) : null;
+	if (v.partout && prox) {
+		const G = new Float64Array(K);
+		for (let k = 0; k < K; k++) G[k] = v.fin[k] + d[k];
+		const carre = (a) => {
+			const e = relief$1(a, dur, n, m);
+			for (let k = 0; k < K; k++) e[k] *= e[k];
+			return flou(flou(sansPointe(e, n, m), dur, n, m), dur, n, m);
+		};
+		const EV = carre(H), EF = carre(G);
+		for (let k = 0; k < K; k++) if (prox[k] && !dur[k]) N[k] += ramp$1(CHOIX$1[0], CHOIX$1[1], EV[k] / (EV[k] + EF[k] + 1e-4)) * (G[k] - H[k]);
+	}
+	if (prox) {
+		const aucun = new Uint8Array(K), pres = gauss(gauss(prox, aucun, n, m), aucun, n, m), N0 = Float64Array.from(N);
+		const lisse = (src) => gauss(mediane(src, dur, n, m), dur, n, m), f1 = lisse(N0), f2 = lisse(f1), nu = lisse(v.nodes);
+		const C = new Float64Array(K), C2 = new Float64Array(K), S = new Float64Array(K);
+		for (let k = 0; k < K; k++) if (!dur[k]) {
+			C[k] = f1[k] - N0[k];
+			C2[k] = f2[k] - N0[k];
+			S[k] = C[k] - (nu[k] - v.nodes[k]);
+		}
+		const large = gauss(gauss(C2, dur, n, m), dur, n, m);
+		for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+			const k = j * n + i, c = C2[k] - large[k];
+			if (pres[k] <= 0 || dur[k] || autour[k] || Math.abs(c) < .001) continue;
+			let som = 0, abs = 0, r1 = 0, r2 = 0, r3 = 0;
+			for (let y = Math.max(0, j - LOIN); y <= Math.min(m - 1, j + LOIN); y++) for (let x = Math.max(0, i - LOIN); x <= Math.min(n - 1, i + LOIN); x++) {
+				const w = C[y * n + x], e = C[k] < 0 ? -S[y * n + x] : S[y * n + x], gx = Math.abs(x - i), gy = Math.abs(y - j);
+				if (gx <= 3 && gy <= 3) {
+					som += w;
+					abs += Math.abs(w);
+				}
+				if (e <= r3 || gx < 2 && gy < 2) continue;
+				if (e > r1) {
+					r3 = r2;
+					r2 = r1;
+					r1 = e;
+				} else if (e > r2) {
+					r3 = r2;
+					r2 = e;
+				} else r3 = e;
+			}
+			if (abs > 0 && C[k] !== 0) N[k] += pres[k] * ramp$1(RANG[0], RANG[1], r3 / Math.abs(C[k])) * ramp$1(ALTERNE[0], ALTERNE[1], 1 - Math.abs(som) / abs) * c * (1 - ramp$1(DENT[0], DENT[1], Math.abs(c)));
+		}
+	}
+	const ote = v.partout ? dentsParSol(N, d, laisse, v.sol, n, m) : null, corr = new Float64Array(K);
+	if (ote) {
+		const o2 = dentsParSol(N.map((h, k) => h + ote[k]), ote.map((o, k) => o + d[k]), laisse, v.sol, n, m);
+		if (o2) for (let k = 0; k < K; k++) ote[k] += o2[k];
+	}
+	if (ote) {
+		for (let k = 0; k < K; k++) if (ote[k]) {
+			N[k] += ote[k];
+			corr[k] = ramp$1(.004, .02, Math.abs(ote[k]));
+		}
+	}
+	const part = new Float64Array(K);
+	for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+		const k = j * n + i, [a, b] = autour[k] ? VIFS_REPRISE : REPRISE;
+		if ((prox && prox[k] || bande[k]) && !autour[k]) {
+			part[k] = 1;
+			continue;
+		}
+		if (!v.partout) continue;
+		let pli = 0;
+		if (i > 0 && i + 1 < n) pli = Math.abs(d[k - 1] + d[k + 1] - 2 * d[k]);
+		if (j > 0 && j + 1 < m) pli = Math.max(pli, Math.abs(d[k - n] + d[k + n] - 2 * d[k]));
+		part[k] = ramp$1(a, b, pli);
+	}
+	if (ote) {
+		for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) if (corr[j * n + i]) for (let y = Math.max(0, j - 1); y <= Math.min(m - 1, j + 1); y++) for (let x = Math.max(0, i - 1); x <= Math.min(n - 1, i + 1); x++) part[y * n + x] = Math.max(part[y * n + x], corr[j * n + i]);
+	}
+	const g1 = voisins(dur, n, m), g2 = voisins(g1, n, m);
+	for (let k = 0; k < K; k++) if (g1[k]) part[k] = 0;
+	const net = new Float32Array(nx * ny), hors = new Float32Array(nx * ny);
+	let agit = false;
+	for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+		const q = j * nx + i, a = Math.min(n - 2, Math.floor(i * step / st)), k = Math.min(m - 2, Math.floor(j * step / st)) * n + a;
+		net[q] = v.dur[q] === 1 ? 0 : 1e6;
+		const on = d[k] !== 0 || d[k + 1] !== 0 || d[k + n] !== 0 || d[k + n + 1] !== 0;
+		hors[q] = on ? 1e6 : 0;
+		if (on) agit = true;
+	}
+	if (!agit) return;
+	spread(net, nx, ny, step);
+	spread(hors, nx, ny, step);
+	const at = (i, j) => N[Math.min(m - 1, Math.max(0, j)) * n + Math.min(n - 1, Math.max(0, i))];
+	for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+		const q = j * nx + i;
+		if (hors[q] <= 0 || net[q] <= BORD$1[0]) continue;
+		const fx = i * step / st, fy = j * step / st;
+		if (fx > n - 1 || fy > m - 1) continue;
+		const a = Math.min(n - 2, Math.floor(fx)), b = Math.min(m - 2, Math.floor(fy)), u = fx - a, w = fy - b, k = b * n + a;
+		const W = ((part[k] * (1 - u) + part[k + 1] * u) * (1 - w) + (part[k + n] * (1 - u) + part[k + n + 1] * u) * w) * ramp$1(0, FONDU$1 * st, hors[q]) * ramp$1(BORD$1[0], BORD$1[1], net[q]);
+		if (W <= 0) continue;
+		const lin = (N[k] * (1 - u) + N[k + 1] * u) * (1 - w) + (N[k + n] * (1 - u) + N[k + n + 1] * u) * w;
+		let cub = 0;
+		const cu = poids(u), cw = poids(w);
+		for (let y = 0; y < 4; y++) {
+			let l = 0;
+			for (let x = 0; x < 4; x++) l += cu[x] * at(a - 1 + x, b - 1 + y);
+			cub += cw[y] * l;
+		}
+		const c = 1 - ((g2[k] * (1 - u) + g2[k + 1] * u) * (1 - w) + (g2[k + n] * (1 - u) + g2[k + n + 1] * u) * w);
+		data[q] += W * (lin + borne$2(cub - lin, COURBE) * c - data[q]);
+	}
+}
+function dentsParSol(N, d, laisse, sol, n, m) {
+	if (!sol || !sol.includes(1)) return dents(N, d, laisse, n, m);
+	const a = laisse.slice(), b = laisse.slice(), bord = voisins(voisins(sol, n, m), n, m);
+	for (let k = 0; k < sol.length; k++) if (sol[k]) a[k] = 1;
+	else b[k] = 1;
+	const terre = dents(N, d, a, n, m), chaussee = dents(N, d, b, n, m), out = terre ?? new Float64Array(sol.length);
+	for (let k = 0; k < sol.length; k++) if (bord[k]) out[k] = sol[k] && chaussee ? chaussee[k] : 0;
+	return out;
+}
+var poids = (t) => [
+	((-t + 2) * t - 1) * t / 2,
+	((3 * t - 5) * t * t + 2) / 2,
+	((-3 * t + 4) * t + 1) * t / 2,
+	(t - 1) * t * t / 2
+];
+function mediane(src, dur, n, m) {
+	const out = new Float64Array(n * m), t = [];
+	for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+		const k = j * n + i;
+		out[k] = src[k];
+		if (dur[k]) continue;
+		t.length = 0;
+		for (const [x, y] of PAIRES) {
+			if (i - x < 0 || i + x >= n || j - y < 0 || j + y >= m || i + x < 0) continue;
+			const p = k + y * n + x, o = k - y * n - x;
+			if (dur[p] || dur[o]) continue;
+			t.push(src[p], src[o]);
+		}
+		t.push(src[k]);
+		t.sort((a, b) => a - b);
+		out[k] = t[t.length >> 1];
+	}
+	return out;
+}
+var PAIRES = [
+	[1, 0],
+	[0, 1],
+	[1, 1],
+	[-1, 1]
+];
+function gauss(src, dur, n, m) {
+	const out = new Float64Array(n * m), g1 = Math.exp(-1 / .72), g2 = g1 * g1;
+	for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+		const k = j * n + i;
+		if (dur[k]) {
+			out[k] = src[k];
+			continue;
+		}
+		let v = src[k], p = 1;
+		for (const [x, y] of PAIRES) {
+			if (i - x < 0 || i + x >= n || i + x < 0 || i - x >= n || j - y < 0 || j + y >= m) continue;
+			const a = k + y * n + x, o = k - y * n - x;
+			if (dur[a] || dur[o]) continue;
+			const g = x && y ? g2 : g1;
+			v += g * (src[a] + src[o]);
+			p += 2 * g;
+		}
+		out[k] = v / p;
+	}
+	return out;
+}
+function sansPointe(e, n, m) {
+	const out = new Float64Array(n * m);
+	for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+		let a = 0, b = 0, c = 0;
+		for (let y = Math.max(0, j - 1); y <= Math.min(m - 1, j + 1); y++) for (let x = Math.max(0, i - 1); x <= Math.min(n - 1, i + 1); x++) {
+			const v = e[y * n + x];
+			if (v > a) {
+				c = b;
+				b = a;
+				a = v;
+			} else if (v > b) {
+				c = b;
+				b = v;
+			} else if (v > c) c = v;
+		}
+		out[j * n + i] = Math.min(e[j * n + i], c);
+	}
+	return out;
+}
+function voisins(src, n, m) {
+	const t = new Float64Array(n * m), out = new Float64Array(n * m);
+	for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+		const k = j * n + i;
+		t[k] = Math.max(src[k], i > 0 ? src[k - 1] : 0, i + 1 < n ? src[k + 1] : 0);
+	}
+	for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+		const k = j * n + i;
+		out[k] = Math.max(t[k], j > 0 ? t[k - n] : 0, j + 1 < m ? t[k + n] : 0);
+	}
+	return out;
+}
+function spread(D, w, h, step) {
+	const e = step, x = step * Math.SQRT2;
+	for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) {
+		const c = b * w + a;
+		if (a > 0) D[c] = Math.min(D[c], D[c - 1] + e);
+		if (b > 0) {
+			D[c] = Math.min(D[c], D[c - w] + e);
+			if (a > 0) D[c] = Math.min(D[c], D[c - w - 1] + x);
+			if (a + 1 < w) D[c] = Math.min(D[c], D[c - w + 1] + x);
+		}
+	}
+	for (let b = h - 1; b >= 0; b--) for (let a = w - 1; a >= 0; a--) {
+		const c = b * w + a;
+		if (a + 1 < w) D[c] = Math.min(D[c], D[c + 1] + e);
+		if (b + 1 < h) {
+			D[c] = Math.min(D[c], D[c + w] + e);
+			if (a + 1 < w) D[c] = Math.min(D[c], D[c + w + 1] + x);
+			if (a > 0) D[c] = Math.min(D[c], D[c + w - 1] + x);
+		}
+	}
+}
+// src/core/sculptMask.ts
+var DEFAULT_MASKS = {
+	slope: "all",
+	angle: 25,
+	elements: false,
+	gap: 1
+};
+function cleanMasks(j) {
+	const o = j && typeof j === "object" ? j : {}, d = DEFAULT_MASKS;
+	return {
+		slope: o.slope === "steep" || o.slope === "gentle" ? o.slope : "all",
+		angle: typeof o.angle === "number" && Number.isFinite(o.angle) ? Math.min(60, Math.max(5, o.angle)) : d.angle,
+		elements: o.elements === true,
+		gap: typeof o.gap === "number" && Number.isFinite(o.gap) ? Math.min(10, Math.max(0, o.gap)) : d.gap
+	};
+}
+function nodeSlopes(base, s, nx, ny, step = 2) {
+	const n = nx * ny, h = new Float32Array(n), out = new Float32Array(n);
+	const b = base && base.length === n ? base : null, d = s && s.nx === nx && s.ny === ny ? s.data : null;
+	if (b) h.set(b);
+	if (d) for (let k = 0; k < n; k++) h[k] += d[k];
+	for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+		const k = j * nx + i, z = h[k];
+		let gx = 0, gy = 0;
+		if (i > 0) gx = Math.abs(z - h[k - 1]);
+		if (i + 1 < nx) gx = Math.max(gx, Math.abs(z - h[k + 1]));
+		if (j > 0) gy = Math.abs(z - h[k - nx]);
+		if (j + 1 < ny) gy = Math.max(gy, Math.abs(z - h[k + nx]));
+		out[k] = Math.hypot(gx, gy) / step;
+	}
+	return out;
+}
+function slopeWeights(tan, mode, angle) {
+	if (mode === "all") return null;
+	const rad = Math.PI / 180;
+	const lo = Math.tan(Math.max(.1, angle - 2) * rad), hi = Math.tan(Math.min(89, angle + 2) * rad);
+	const out = new Float32Array(tan.length), steep = mode === "steep";
+	for (let k = 0; k < tan.length; k++) {
+		const t = tan[k] <= lo ? 0 : tan[k] >= hi ? 1 : (tan[k] - lo) / (hi - lo);
+		out[k] = steep ? t : 1 - t;
+	}
+	return out;
+}
+var PROTECTED_SURFACES = [
+	SURFACE.chemin,
+	SURFACE.eau,
+	SURFACE.pave,
+	SURFACE.trottoir,
+	SURFACE.ballast
+];
+var elementMargin = (surfaceStep) => 4 + 1.5 * surfaceStep;
+function elementWeights(surface, gnx, gny, gstep, nx, ny, codes = PROTECTED_SURFACES, step = 2) {
+	if (!surface || surface.length !== gnx * gny) return null;
+	const is = /* @__PURE__ */ new Uint8Array(256);
+	for (const c of codes) is[c] = 1;
+	const D = elementMargin(gstep), eps = 1e-6;
+	const rows = new Uint8Array(gny * nx), used = new Uint8Array(gny);
+	let any = false;
+	for (let j = 0; j < gny; j++) {
+		const from = j * gnx, to = j * nx;
+		for (let i = 0; i < gnx; i++) {
+			if (!is[surface[from + i]]) continue;
+			let i1 = i;
+			while (i1 + 1 < gnx && is[surface[from + i1 + 1]]) i1++;
+			const a = Math.max(0, Math.ceil((i * gstep - D) / step - eps)), b = Math.min(nx - 1, Math.floor((i1 * gstep + D) / step + eps));
+			for (let q = a; q <= b; q++) rows[to + q] = 1;
+			if (a <= b) {
+				used[j] = 1;
+				any = true;
+			}
+			i = i1;
+		}
+	}
+	if (!any) return null;
+	const out = new Float32Array(nx * ny).fill(1);
+	for (let j = 0; j < gny; j++) {
+		if (!used[j]) continue;
+		const y = j * gstep, a = Math.max(0, Math.ceil((y - D) / step - eps)), b = Math.min(ny - 1, Math.floor((y + D) / step + eps));
+		const from = j * nx;
+		for (let r = a; r <= b; r++) {
+			const to = r * nx;
+			for (let q = 0; q < nx; q++) if (rows[from + q]) out[to + q] = 0;
+		}
+	}
+	return out;
+}
+var wallReach = (e) => {
+	const w = clampWall(e);
+	return w.thickness / 2 + (w.coping ? copingStyleOf(w) === 1 ? .5 : isDry(w) ? .4 : .2 : 0);
+};
+function footprintWeights(elements, nx, ny, gap, step = 2) {
+	if (!elements || !elements.length) return null;
+	const g = Math.max(0, gap), eps = 1e-6;
+	let out = null;
+	const box = (x0, x1, y0, y1, inside) => {
+		const i0 = Math.max(0, Math.ceil(x0 / step - eps)), i1 = Math.min(nx - 1, Math.floor(x1 / step + eps));
+		const j0 = Math.max(0, Math.ceil(y0 / step - eps)), j1 = Math.min(ny - 1, Math.floor(y1 / step + eps));
+		for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+			const k = j * nx + i;
+			if (out && out[k] === 0) continue;
+			if (inside(i * step, j * step)) (out ??= new Float32Array(nx * ny).fill(1))[k] = 0;
+		}
+	};
+	for (const e0 of elements) {
+		const e = e0.kind === "walledTerrace" ? terraceWall(e0) : e0;
+		if (e.kind === "wall") {
+			if (e.ctrl.length < 2) continue;
+			const w = clampWall(e), t = wallTrack(w), pil = pillarsOn(w, t.len), pw = pillarWidth(w), P = t.pts;
+			const floor = step - WALL_CORE_INSET;
+			const hw = Math.max(wallReach(w) + g, w.thickness / 2 - WALL_CORE_INSET + step), hp = Math.max(pw / 2 + g, pw / 2 + floor);
+			const ov = Math.max(g, floor), R = Math.max(hw, hp * Math.SQRT2) + ov + step;
+			const inside = (x, y) => {
+				const f = frameOf$2(t, x, y);
+				if (pil.start && f.a <= pw || pil.end && f.a >= t.len - pw) return Math.abs(f.s) <= hp + eps && f.over <= ov + eps;
+				return f.over > 0 ? Math.abs(f.s) <= hw + eps && f.over <= ov + eps : f.d <= hw + eps;
+			};
+			for (let k = 0; k + 1 < P.length; k++) box(Math.min(P[k][0], P[k + 1][0]) - R, Math.max(P[k][0], P[k + 1][0]) + R, Math.min(P[k][1], P[k + 1][1]) - R, Math.max(P[k][1], P[k + 1][1]) + R, inside);
+		} else if (e.kind === "decor") {
+			const R = Math.hypot(e.w, e.d) / 2 + g + step;
+			box(e.x - R, e.x + R, e.y - R, e.y + R, (x, y) => footSdf(e, x, y) <= g + eps);
+		}
+	}
+	return out;
+}
+function mulWeights(a, b) {
+	if (!a || !b || a.length !== b.length) return a ?? b;
+	const out = new Float32Array(a.length);
+	for (let k = 0; k < a.length; k++) out[k] = a[k] * b[k];
+	return out;
+}
+function fitPaint(m, nx, ny) {
+	const data = new Float32Array(nx * ny);
+	if (m) for (let j = 0; j < Math.min(ny, m.ny); j++) for (let i = 0; i < Math.min(nx, m.nx); i++) data[j * nx + i] = m.data[j * m.nx + i];
+	return {
+		nx,
+		ny,
+		data
+	};
+}
+function isEmptyPaint(m) {
+	if (!m) return true;
+	const d = m.data;
+	for (let k = 0; k < d.length; k++) if (d[k] !== 0) return false;
+	return true;
+}
+var falloff = (r, R, hard = 0) => {
+	if (r >= R) return 0;
+	const h = Math.min(.95, Math.max(0, hard)) * R;
+	return r <= h ? 1 : .5 * (1 + Math.cos(Math.PI * (r - h) / (R - h)));
+};
+function paintDab(m, x, y, radius, hardness, erase, step = 2) {
+	const i0 = Math.max(0, Math.floor((x - radius) / step)), i1 = Math.min(m.nx - 1, Math.ceil((x + radius) / step));
+	const j0 = Math.max(0, Math.floor((y - radius) / step)), j1 = Math.min(m.ny - 1, Math.ceil((y + radius) / step));
+	for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+		const w = falloff(Math.hypot(i * step - x, j * step - y), radius, hardness);
+		if (w <= 0) continue;
+		const k = j * m.nx + i;
+		m.data[k] = erase ? Math.min(m.data[k], 1 - w) : Math.max(m.data[k], w);
+	}
+}
+function paintSegment(m, from, to, radius, hardness, erase, carry, step = 2) {
+	const L = Math.hypot(to[0] - from[0], to[1] - from[1]), sp = Math.max(.5, radius / 4);
+	let t = sp - carry;
+	while (t <= L) {
+		const u = L === 0 ? 0 : t / L;
+		paintDab(m, from[0] + (to[0] - from[0]) * u, from[1] + (to[1] - from[1]) * u, radius, hardness, erase, step);
+		t += sp;
+	}
+	return L - (t - sp);
+}
+function invertPaint(m) {
+	const data = new Float32Array(m.data.length);
+	for (let k = 0; k < data.length; k++) data[k] = 1 - m.data[k];
+	return {
+		nx: m.nx,
+		ny: m.ny,
+		data
+	};
+}
+function blurPaint(m, radius = 6, step = 2) {
+	const r = Math.max(1, Math.round(radius / step)), { nx, ny } = m;
+	let src = Float32Array.from(m.data), dst = new Float32Array(src.length);
+	const pre = new Float64Array(Math.max(nx, ny) + 1);
+	const pass = (count, lines, at) => {
+		for (let l = 0; l < lines; l++) {
+			for (let q = 0; q < count; q++) pre[q + 1] = pre[q] + src[at(l, q)];
+			for (let q = 0; q < count; q++) {
+				const a = Math.max(0, q - r), b = Math.min(count - 1, q + r);
+				dst[at(l, q)] = (pre[b + 1] - pre[a]) / (b - a + 1);
+			}
+		}
+		[src, dst] = [dst, src];
+	};
+	for (let k = 0; k < 2; k++) {
+		pass(nx, ny, (j, i) => j * nx + i);
+		pass(ny, nx, (i, j) => j * nx + i);
+	}
+	for (let k = 0; k < src.length; k++) src[k] = src[k] < 1e-4 ? 0 : src[k] > .9999 ? 1 : src[k];
+	return {
+		nx,
+		ny,
+		data: src
+	};
+}
+function combineGuard(nodes, slope, elements, paint) {
+	const a = guardFor(slope, nodes), b = guardFor(elements, nodes), c = paint ? guardFor(paint.data, nodes) : null;
+	if (!a && !b && !c) return null;
+	const out = new Float32Array(nodes);
+	let low = 1;
+	for (let k = 0; k < nodes; k++) {
+		let w = 1;
+		if (a) w *= a[k];
+		if (b) w *= b[k];
+		if (c) w *= 1 - c[k];
+		w = w >= 1 ? 1 : w > 0 ? w : 0;
+		out[k] = w;
+		if (w < low) low = w;
+	}
+	return low < 1 ? out : null;
+}
+function protectedShare(guard) {
+	if (!guard || !guard.length) return 0;
+	let sum = 0;
+	for (let k = 0; k < guard.length; k++) sum += 1 - guard[k];
+	return sum / guard.length;
+}
 // src/core/sculptWalls.ts
 function sculptWalls(cfg, elements) {
 	const walls = wallsOf(elements).filter((e) => e.ctrl.length >= 2);
@@ -99071,13 +99953,65 @@ function buildTerrain(cfg, elements, mod, finish = null) {
 		walls: sculptWalls(cfg, landscape?.elements ?? elements)
 	};
 }
+var vus = /* @__PURE__ */ new WeakMap();
+function suivreApercu(hf, stage, sculpt) {
+	if (isEmptySculpt(sculpt)) return;
+	const { cfg, terrain, landscape } = stage, s = sculpt, pas = previewStep(cfg), partout = pas > effectiveStep(cfg) + 1e-9 && pas >= s.step - 1e-9;
+	const taille = landscape?.talus?.zone ?? null;
+	if (terrain.step >= s.step || !partout && !taille) return;
+	let nodes = vus.get(stage);
+	if (!nodes) {
+		const t = partout ? buildTerrain({
+			...cfg,
+			step: pas
+		}, stage.elements, stage.mod, stage.finish).terrain : terrain;
+		vus.set(stage, nodes = terrainOnSculptGrid(t, cfg));
+	}
+	const pose = new Uint8Array(terrain.data.length), W = stage.walls?.wall, st = s.step;
+	const { nx, ny, step } = terrain, marque = (x0, x1, y0, y1, dans) => {
+		for (let j = Math.max(0, Math.ceil(y0 / step)); j <= Math.min(ny - 1, Math.floor(y1 / step)); j++) for (let i = Math.max(0, Math.ceil(x0 / step)); i <= Math.min(nx - 1, Math.floor(x1 / step)); i++) if (dans(i * step, j * step)) pose[j * nx + i] = 1;
+	};
+	if (W && W.length === s.data.length) {
+		for (let k = 0; k < W.length; k++) if (W[k]) {
+			const x = k % s.nx * st, y = Math.floor(k / s.nx) * st;
+			marque(x - st, x + st, y - st, y + st, () => true);
+		}
+	}
+	const m = Math.round(3 * st / step), pres = (i, j) => {
+		if (taille) {
+			for (let y = Math.max(0, j - m); y <= Math.min(ny - 1, j + m); y++) for (let x = Math.max(0, i - m); x <= Math.min(nx - 1, i + m); x++) if (taille[y * nx + x] === 2 || taille[y * nx + x] === 1) return true;
+		}
+		return false;
+	};
+	for (let k = 0; k < nodes.length; k++) {
+		const x = Math.min(nx - 1, Math.round(k % s.nx * st / step)), y = Math.min(ny - 1, Math.round(Math.floor(k / s.nx) * st / step)), q = y * nx + x;
+		if (Math.abs(nodes[k] - terrain.data[q]) > .1 && !pres(x, y)) marque((x - 1) * step, (x + 1) * step, (y - 1) * step, (y + 1) * step, () => true);
+	}
+	for (const e of landscape?.elements ?? stage.elements ?? []) if (e.kind === "decor" && !e.accessoire) {
+		const R = Math.max(shieldExtent(e, pas), Math.hypot(e.w, e.d) / 2) + 2 + pas;
+		marque(e.x - R, e.x + R, e.y - R, e.y + R, (x, y) => footSdf(e, x, y) <= 1 || anchored(e) && shieldSdf(e, x, y, pas) < 1.5 + pas);
+	}
+	const surf = landscape?.surface, sol = surf ? new Uint8Array(nodes.length) : null;
+	if (surf && sol) for (let k = 0; k < sol.length; k++) {
+		const q = Math.min(ny - 1, Math.round(Math.floor(k / s.nx) * st / step)) * nx + Math.min(nx - 1, Math.round(k % s.nx * st / step));
+		sol[k] = PROTECTED_SURFACES.includes(surf[q]) && !(taille && taille[q] && taille[q] !== 3) ? 1 : 0;
+	}
+	suivreNoeuds(hf, s, {
+		sol,
+		nodes,
+		fin: partout ? terrainOnSculptGrid(terrain, cfg) : nodes,
+		dur: bordsNets(terrain, st, landscape?.surface ?? null, taille, pose),
+		taille,
+		partout
+	});
+}
 function sculptTable(stage, sculpt = null) {
 	const { cfg, elements, mod, finish, terrain, landscape } = stage;
 	const sculpted = new Heightfield(terrain.nx, terrain.ny, terrain.step, Float32Array.from(terrain.data));
 	const decor = (elements ?? []).filter((e) => e.kind === "decor");
 	const bare = cfg.piece && !isEmptySculpt(sculpt) ? new Heightfield(terrain.nx, terrain.ny, terrain.step, Float32Array.from(terrain.data)) : null;
 	applySculpt(sculpted, sculpt, bare, stage.walls?.wall ?? null);
-	lisserTalus(sculpted, sculpt, landscape?.talus);
+	suivreApercu(sculpted, stage, sculpt);
 	if (!isEmptySculpt(sculpt)) shieldAnchors(sculpted, terrain, decor);
 	applyFinish(sculpted, cfg, landscape?.surface ?? null, finish);
 	const origin = mod ? originRelief(mod, cfg.base, terrain.step, terrain.nx) : null;
@@ -103194,7 +104128,7 @@ function accessEdgeNote(cfg, e) {
 }
 // src/core/version.ts
 var APP_VERSION = "0.1.0";
-var APP_COMMIT = "4c720266";
+var APP_COMMIT = "023dbe24";
 var APP_DATE = "2026-12-29";
 var APP_STAGE = "bêta";
 var APP_STAGE_EN = "beta";
@@ -159363,232 +160297,6 @@ var SolTexture = (0, import_react.memo)(function SolTexture({ sol, cote, dalle, 
 		renderOrder: -1
 	});
 });
-// src/core/sculptMask.ts
-var DEFAULT_MASKS = {
-	slope: "all",
-	angle: 25,
-	elements: false,
-	gap: 1
-};
-function cleanMasks(j) {
-	const o = j && typeof j === "object" ? j : {}, d = DEFAULT_MASKS;
-	return {
-		slope: o.slope === "steep" || o.slope === "gentle" ? o.slope : "all",
-		angle: typeof o.angle === "number" && Number.isFinite(o.angle) ? Math.min(60, Math.max(5, o.angle)) : d.angle,
-		elements: o.elements === true,
-		gap: typeof o.gap === "number" && Number.isFinite(o.gap) ? Math.min(10, Math.max(0, o.gap)) : d.gap
-	};
-}
-function nodeSlopes(base, s, nx, ny, step = 2) {
-	const n = nx * ny, h = new Float32Array(n), out = new Float32Array(n);
-	const b = base && base.length === n ? base : null, d = s && s.nx === nx && s.ny === ny ? s.data : null;
-	if (b) h.set(b);
-	if (d) for (let k = 0; k < n; k++) h[k] += d[k];
-	for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-		const k = j * nx + i, z = h[k];
-		let gx = 0, gy = 0;
-		if (i > 0) gx = Math.abs(z - h[k - 1]);
-		if (i + 1 < nx) gx = Math.max(gx, Math.abs(z - h[k + 1]));
-		if (j > 0) gy = Math.abs(z - h[k - nx]);
-		if (j + 1 < ny) gy = Math.max(gy, Math.abs(z - h[k + nx]));
-		out[k] = Math.hypot(gx, gy) / step;
-	}
-	return out;
-}
-function slopeWeights(tan, mode, angle) {
-	if (mode === "all") return null;
-	const rad = Math.PI / 180;
-	const lo = Math.tan(Math.max(.1, angle - 2) * rad), hi = Math.tan(Math.min(89, angle + 2) * rad);
-	const out = new Float32Array(tan.length), steep = mode === "steep";
-	for (let k = 0; k < tan.length; k++) {
-		const t = tan[k] <= lo ? 0 : tan[k] >= hi ? 1 : (tan[k] - lo) / (hi - lo);
-		out[k] = steep ? t : 1 - t;
-	}
-	return out;
-}
-var PROTECTED_SURFACES = [
-	SURFACE.chemin,
-	SURFACE.eau,
-	SURFACE.pave,
-	SURFACE.trottoir,
-	SURFACE.ballast
-];
-var elementMargin = (surfaceStep) => 4 + 1.5 * surfaceStep;
-function elementWeights(surface, gnx, gny, gstep, nx, ny, codes = PROTECTED_SURFACES, step = 2) {
-	if (!surface || surface.length !== gnx * gny) return null;
-	const is = /* @__PURE__ */ new Uint8Array(256);
-	for (const c of codes) is[c] = 1;
-	const D = elementMargin(gstep), eps = 1e-6;
-	const rows = new Uint8Array(gny * nx), used = new Uint8Array(gny);
-	let any = false;
-	for (let j = 0; j < gny; j++) {
-		const from = j * gnx, to = j * nx;
-		for (let i = 0; i < gnx; i++) {
-			if (!is[surface[from + i]]) continue;
-			let i1 = i;
-			while (i1 + 1 < gnx && is[surface[from + i1 + 1]]) i1++;
-			const a = Math.max(0, Math.ceil((i * gstep - D) / step - eps)), b = Math.min(nx - 1, Math.floor((i1 * gstep + D) / step + eps));
-			for (let q = a; q <= b; q++) rows[to + q] = 1;
-			if (a <= b) {
-				used[j] = 1;
-				any = true;
-			}
-			i = i1;
-		}
-	}
-	if (!any) return null;
-	const out = new Float32Array(nx * ny).fill(1);
-	for (let j = 0; j < gny; j++) {
-		if (!used[j]) continue;
-		const y = j * gstep, a = Math.max(0, Math.ceil((y - D) / step - eps)), b = Math.min(ny - 1, Math.floor((y + D) / step + eps));
-		const from = j * nx;
-		for (let r = a; r <= b; r++) {
-			const to = r * nx;
-			for (let q = 0; q < nx; q++) if (rows[from + q]) out[to + q] = 0;
-		}
-	}
-	return out;
-}
-var wallReach = (e) => {
-	const w = clampWall(e);
-	return w.thickness / 2 + (w.coping ? copingStyleOf(w) === 1 ? .5 : isDry(w) ? .4 : .2 : 0);
-};
-function footprintWeights(elements, nx, ny, gap, step = 2) {
-	if (!elements || !elements.length) return null;
-	const g = Math.max(0, gap), eps = 1e-6;
-	let out = null;
-	const box = (x0, x1, y0, y1, inside) => {
-		const i0 = Math.max(0, Math.ceil(x0 / step - eps)), i1 = Math.min(nx - 1, Math.floor(x1 / step + eps));
-		const j0 = Math.max(0, Math.ceil(y0 / step - eps)), j1 = Math.min(ny - 1, Math.floor(y1 / step + eps));
-		for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-			const k = j * nx + i;
-			if (out && out[k] === 0) continue;
-			if (inside(i * step, j * step)) (out ??= new Float32Array(nx * ny).fill(1))[k] = 0;
-		}
-	};
-	for (const e0 of elements) {
-		const e = e0.kind === "walledTerrace" ? terraceWall(e0) : e0;
-		if (e.kind === "wall") {
-			if (e.ctrl.length < 2) continue;
-			const w = clampWall(e), t = wallTrack(w), pil = pillarsOn(w, t.len), pw = pillarWidth(w), P = t.pts;
-			const floor = step - WALL_CORE_INSET;
-			const hw = Math.max(wallReach(w) + g, w.thickness / 2 - WALL_CORE_INSET + step), hp = Math.max(pw / 2 + g, pw / 2 + floor);
-			const ov = Math.max(g, floor), R = Math.max(hw, hp * Math.SQRT2) + ov + step;
-			const inside = (x, y) => {
-				const f = frameOf$2(t, x, y);
-				if (pil.start && f.a <= pw || pil.end && f.a >= t.len - pw) return Math.abs(f.s) <= hp + eps && f.over <= ov + eps;
-				return f.over > 0 ? Math.abs(f.s) <= hw + eps && f.over <= ov + eps : f.d <= hw + eps;
-			};
-			for (let k = 0; k + 1 < P.length; k++) box(Math.min(P[k][0], P[k + 1][0]) - R, Math.max(P[k][0], P[k + 1][0]) + R, Math.min(P[k][1], P[k + 1][1]) - R, Math.max(P[k][1], P[k + 1][1]) + R, inside);
-		} else if (e.kind === "decor") {
-			const R = Math.hypot(e.w, e.d) / 2 + g + step;
-			box(e.x - R, e.x + R, e.y - R, e.y + R, (x, y) => footSdf(e, x, y) <= g + eps);
-		}
-	}
-	return out;
-}
-function mulWeights(a, b) {
-	if (!a || !b || a.length !== b.length) return a ?? b;
-	const out = new Float32Array(a.length);
-	for (let k = 0; k < a.length; k++) out[k] = a[k] * b[k];
-	return out;
-}
-function fitPaint(m, nx, ny) {
-	const data = new Float32Array(nx * ny);
-	if (m) for (let j = 0; j < Math.min(ny, m.ny); j++) for (let i = 0; i < Math.min(nx, m.nx); i++) data[j * nx + i] = m.data[j * m.nx + i];
-	return {
-		nx,
-		ny,
-		data
-	};
-}
-function isEmptyPaint(m) {
-	if (!m) return true;
-	const d = m.data;
-	for (let k = 0; k < d.length; k++) if (d[k] !== 0) return false;
-	return true;
-}
-var falloff = (r, R, hard = 0) => {
-	if (r >= R) return 0;
-	const h = Math.min(.95, Math.max(0, hard)) * R;
-	return r <= h ? 1 : .5 * (1 + Math.cos(Math.PI * (r - h) / (R - h)));
-};
-function paintDab(m, x, y, radius, hardness, erase, step = 2) {
-	const i0 = Math.max(0, Math.floor((x - radius) / step)), i1 = Math.min(m.nx - 1, Math.ceil((x + radius) / step));
-	const j0 = Math.max(0, Math.floor((y - radius) / step)), j1 = Math.min(m.ny - 1, Math.ceil((y + radius) / step));
-	for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-		const w = falloff(Math.hypot(i * step - x, j * step - y), radius, hardness);
-		if (w <= 0) continue;
-		const k = j * m.nx + i;
-		m.data[k] = erase ? Math.min(m.data[k], 1 - w) : Math.max(m.data[k], w);
-	}
-}
-function paintSegment(m, from, to, radius, hardness, erase, carry, step = 2) {
-	const L = Math.hypot(to[0] - from[0], to[1] - from[1]), sp = Math.max(.5, radius / 4);
-	let t = sp - carry;
-	while (t <= L) {
-		const u = L === 0 ? 0 : t / L;
-		paintDab(m, from[0] + (to[0] - from[0]) * u, from[1] + (to[1] - from[1]) * u, radius, hardness, erase, step);
-		t += sp;
-	}
-	return L - (t - sp);
-}
-function invertPaint(m) {
-	const data = new Float32Array(m.data.length);
-	for (let k = 0; k < data.length; k++) data[k] = 1 - m.data[k];
-	return {
-		nx: m.nx,
-		ny: m.ny,
-		data
-	};
-}
-function blurPaint(m, radius = 6, step = 2) {
-	const r = Math.max(1, Math.round(radius / step)), { nx, ny } = m;
-	let src = Float32Array.from(m.data), dst = new Float32Array(src.length);
-	const pre = new Float64Array(Math.max(nx, ny) + 1);
-	const pass = (count, lines, at) => {
-		for (let l = 0; l < lines; l++) {
-			for (let q = 0; q < count; q++) pre[q + 1] = pre[q] + src[at(l, q)];
-			for (let q = 0; q < count; q++) {
-				const a = Math.max(0, q - r), b = Math.min(count - 1, q + r);
-				dst[at(l, q)] = (pre[b + 1] - pre[a]) / (b - a + 1);
-			}
-		}
-		[src, dst] = [dst, src];
-	};
-	for (let k = 0; k < 2; k++) {
-		pass(nx, ny, (j, i) => j * nx + i);
-		pass(ny, nx, (i, j) => j * nx + i);
-	}
-	for (let k = 0; k < src.length; k++) src[k] = src[k] < 1e-4 ? 0 : src[k] > .9999 ? 1 : src[k];
-	return {
-		nx,
-		ny,
-		data: src
-	};
-}
-function combineGuard(nodes, slope, elements, paint) {
-	const a = guardFor(slope, nodes), b = guardFor(elements, nodes), c = paint ? guardFor(paint.data, nodes) : null;
-	if (!a && !b && !c) return null;
-	const out = new Float32Array(nodes);
-	let low = 1;
-	for (let k = 0; k < nodes; k++) {
-		let w = 1;
-		if (a) w *= a[k];
-		if (b) w *= b[k];
-		if (c) w *= 1 - c[k];
-		w = w >= 1 ? 1 : w > 0 ? w : 0;
-		out[k] = w;
-		if (w < low) low = w;
-	}
-	return low < 1 ? out : null;
-}
-function protectedShare(guard) {
-	if (!guard || !guard.length) return 0;
-	let sum = 0;
-	for (let k = 0; k < guard.length; k++) sum += 1 - guard[k];
-	return sum / guard.length;
-}
 function passageOf(e) {
 	if (e.kind !== "walledTerrace" || accessOf(e) !== 4) return null;
 	const o = openingOf(e);
