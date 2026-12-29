@@ -437,7 +437,7 @@
 		for (let i = 0, j = P.length - 1; i < P.length; j = i++) a += P[j][0] * P[i][1] - P[i][0] * P[j][1];
 		return a / 2;
 	}
-	var KEEP = .01;
+	var KEEP$1 = .01;
 	function roundCorners(P, r) {
 		const n = P.length, out = [], radius = new Array(n).fill(0), tangent = new Array(n).fill(0);
 		if (!(r > 0) || n < 3) return {
@@ -465,7 +465,7 @@
 			}
 			const half = sin / (1 + dot);
 			const t = Math.min(r / half, la / 2, lc / 2), re = t * half;
-			if (re * (1 / Math.sqrt((1 - dot) / 2) - 1) < KEEP) {
+			if (re * (1 / Math.sqrt((1 - dot) / 2) - 1) < KEEP$1) {
 				push(b[0], b[1]);
 				continue;
 			}
@@ -8067,6 +8067,60 @@
 		if (f.i1 - f.i0 < 2) return 0;
 		return circumradius(path.pts[f.i0], path.pts[f.i0 + f.i1 >> 1], path.pts[f.i1]);
 	}
+	var enPierre = (e) => e.bordure === 1;
+	function champBordure(largeur, lisse, when) {
+		return {
+			key: "bordure",
+			label: "Bordure",
+			type: "choice",
+			choices: ["Lisse", "Pierre"],
+			def: 0,
+			...when ? { when } : {},
+			set: (e, v) => {
+				const [de, a] = v === 1 ? [lisse, 5] : [5, lisse];
+				return {
+					...e,
+					bordure: v,
+					...(e.bordure ?? 0) !== v && e[largeur] === de ? { [largeur]: a } : {}
+				};
+			}
+		};
+	}
+	function lireBordure(raw, out) {
+		if (raw.bordure === 0 || raw.bordure === 1) out.bordure = raw.bordure;
+		else delete out.bordure;
+	}
+	// src/core/operators/gardeRelief.ts
+	var PAS$1 = .5;
+	var FENETRE = 2;
+	function solAvant(hf) {
+		const { nx, ny, step } = hf, D = hf.data.slice();
+		return (x, y) => {
+			const a = Math.min(nx - 1, Math.max(0, x / step)), b = Math.min(ny - 1, Math.max(0, y / step)), i = Math.min(nx - 2, Math.floor(a)), j = Math.min(ny - 2, Math.floor(b)), u = a - i, v = b - j, q = j * nx + i;
+			return (D[q] * (1 - u) + D[q + 1] * u) * (1 - v) + (D[q + nx] * (1 - u) + D[q + nx + 1] * u) * v;
+		};
+	}
+	function front(sol, ax, ay, ux, uy, loin, z, pente) {
+		const n = Math.ceil(loin / PAS$1) + 1, w = Math.round(FENETRE / PAS$1), H = [], h = (k) => H[k] ??= sol(ax + ux * k * PAS$1, ay + uy * k * PAS$1), out = {
+			pied: Infinity,
+			bord: Infinity
+		};
+		for (let k = 0; k <= n; k++) {
+			const d = h(k + w) - h(k);
+			if (out.pied === Infinity && d > pente * FENETRE && h(k + w) > z + .5) {
+				let p = k;
+				while (p < k + w && h(p + 1) <= Math.max(h(k), z)) p++;
+				out.pied = p * PAS$1;
+				break;
+			}
+			if (out.bord === Infinity && -d > pente * FENETRE && h(k + w) < z - 1.5) {
+				let p = k;
+				while (p < k + w && h(p + 1) >= h(k) - .3) p++;
+				out.bord = p * PAS$1;
+			}
+		}
+		return out;
+	}
 	// src/core/solMeta.ts
 	var MOTIFS_SOL = [
 		"paves",
@@ -8414,6 +8468,124 @@
 		}
 		return true;
 	}
+	var SIGMA = .75;
+	var LINE$1 = 2;
+	var EDGE$1 = 2;
+	var KEEP = [.8, 1.6];
+	var STEEP$1 = [.15, .35];
+	var HARD = /* @__PURE__ */ new Set([
+		SURFACE.eau,
+		SURFACE.roche,
+		SURFACE.caillou,
+		SURFACE.zone,
+		SURFACE.lave,
+		SURFACE.pave,
+		SURFACE.trottoir,
+		SURFACE.ballast
+	]);
+	function photoTalus(t, q, z, surf) {
+		t.photo[q] = z;
+		if (!t.zone[q] && HARD.has(surf)) t.zone[q] = 3;
+	}
+	function closeTalus(t, hf) {
+		const { zone, photo } = t;
+		for (let q = 0; q < zone.length; q++) if (photo[q] === photo[q] && hf.data[q] !== photo[q]) zone[q] = 3;
+		return { zone };
+	}
+	var ramp$1 = (a, b, v) => {
+		const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+		return t * t * (3 - 2 * t);
+	};
+	function lisserTalus(hf, s, tz) {
+		if (!s || !tz || tz.zone.length !== hf.data.length || hf.step >= s.step) return;
+		const { nx, ny, step, data } = hf, zone = tz.zone;
+		let i0 = nx, i1 = -1, j0 = ny, j1 = -1;
+		for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (zone[j * nx + i] === 2) {
+			if (i < i0) i0 = i;
+			if (i > i1) i1 = i;
+			if (j < j0) j0 = j;
+			if (j > j1) j1 = j;
+		}
+		if (i1 < 0) return;
+		const m = Math.ceil(3.5 * s.step / step), sig = SIGMA * s.step, r = Math.ceil(3 * sig / step);
+		i0 = Math.max(0, i0 - m);
+		i1 = Math.min(nx - 1, i1 + m);
+		j0 = Math.max(0, j0 - m);
+		j1 = Math.min(ny - 1, j1 + m);
+		const w = i1 - i0 + 1, h = j1 - j0 + 1, line = new Float32Array(w * h), stop = new Float32Array(w * h);
+		const st = s.step, n = s.nx, d = s.data;
+		for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) {
+			const c = b * w + a, i = i0 + a, j = j0 + b, z = zone[j * nx + i];
+			line[c] = z === 2 ? 0 : 1e6;
+			const u = Math.min(s.nx - 2, Math.floor(i * step / st)), k = Math.min(s.ny - 2, Math.floor(j * step / st)) * n + u;
+			stop[c] = z === 3 || !(d[k] || d[k + 1] || d[k + n] || d[k + n + 1]) ? 0 : 1e6;
+		}
+		spread(line, w, h, step);
+		spread(stop, w, h, step);
+		const slope = (i, j) => {
+			const a = Math.max(0, i - 2), b = Math.min(s.nx - 1, i + 2), e = Math.max(0, j - 2), f = Math.min(s.ny - 1, j + 2);
+			return Math.hypot((d[j * n + b] - d[j * n + a]) / ((b - a) * st), (d[f * n + i] - d[e * n + i]) / ((f - e) * st));
+		};
+		const pente = (x, y) => {
+			const i = Math.min(s.nx - 2, Math.floor(x / st)), j = Math.min(s.ny - 2, Math.floor(y / st)), u = x / st - i, v = y / st - j;
+			return (slope(i, j) * (1 - u) + slope(i + 1, j) * u) * (1 - v) + (slope(i, j + 1) * (1 - u) + slope(i + 1, j + 1) * u) * v;
+		};
+		const g = Array.from({ length: 2 * r + 1 }, (_, k) => Math.exp(-(((k - r) * step) ** 2) / (2 * sig * sig)));
+		const sx = new Float64Array(w * h), nxw = new Float64Array(w * h);
+		for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) {
+			let v = 0, p = 0;
+			for (let k = -r; k <= r; k++) {
+				const i = i0 + a + k, q = (j0 + b) * nx + i;
+				if (i < 0 || i >= nx || zone[q] === 3) continue;
+				v += g[k + r] * data[q];
+				p += g[k + r];
+			}
+			sx[b * w + a] = v;
+			nxw[b * w + a] = p;
+		}
+		const out = new Float32Array(w * h);
+		for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) {
+			const c = b * w + a, z = data[(j0 + b) * nx + i0 + a];
+			out[c] = z;
+			const edge = ramp$1(0, EDGE$1, stop[c]);
+			if (edge <= 0) continue;
+			const ligne = 1 - ramp$1(LINE$1 * st, 3.5 * st, line[c]);
+			const raide = ligne > 0 || zone[(j0 + b) * nx + i0 + a] ? ramp$1(STEEP$1[0], STEEP$1[1], pente((i0 + a) * step, (j0 + b) * step)) : 0;
+			if (ligne <= 0 && raide <= 0) continue;
+			let v = 0, p = 0;
+			for (let k = -r; k <= r; k++) {
+				const e = b + k;
+				if (e >= 0 && e < h) {
+					v += g[k + r] * sx[e * w + a];
+					p += g[k + r] * nxw[e * w + a];
+				}
+			}
+			const gap = v / p - z;
+			out[c] = z + gap * edge * Math.max(raide, ligne * (1 - ramp$1(KEEP[0], KEEP[1], Math.abs(gap))));
+		}
+		for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) data[(j0 + b) * nx + i0 + a] = out[b * w + a];
+	}
+	function spread(D, w, h, step) {
+		const e = step, x = step * Math.SQRT2;
+		for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) {
+			const c = b * w + a;
+			if (a > 0) D[c] = Math.min(D[c], D[c - 1] + e);
+			if (b > 0) {
+				D[c] = Math.min(D[c], D[c - w] + e);
+				if (a > 0) D[c] = Math.min(D[c], D[c - w - 1] + x);
+				if (a + 1 < w) D[c] = Math.min(D[c], D[c - w + 1] + x);
+			}
+		}
+		for (let b = h - 1; b >= 0; b--) for (let a = w - 1; a >= 0; a--) {
+			const c = b * w + a;
+			if (a + 1 < w) D[c] = Math.min(D[c], D[c + 1] + e);
+			if (b + 1 < h) {
+				D[c] = Math.min(D[c], D[c + w] + e);
+				if (a + 1 < w) D[c] = Math.min(D[c], D[c + w + 1] + x);
+				if (a > 0) D[c] = Math.min(D[c], D[c + w - 1] + x);
+			}
+		}
+	}
 	// src/core/operators/path.ts
 	var PATH_RAMP = Math.tan(6 * Math.PI / 180);
 	var PATH_CLIMB = 15 * Math.PI / 180;
@@ -8430,6 +8602,8 @@
 	var ROUND_MARGIN = 1.08;
 	var CUT_REACH = 120;
 	var FINE$1 = 4;
+	var FOOT_SOFT = .4;
+	var FOOT_FADE = 3;
 	var CUT_HELP = "Taille sa pente : déblai et remblai raccordés par des talus, bande sans dévers, virages arrondis (rayon au moins égal à la largeur).";
 	var cutting = (p) => p.cut === true && !!activePins(p.pointZ, p.ctrl.length);
 	var SLAB_RISE_BOUNDS = [.5, 5];
@@ -8604,8 +8778,14 @@
 						trace: g.points.flat(),
 						portee: g.half + g.edge
 					}), (x, y) => g.half + g.edge / 2 - nearest$1(g.points, x, y).d);
-					if (cutting(e)) applyCut(ctx.hf, ctx.surf, g, e.ruts, optional(e.cutBank, CUT_BANK, ...CUT_BANK_BOUNDS), note);
-					else applyPath(ctx.hf, ctx.surf, g, e.ruts, note);
+					if (cutting(e)) {
+						const n = ctx.hf.data.length;
+						ctx.talus ??= {
+							zone: new Uint8Array(n),
+							photo: new Float32Array(n).fill(NaN)
+						};
+						applyCut(ctx.hf, ctx.surf, g, e.ruts, optional(e.cutBank, CUT_BANK, ...CUT_BANK_BOUNDS), note, ctx.talus);
+					} else applyPath(ctx.hf, ctx.surf, g, e.ruts, note);
 					(ctx.roads ??= []).push({
 						kind: "path",
 						id: e.id,
@@ -8812,7 +8992,7 @@
 			}
 		}
 	}
-	function applyCut(hf, surf, tr, ruts, bank, note) {
+	function applyCut(hf, surf, tr, ruts, bank, note, trace) {
 		const { nx, ny, step, data } = hf;
 		const half = tr.half, tb = Math.tan(bank);
 		const P = [], Z = [], R = [];
@@ -8850,6 +9030,22 @@
 				}
 			}
 		}
+		const edgeD = new Float32Array(data.length).fill(Infinity), edgeZ = new Float32Array(data.length), wide = 2 * half;
+		for (let k = 0; k + 1 < n; k++) {
+			const [ax, ay] = P[k], [bx, by] = P[k + 1];
+			const ex = bx - ax, ey = by - ay, el = ex * ex + ey * ey || 1;
+			const i0 = Math.max(0, Math.ceil((Math.min(ax, bx) - wide) / step)), i1 = Math.min(nx - 1, Math.floor((Math.max(ax, bx) + wide) / step));
+			const j0 = Math.max(0, Math.ceil((Math.min(ay, by) - wide) / step)), j1 = Math.min(ny - 1, Math.floor((Math.max(ay, by) + wide) / step));
+			for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+				const px = i * step - ax, py = j * step - ay;
+				const t = Math.max(0, Math.min(1, (px * ex + py * ey) / el));
+				const dd = Math.hypot(px - t * ex, py - t * ey), q = j * nx + i;
+				if (dd < edgeD[q] && dd < wide) {
+					edgeD[q] = dd;
+					edgeZ[q] = Z[k] + t * (Z[k + 1] - Z[k]);
+				}
+			}
+		}
 		const seg = new Int32Array(data.length).fill(-1);
 		for (let q = 0; q < data.length; q++) if (dist[q] < half) seg[q] = near[q];
 		let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
@@ -8874,21 +9070,35 @@
 		}
 		const W = I1 - I0 + 1, H = J1 - J0 + 1, mask = new Uint8Array(W * H);
 		let cur = new Float32Array(W * H);
+		const soft = new Float32Array(W * H);
 		for (let b = 0; b < H; b++) for (let a = 0; a < W; a++) {
 			const q = (J0 + b) * nx + I0 + a;
 			let z = dist[q] < half ? zAt[q] : data[q];
 			if (dist[q] < half) mask[b * W + a] = 2;
 			else {
-				const f = fill.z[q], c = cutz.z[q];
+				const hasF = fill.z[q] === fill.z[q], hasC = cutz.z[q] === cutz.z[q];
+				let f = hasF ? fill.z[q] : -Infinity, c = hasC ? cutz.z[q] : Infinity;
+				const ed = edgeD[q] - half;
+				const K = FOOT_SOFT * Math.min(1, Math.min(hasF ? fill.off[q] : Infinity, hasC ? cutz.off[q] : Infinity) / FOOT_FADE);
+				if (ed < half && (hasF || hasC)) {
+					const ouvre = tb * Math.max(0, ed - half / 2), hi = edgeZ[q] + ouvre, lo = edgeZ[q] - ouvre;
+					if (hasF && f > hi - K) f = Math.min(f, hi) - conge(f - hi, K);
+					if (hasC && c < lo + K) c = Math.max(c, lo) + conge(c - lo, K);
+				}
+				const g0 = data[q];
 				if (f > c) z = c + (f - c) * cutz.off[q] / Math.max(1e-6, fill.off[q] + cutz.off[q]);
 				else {
-					if (f > z) z = f;
-					if (c < z) z = c;
+					if (f > z - K) z = Math.max(f, z) + conge(f - z, K);
+					if (c < z + K) z = Math.min(c, z) - conge(z - c, K);
 				}
-				if (z !== data[q]) mask[b * W + a] = 1;
+				if (z !== data[q]) {
+					mask[b * W + a] = 1;
+					soft[b * W + a] = Math.min(1, Math.max(f > c ? 1 : 0, f - g0 + K, g0 - c + K) / (2 * FOOT_SOFT));
+				}
 			}
 			cur[b * W + a] = z;
 		}
+		const raw = cur;
 		for (let pass = 0; pass < 3; pass++) {
 			const nxt = Float32Array.from(cur);
 			for (let b = 1; b < H - 1; b++) for (let a = 1; a < W - 1; a++) {
@@ -8910,16 +9120,24 @@
 				let z = zAt[q];
 				if (ruts > 0) z -= ruts * rutAt[q] * Math.exp(-(((dd - rw) / rs) ** 2));
 				data[q] = z;
-			} else if (mask[b * W + a] === 1) data[q] = cur[b * W + a];
+			} else if (mask[b * W + a] === 1) data[q] = raw[b * W + a] + (cur[b * W + a] - raw[b * W + a]) * soft[b * W + a];
 			if (dd < raccord) {
 				surf[q] = SURFACE.chemin;
 				note?.(q);
 			}
+			const kind = Math.abs(edgeD[q] - half) < step || mask[b * W + a] === 1 && soft[b * W + a] < 1 ? 2 : mask[b * W + a] === 1 ? 1 : 0;
+			if (kind && (trace.zone[q] === 3 || kind > trace.zone[q])) trace.zone[q] = kind;
 		}
+		const m = Math.ceil(12 / step);
+		for (let j = Math.max(0, J0 - m); j <= Math.min(ny - 1, J1 + m); j++) for (let q = j * nx + Math.max(0, I0 - m); q <= j * nx + Math.min(nx - 1, I1 + m); q++) photoTalus(trace, q, data[q], surf[q]);
 	}
+	var conge = (d, k) => {
+		const h = k - Math.abs(d);
+		return h > 0 ? h * h / (4 * k) : 0;
+	};
 	function talus(ground, nx, step, I0, I1, J0, J1, seg, P, Z, half, slope, lim, within) {
 		const W = I1 - I0 + 1, H = J1 - J0 + 1;
-		const src = new Int32Array(W * H).fill(-1), val = new Float64Array(W * H), band = new Uint8Array(W * H);
+		const src = new Int32Array(W * H).fill(-1), val = new Float64Array(W * H), band = new Uint8Array(W * H), tail = new Uint8Array(W * H);
 		const sign = slope < 0 ? 1 : -1;
 		for (let b = 0; b < H; b++) for (let a = 0; a < W; a++) {
 			const k = seg[(J0 + b) * nx + I0 + a];
@@ -8943,10 +9161,13 @@
 			if (within && !(within[(J0 + b) * nx + I0 + a] === within[(J0 + b) * nx + I0 + a])) return false;
 			const x = (I0 + a) * step, y = (J0 + b) * step, g = ground[(J0 + b) * nx + I0 + a];
 			const v = cone(k0, x, y);
-			if (!(sign * (v - g) > 0)) return false;
+			const over = sign * (v - g);
+			if (!(over > -.4)) return false;
+			if (over > 0 && tail[nb * W + na]) return false;
 			if (src[c] >= 0 && sign * (v - val[c]) <= 0) return false;
 			src[c] = k0;
 			val[c] = v;
+			tail[c] = over > 0 ? 0 : 1;
 			return true;
 		};
 		for (let it = 0; it < 24; it++) {
@@ -9090,6 +9311,52 @@
 				v,
 				avant
 			};
+		};
+	}
+	var COUDE = Math.sin(2 * Math.PI / 180);
+	function jointsPose(t, onglet, portee = Infinity) {
+		const B = [];
+		for (let q = 0; q + 3 < t.length; q += 2) {
+			const dx = t[q + 2] - t[q], dy = t[q + 3] - t[q + 1], L = Math.hypot(dx, dy);
+			if (L > 0) B.push({
+				ax: t[q],
+				ay: t[q + 1],
+				ex: dx / L,
+				ey: dy / L,
+				L
+			});
+		}
+		const n = B.length, lignes = [];
+		const ligne = (p, q, toujours) => {
+			const a = B[p], b = B[q], sin = a.ex * b.ey - a.ey * b.ex, cos = a.ex * b.ex + a.ey * b.ey;
+			if (!toujours && Math.abs(sin) < COUDE && cos > 0) return;
+			const sx = a.ex + b.ex, sy = a.ey + b.ey, S = Math.hypot(sx, sy);
+			if (S > 1e-6) lignes.push({
+				x: b.ax,
+				y: b.ay,
+				bx: -sy / S,
+				by: sx / S,
+				p,
+				q
+			});
+		};
+		if (onglet) for (let q = 1; q < n; q++) ligne(q - 1, q, false);
+		if (n > 2 && Math.hypot(t[0] - t[t.length - 2], t[1] - t[t.length - 1]) < .5) ligne(n - 1, 0, true);
+		if (!lignes.length) return null;
+		const loin = (o, x, y) => {
+			const w = (x - o.ax) * o.ex + (y - o.ay) * o.ey;
+			return Math.hypot(Math.max(-w, w - o.L, 0), o.ex * (y - o.ay) - o.ey * (x - o.ax));
+		};
+		return (x, y) => {
+			let d = Infinity;
+			for (const l of lignes) {
+				const dx = x - l.x, dy = y - l.y, e = Math.abs(dx * l.by - dy * l.bx);
+				if (e >= d || e > 5 || Math.abs(dx * l.bx + dy * l.by) > portee) continue;
+				const ici = Math.min(loin(B[l.p], x, y), loin(B[l.q], x, y));
+				if (n > 2 && B.some((o, k) => k !== l.p && k !== l.q && (onglet || k > 2 && k < n - 3) && loin(o, x, y) < ici - 1e-6)) continue;
+				d = e;
+			}
+			return d;
 		};
 	}
 	function bordOnglet(t, demi) {
@@ -9276,7 +9543,6 @@
 		return c;
 	}
 	var KERB_MIN = 1.6;
-	var SAMPLE$2 = 3;
 	var street = {
 		kind: "street",
 		label: "Route",
@@ -9299,7 +9565,8 @@
 			grade: deg$2(6),
 			bank: deg$2(35),
 			straight: true,
-			raccord: true
+			raccord: true,
+			garde: true
 		}),
 		fields: [
 			{
@@ -9315,12 +9582,19 @@
 			},
 			{
 				key: "sidewalk",
-				label: "Trottoir",
+				label: "Largeur de bordure",
 				unit: "mm"
 			},
+			champBordure("sidewalk", 7),
 			{
 				key: "raccord",
 				label: "Raccorder aux autres routes",
+				type: "bool",
+				def: false
+			},
+			{
+				key: "garde",
+				label: "Garder le relief",
 				type: "bool",
 				def: false
 			},
@@ -9355,11 +9629,14 @@
 				bounds: SLOPE_BOUNDS
 			}
 		],
-		help: (e) => `Chaussée plane en travers, pente en long ≤ ${(e.grade * 180 / Math.PI).toFixed(0)}° ; ${e.sidewalk >= 1.6 ? `trottoirs de ${e.sidewalk} mm` : `bordure de ${KERB_MIN} mm`}. ${pinGradeHelp(e)}${PIN_HELP} ${LINE_HELP}`,
+		help: (e) => `Chaussée plane en travers, pente en long ≤ ${(e.grade * 180 / Math.PI).toFixed(0)}° ; ${e.sidewalk >= 1.6 ? `bordures ${enPierre(e) ? "en pierre " : ""}de ${e.sidewalk} mm` : `bordure de ${KERB_MIN} mm`}. ${pinGradeHelp(e)}${PIN_HELP} ${LINE_HELP}`,
 		read: (raw, out) => {
 			if (typeof raw.straight !== "boolean") out.straight = false;
 			if (typeof raw.raccord === "boolean") out.raccord = raw.raccord;
 			else delete out.raccord;
+			if (typeof raw.garde === "boolean") out.garde = raw.garde;
+			else delete out.garde;
+			lireBordure(raw, out);
 			readOptional(raw, out, "raise", -30, 30);
 			lireTexture(raw, out);
 			return readCtrl(raw, out);
@@ -9374,7 +9651,7 @@
 			run: (ctx, e) => {
 				if (e.ctrl.length < 2) return;
 				chantier(ctx).els.push(e);
-				const t = track(e.ctrl, SAMPLE$2, e.straight), reach = e.width / 2 + band(e) + 3;
+				const t = track(e.ctrl, 3, e.straight), reach = e.width / 2 + band(e) + 3;
 				ctx.reserved.push((x, y) => {
 					const [x0, x1, y0, y1] = t.box;
 					if (x < x0 - reach || x > x1 + reach || y < y0 - reach || y > y1 + reach) return false;
@@ -9391,7 +9668,7 @@
 	function pinGrades(e) {
 		const pins = activePins(e.pointZ, e.ctrl.length);
 		if (!pins || e.ctrl.length < 2) return [];
-		const t = track(e.ctrl, SAMPLE$2, e.straight), A = ctrlAbscissas(e.ctrl, SAMPLE$2, t.cum), out = [];
+		const t = track(e.ctrl, 3, e.straight), A = ctrlAbscissas(e.ctrl, 3, t.cum), out = [];
 		let prev = -1;
 		pins.forEach((v, i) => {
 			if (typeof v !== "number") return;
@@ -9410,8 +9687,8 @@
 	}
 	var band = (e) => Math.max(KERB_MIN, e.sidewalk);
 	var at$2 = (hf, x, y) => hf.get(Math.min(hf.nx - 1, Math.max(0, Math.round(x / hf.step))), Math.min(hf.ny - 1, Math.max(0, Math.round(y / hf.step))));
-	function streetProfile(hf, e) {
-		const t = track(e.ctrl, SAMPLE$2, e.straight), P = t.pts, n = P.length;
+	function streetProfile(hf, e, sol) {
+		const t = track(e.ctrl, 3, e.straight), P = t.pts, n = P.length;
 		const raw = new Float64Array(n);
 		for (let k = 0; k < n; k++) {
 			const [ax, ay] = P[Math.max(0, k - 1)], [bx, by] = P[Math.min(n - 1, k + 1)];
@@ -9425,8 +9702,9 @@
 				.5
 			]) s += at$2(hf, P[k][0] + nx * f * e.width, P[k][1] + ny * f * e.width);
 			raw[k] = s / 5;
+			if (sol) raw[k] = moyenneGardee(sol, P[k], nx, ny, e) ?? raw[k];
 		}
-		const half = Math.max(1, Math.round(22 / SAMPLE$2)), level = new Float64Array(n);
+		const half = Math.max(1, Math.round(22 / 3)), level = new Float64Array(n);
 		for (let k = 0; k < n; k++) {
 			let s = 0, c = 0;
 			for (let q = Math.max(0, k - half); q <= Math.min(n - 1, k + half); q++) {
@@ -9443,11 +9721,32 @@
 		const raise = optional(e.raise, 0, -30, 30);
 		if (raise) for (let k = 0; k < n; k++) level[k] += raise;
 		const pins = activePins(e.pointZ, e.ctrl.length);
-		if (pins) pinProfile(level, t.cum, ctrlAbscissas(e.ctrl, SAMPLE$2, t.cum), pins);
+		if (pins) pinProfile(level, t.cum, ctrlAbscissas(e.ctrl, 3, t.cum), pins);
 		return {
 			t,
 			level
 		};
+	}
+	function moyenneGardee(sol, [x, y], nx, ny, e) {
+		const z0 = sol(x, y), h = e.width / 2, l = [z0];
+		let coupe = false;
+		for (const sg of [-1, 1]) {
+			const f = front(sol, x, y, nx * sg, ny * sg, h, z0, Math.tan(clampSlope(e.bank))), fin = Math.min(f.pied, f.bord);
+			if (fin <= h) coupe = true;
+			for (const d of [h / 2, h]) if (d <= fin) l.push(sol(x + nx * sg * d, y + ny * sg * d));
+		}
+		return coupe ? l.reduce((a, b) => a + b, 0) / l.length : null;
+	}
+	function pointA(t, a) {
+		const c = t.cum, n = c.length - 1;
+		let lo = 0, hi = n;
+		while (hi - lo > 1) {
+			const m = lo + hi >> 1;
+			if (c[m] <= a) lo = m;
+			else hi = m;
+		}
+		const u = Math.min(1, Math.max(0, (a - c[lo]) / (c[hi] - c[lo] || 1)));
+		return [t.pts[lo][0] + (t.pts[hi][0] - t.pts[lo][0]) * u, t.pts[lo][1] + (t.pts[hi][1] - t.pts[lo][1]) * u];
 	}
 	function levelAt(t, level, a) {
 		const c = t.cum;
@@ -9464,7 +9763,7 @@
 	}
 	function poserRue(ctx, e) {
 		if (e.ctrl.length < 2) return;
-		const c = chantier(ctx), r = (c.plan ??= planRaccords(c.els, (r) => band(r), SAMPLE$2)).get(e.id);
+		const c = chantier(ctx), r = (c.plan ??= planRaccords(c.els, (r) => band(r), 3)).get(e.id);
 		if (!r) return applyStreet(ctx, e);
 		if (r.apres && !c.posees.has(r.apres)) {
 			c.attente.set(r.apres, [...c.attente.get(r.apres) ?? [], e]);
@@ -9509,7 +9808,8 @@
 	function applyStreet(ctx, e, route) {
 		if (e.ctrl.length < 2) return;
 		const { data } = ctx.hf;
-		const { t, level } = streetProfile(ctx.hf, e);
+		const sol = e.garde ? solAvant(ctx.hf) : null;
+		const { t, level } = streetProfile(ctx.hf, e, sol ?? void 0);
 		if (route && e.straight) paliers(e.ctrl, t, level, route.top);
 		const half = e.width / 2, b = band(e), top = half + b;
 		let worst = 0;
@@ -9518,6 +9818,10 @@
 			const [ax, ay] = P[Math.max(0, k - 1)], [bx, by] = P[Math.min(P.length - 1, k + 1)];
 			const l = Math.hypot(bx - ax, by - ay) || 1, nx = -(by - ay) / l, ny = (bx - ax) / l;
 			for (const sg of [-1, 1]) {
+				if (sol) {
+					const f = front(sol, P[k][0], P[k][1], nx * sg, ny * sg, top + 6, level[k] + e.kerb, Math.tan(clampSlope(e.bank)));
+					if (Math.min(f.pied, f.bord) <= top + 6) continue;
+				}
 				const g = at$2(ctx.hf, P[k][0] + nx * sg * (top + 6), P[k][1] + ny * sg * (top + 6));
 				worst = Math.max(worst, Math.abs(g - (level[k] + e.kerb)));
 			}
@@ -9533,8 +9837,25 @@
 			level
 		});
 		const dedans = e.straight ? bordOnglet(e.ctrl.flat(), half) : (x, y) => half - frameOf$2(t, x, y).d;
+		const rayon = (x, y, a, z) => {
+			const [ax, ay] = pointA(t, a), r = Math.hypot(x - ax, y - ay) || 1e-9;
+			return {
+				r,
+				f: front(sol, ax, ay, (x - ax) / r, (y - ay) / r, r, z, Math.tan(clampSlope(e.bank)))
+			};
+		};
 		const dehors = e.straight ? bordOnglet(e.ctrl.flat(), top) : (x, y) => top - frameOf$2(t, x, y).d;
 		const perdus = (route?.voisins ?? []).flatMap((v) => v.perdu && chantier(ctx).posees.has(v.r) ? [v.perdu] : []), hors = perdus.length ? (x, y) => perdus.some((f) => f(x, y) > 0) ? -9 : dehors(x, y) : dehors;
+		const auPied = (x, y) => {
+			const f = frameOf$2(t, x, y);
+			if (f.d > R) return R;
+			const g = rayon(x, y, f.a, levelAt(t, level, f.a) + e.kerb);
+			return Math.min(R, g.f.pied - g.r);
+		};
+		const jusquAuPied = (x, y) => {
+			const d = dedans(x, y);
+			return d <= -3 ? d : Math.min(d, auPied(x, y));
+		};
 		const note = noteSol(ctx, () => solDe(e, {
 			x: 0,
 			y: 0,
@@ -9542,8 +9863,24 @@
 			trace: (e.straight ? e.ctrl : t.pts).flat(),
 			portee: 2 * top,
 			...e.straight ? { onglet: true } : {}
-		}), dedans, b > 0 ? hors : void 0, route && partage(ctx, route, dedans));
+		}), sol ? jusquAuPied : dedans, b > 0 ? sol ? (x, y) => Math.min(hors(x, y), auPied(x, y)) : hors : void 0, route && partage(ctx, route, sol ? jusquAuPied : dedans));
 		const nx = ctx.hf.nx;
+		const garde = (q, d, L, walk, u, kerb) => {
+			const x = q % nx * aa, y = Math.floor(q / nx) * aa, { r, f } = rayon(x, y, along.get(q), walk), haut = r > f.pied;
+			if (!haut && !(d > top && r > f.bord)) return false;
+			const avant = data[q], z = d <= top ? L + kerb * u : walk + (avant - walk) * smoothstep(0, skirt, d - top);
+			if (haut) {
+				if (avant >= z || r > f.pied + 3) return true;
+				data[q] = z + (avant - z) * smoothstep(0, 3, r - f.pied);
+				if (d <= top) {
+					ctx.surf[q] = d <= half ? SURFACE.pave : SURFACE.trottoir;
+					if (d <= half) note?.(q);
+				}
+				return true;
+			}
+			data[q] = z + (avant - z) * smoothstep(0, 1, r - Math.max(f.bord, r - (d - top)));
+			return true;
+		};
 		dist.forEach((d, q) => {
 			if (d >= R) return;
 			let L = levelAt(t, level, along.get(q)), kerb = e.kerb, u = Math.min(1, Math.max(0, (d - half) / aa + .5));
@@ -9570,6 +9907,7 @@
 				if (reste) return;
 			}
 			const walk = L + kerb;
+			if (sol && garde(q, d, L, walk, u, kerb)) return;
 			if (d <= top) {
 				data[q] = L + kerb * u;
 				ctx.surf[q] = d <= half ? SURFACE.pave : SURFACE.trottoir;
@@ -9589,7 +9927,7 @@
 		});
 	}
 	function paliers(ctrl, t, level, top) {
-		const a = ctrlAbscissas(ctrl, SAMPLE$2, t.cum), n = ctrl.length - 1, boucle = n > 2 && Math.hypot(ctrl[0][0] - ctrl[n][0], ctrl[0][1] - ctrl[n][1]) < .5, avant = level.slice();
+		const a = ctrlAbscissas(ctrl, 3, t.cum), n = ctrl.length - 1, boucle = n > 2 && Math.hypot(ctrl[0][0] - ctrl[n][0], ctrl[0][1] - ctrl[n][1]) < .5, avant = level.slice();
 		const dir = (k) => Math.atan2(ctrl[k + 1][1] - ctrl[k][1], ctrl[k + 1][0] - ctrl[k][0]);
 		const large = (k, k2) => {
 			let v = Math.abs(dir(k2) - dir(k)) % (2 * Math.PI);
@@ -9615,7 +9953,7 @@
 		});
 		P.forEach((p, k) => {
 			const reste = Math.min(k ? p.a - P[k - 1].a : Infinity, k + 1 < P.length ? P[k + 1].a - p.a : Infinity);
-			p.w = p.w < .1 ? 0 : Math.min(p.w + SAMPLE$2, .45 * reste);
+			p.w = p.w < .1 ? 0 : Math.min(p.w + 3, .45 * reste);
 		});
 		const Q = P.filter((p) => p.w > 0);
 		t.cum.forEach((c, k) => {
@@ -11115,6 +11453,544 @@
 			};
 		});
 	}
+	// src/core/bordurePierre.ts
+	var PIERRE$1 = {
+		mini: 14,
+		maxi: 21,
+		joint: .8,
+		bras: [8, 11]
+	};
+	var COIN = 20 * Math.PI / 180;
+	var CASE$2 = 8;
+	var LISIERE = .4;
+	var LOIN$1 = 1e3;
+	var ss$1 = (a, b, x) => {
+		const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+		return t * t * (3 - 2 * t);
+	};
+	var hasard$1 = (x, y, s) => {
+		let n = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(s, 1274126177);
+		n = Math.imul(n ^ n >>> 13, 1103515245);
+		return ((n ^ n >>> 16) >>> 0) / 4294967296;
+	};
+	function bruit$1(x, y, s) {
+		const i = Math.floor(x), j = Math.floor(y), u = ss$1(0, 1, x - i), v = ss$1(0, 1, y - j);
+		return (hasard$1(i, j, s) * (1 - u) + hasard$1(i + 1, j, s) * u) * (1 - v) + (hasard$1(i, j + 1, s) * (1 - u) + hasard$1(i + 1, j + 1, s) * u) * v;
+	}
+	var profondeurJoint = (hauteur) => Math.min(1.2, Math.max(.3, .8 * hauteur));
+	function traceBordure(b) {
+		const P = [];
+		for (let q = 0; q < b.ligne.length; q += 2) {
+			const x = b.ligne[q], y = b.ligne[q + 1], p = P[P.length - 1];
+			if (!p || Math.hypot(x - p[0], y - p[1]) > 1e-6) P.push([x, y]);
+		}
+		if (b.contour && P.length > 2) {
+			const z = P[P.length - 1];
+			if (Math.hypot(z[0] - P[0][0], z[1] - P[0][1]) < 1e-6) P.pop();
+			if (P.reduce((s, p, k) => {
+				const q = P[(k + 1) % P.length];
+				return s + p[0] * q[1] - q[0] * p[1];
+			}, 0) < 0) P.reverse();
+			P.push(P[0]);
+		}
+		const n = P.length - 1, ferme = !!b.contour || n > 2 && Math.hypot(P[0][0] - P[n][0], P[0][1] - P[n][1]) < .5, m = b.de + b.largeur / 2;
+		const U = Array.from({ length: Math.max(0, n) }, (_, k) => {
+			const dx = P[k + 1][0] - P[k][0], dy = P[k + 1][1] - P[k][1], l = Math.hypot(dx, dy);
+			return {
+				x: P[k][0],
+				y: P[k][1],
+				ex: dx / l,
+				ey: dy / l,
+				l
+			};
+		});
+		const vire = (j) => {
+			if (!ferme && (j === 0 || j === n)) return 0;
+			const p = U[(j - 1 + n) % n], q = U[j % n];
+			return Math.atan2(p.ex * q.ey - p.ey * q.ex, p.ex * q.ex + p.ey * q.ey);
+		};
+		const V = Array.from({ length: n + 1 }, (_, j) => vire(j)), tan = V.map((v) => Math.tan(Math.min(2.4, Math.max(-2.4, v)) / 2)), coin = V.map((v) => b.droit && Math.abs(v) > COIN);
+		const chaines = [], brins = /* @__PURE__ */ new Map();
+		for (const cote of b.contour ? [0] : [0, 1]) {
+			const v = cote ? -m : m, ordre = Array.from({ length: n }, (_, k) => k);
+			if (ferme) {
+				const j = ordre.find((k) => coin[k]);
+				if (j) ordre.push(...ordre.splice(0, j));
+			}
+			let l = 0, debut = 0;
+			const L = [];
+			const clore = (fin) => {
+				const M = L.splice(0), c = chaines.length, bout = (z) => ferme || !b.droit ? -1 : 4 * n + 2 * cote + z;
+				const a = coin[debut] ? 2 * debut + cote : debut === 0 ? bout(0) : -1, z = coin[fin] ? 2 * (ferme ? fin % n : fin) + cote : fin === n ? bout(1) : -1;
+				const au = (s) => {
+					let o = M[0];
+					for (const e of M) if (e.s <= s) o = e;
+					const u = U[o.k], w = o.u + s - o.s;
+					return [u.x + u.ex * w - u.ey * v, u.y + u.ey * w + u.ex * v];
+				};
+				for (const { k } of M) brins.get(2 * k + cote).c = c;
+				chaines.push({
+					l,
+					a,
+					b: z,
+					ronde: ferme && !coin.some(Boolean),
+					au
+				});
+				l = 0;
+			};
+			ordre.forEach((k, r) => {
+				if (!L.length) debut = k;
+				const u0 = v * tan[k], long = Math.max(0, U[k].l - v * tan[k + 1] - u0);
+				brins.set(2 * k + cote, {
+					c: -1,
+					s0: l,
+					l: long,
+					t0: tan[k],
+					t1: tan[k + 1],
+					coin0: coin[k],
+					coin1: coin[k + 1]
+				});
+				L.push({
+					k,
+					s: l,
+					u: u0
+				});
+				l += long;
+				if (coin[k + 1] || r === n - 1) clore(k + 1);
+			});
+		}
+		const cap = chaines.length;
+		if (!ferme && n > 0) for (const bout of [0, 1]) {
+			const u = U[bout ? n - 1 : 0], [px, py] = P[bout ? n : 0], sg = bout ? 1 : -1;
+			chaines.push(b.droit ? {
+				l: 2 * m,
+				a: 4 * n + 2 + bout,
+				b: 4 * n + bout,
+				ronde: false,
+				au: (s) => {
+					const v = s - m;
+					return [px + sg * u.ex * m - u.ey * v, py + sg * u.ey * m + u.ex * v];
+				}
+			} : {
+				l: Math.PI * m,
+				a: -1,
+				b: -1,
+				ronde: false,
+				au: (s) => {
+					const g = s / m - Math.PI / 2, a = sg * Math.cos(g) * m, v = Math.sin(g) * m;
+					return [px + u.ex * a - u.ey * v, py + u.ey * a + u.ex * v];
+				}
+			});
+		}
+		const tous = U.map((_, k) => k);
+		const lieu = (x, y, liste = tous) => {
+			let d = Infinity, k = -1, w = 0, v = 0;
+			for (const q of liste) {
+				const o = U[q], a = (x - o.x) * o.ex + (y - o.y) * o.ey, e = o.ex * (y - o.y) - o.ey * (x - o.x), g = Math.hypot(Math.max(-a, a - o.l, 0), e);
+				if (g > d + 1e-6 || g > d - 1e-6 && Math.abs(e) <= Math.abs(v)) continue;
+				d = g;
+				k = q;
+				w = a;
+				v = e;
+			}
+			if (k < 0) return null;
+			if (b.contour) {
+				if (v < 0 && d > LISIERE) return null;
+				const r = b.arrondi ?? 0, e = Math.min(w, U[k].l - w);
+				if (v < 0) d = -d;
+				if (e < r && v < r) d = r - Math.hypot(r - v, r - e);
+			} else if (!ferme) {
+				const av = k === 0 && w < 0 ? -w : 0, ap = k === n - 1 && w > U[k].l ? w - U[k].l : 0, h = Math.max(av, ap);
+				if (h > 0 && b.droit && h >= Math.abs(v)) return {
+					c: cap + (ap > av ? 1 : 0),
+					s: v + m,
+					t: h - b.de
+				};
+				if (h > 0 && !b.droit) return {
+					c: cap + (ap > av ? 1 : 0),
+					s: (Math.atan2(v, h) + Math.PI / 2) * m,
+					t: d - b.de
+				};
+			}
+			const droite = v < 0 && !b.contour, B = brins.get(2 * k + (droite ? 1 : 0)), vm = droite ? -m : m;
+			const u0 = (B.coin0 ? vm : v) * B.t0, f = U[k].l - (B.coin1 ? vm : v) * B.t1 - u0;
+			return {
+				c: B.c,
+				s: B.s0 + (f > 1e-6 ? (w - u0) / f * B.l : 0),
+				t: (b.contour ? d : Math.abs(v)) - b.de
+			};
+		};
+		return {
+			chaines,
+			lieu,
+			seg: U.map((o) => [
+				o.x,
+				o.y,
+				o.x + o.ex * o.l,
+				o.y + o.ey * o.l
+			])
+		};
+	}
+	var COUPES = /* @__PURE__ */ new WeakMap();
+	function poserPierres(b, coupe) {
+		const { mini, maxi, joint: J, bras } = PIERRE$1;
+		return traceBordure(b).chaines.map((C, c) => {
+			const out = [], lit = (s) => coupe(...C.au(Math.min(C.l, Math.max(0, s)))), brasDe = (coin) => bras[0] + (bras[1] - bras[0]) * hasard$1(coin, 3, b.graine);
+			if (C.l < .5) return C.a >= 0 || C.b >= 0 ? [-1e3, C.l + LOIN$1] : [];
+			const N = Math.max(1, Math.ceil(C.l / .5)), en = (k) => k * C.l / N;
+			const net = (a, z) => {
+				const va = lit(a);
+				for (let q = 0; q < 12; q++) {
+					const m = (a + z) / 2;
+					if (lit(m) === va) a = m;
+					else z = m;
+				}
+				return (a + z) / 2;
+			};
+			let tir = 1;
+			for (let k = 0; k <= N; k++) {
+				if (lit(en(k))) continue;
+				const k0 = k;
+				while (k < N && !lit(en(k + 1))) k++;
+				const coinA = k0 === 0 && C.a >= 0, coinZ = k === N && C.b >= 0;
+				let a = 0, z = C.l;
+				if (k0 > 0) {
+					a = net(en(k0 - 1), en(k0));
+					if (lit(en(k0 - 1)) === 2) {
+						out.push(a, a);
+						a += J;
+					}
+				}
+				if (k < N) z = net(en(k), en(k + 1));
+				const fin = z, bute = k < N && lit(en(k + 1)) === 2;
+				if (bute) z -= J;
+				if (C.ronde && k0 === 0 && k === N) z -= J;
+				if (z - a >= 1) {
+					let ga = coinA ? brasDe(C.a) : 0, gz = coinZ ? brasDe(C.b) : 0;
+					let reste = z - a - ga - gz - (coinA ? J : 0) - (coinZ ? J : 0);
+					let n = Math.round((reste + J) / ((mini + maxi) / 2 + J));
+					if ((coinA || coinZ) && (n < 1 || reste / n < .6 * mini)) {
+						n = 0;
+						if (!coinZ) ga = z - a;
+						else if (!coinA) gz = z - a;
+						else if (z - a < 6) {
+							ga = z - a;
+							gz = 0;
+						} else {
+							ga = (z - a - J) * ga / (ga + gz);
+							gz = z - a - J - ga;
+						}
+					} else n = Math.max(1, n);
+					if (n && (coinA || coinZ)) {
+						const min = n * mini + (n - 1) * J, max = n * maxi + (n - 1) * J, deux = coinA && coinZ ? 2 : 1, manque = (reste < min ? reste - min : reste > max ? reste - max : 0) / deux, cale = (g) => Math.min(14, Math.max(5, g + manque));
+						if (coinA) ga = cale(ga);
+						if (coinZ) gz = cale(gz);
+						reste = 0;
+					}
+					if (coinA) out.push(-1e3, coinZ && !gz ? C.l + LOIN$1 : a + ga);
+					if (n) {
+						const total = (coinZ ? z - gz - J : z) - (coinA ? a + ga + J : a) - (n - 1) * J, L = longueurs(n, total, () => hasard$1(tir++, c + 7, b.graine));
+						let s = coinA ? a + ga + J : a;
+						for (const l of L) {
+							out.push(s, s + l);
+							s += l + J;
+						}
+					}
+					if (coinZ && gz) out.push(z - gz, C.l + LOIN$1);
+				}
+				if (bute) out.push(fin, fin);
+			}
+			return out.map((v) => Math.round(v * 1e3) / 1e3);
+		});
+	}
+	function longueurs(n, total, h) {
+		const { mini, maxi } = PIERRE$1, L = Array.from({ length: n }, () => mini + (maxi - mini) * h()), ecart = total - L.reduce((a, b) => a + b, 0), borne = ecart > 0 ? maxi : mini;
+		const marge = L.reduce((a, l) => a + Math.abs(borne - l), 0);
+		return Math.abs(ecart) <= marge ? L.map((l) => l + ecart * Math.abs(borne - l) / marge) : L.map(() => total / n);
+	}
+	function reliefBordure(b) {
+		const T = traceBordure(b), { joint: J } = PIERRE$1, w = b.largeur, fond = profondeurJoint(b.hauteur), g = b.graine, [ox, oy] = b.origine ?? [0, 0];
+		const f = (x, y, brins) => {
+			const o = T.lieu(x, y, brins);
+			if (!o || o.t < -.4 || o.t > w + LISIERE) return 0;
+			const hors = Math.max(0, -o.t, o.t - w), t = Math.min(w, Math.max(0, o.t));
+			return pierre(x + ox, y + oy, o.c, o.s, t) * (1 - hors / LISIERE);
+		};
+		const pierre = (x, y, c, s, t) => {
+			const L = b.pierres[c] ?? [], C = T.chaines[c];
+			let k = -2;
+			for (let q = 0; q < L.length && L[q] <= s; q += 2) k = q;
+			if (k < 0 || s > L[k + 1]) {
+				const s0 = k < 0 ? NaN : L[k + 1];
+				return (L[k + 2] ?? (C.ronde ? C.l : NaN)) - s0 <= J + .4 ? fond : 0;
+			}
+			const a = L[k], z = L[k + 1], id = a < -1 ? 90001 + C.a : z > C.l + 1 ? 90001 + C.b : c * 512 + k, r1 = hasard$1(id, 1, g), r2 = hasard$1(id, 2, g);
+			const onde = .24 * (bruit$1(x / 1.3, y / 1.3, g + 11) - .5), usure = (.55 + .35 * r1) * (.75 + .6 * bruit$1(x / 3, y / 3, g + 12)) + .7 * ss$1(.74, .92, bruit$1(x / 2.1, y / 2.1, g + 13));
+			const bord = (d) => Math.min(1, Math.max(0, 1 - (d + onde) / usure)), p = Math.min(1, Math.hypot(bord(Math.min(s - a, z - s)), bord(Math.min(t, w - t))));
+			const arete = .7 * usure * (1 - Math.sqrt(1 - p * p));
+			const penche = .05 + .1 * r2 + .05 * (t / w - .5) * (r1 - .5), grain = .13 * bruit$1(x / .9, y / .9, g + 14) + .08 * bruit$1(x / .45, y / .45, g + 15);
+			return Math.min(fond, arete + penche + grain);
+		};
+		return {
+			f,
+			seg: T.seg
+		};
+	}
+	function partBordures(M, nx, step, exact = false) {
+		const ny = M.length / nx;
+		return (x, y) => {
+			const a = Math.min(nx - 2, Math.max(0, Math.floor(x / step))), b = Math.min(ny - 2, Math.max(0, Math.floor(y / step))), u = x / step - a, v = y / step - b, q = b * nx + a;
+			let oui = 0, tout = 0;
+			for (const [p, w] of [
+				[q, (1 - u) * (1 - v)],
+				[q + 1, u * (1 - v)],
+				[q + nx, (1 - u) * v],
+				[q + nx + 1, u * v]
+			]) if (M[p] && w > 0 && !(exact && M[p] === 3)) {
+				tout += w;
+				if (M[p] === 1) oui += w;
+			}
+			return tout > 0 ? oui / tout : 1;
+		};
+	}
+	var coupesExactes = (t) => t.bordures.every((b) => COUPES.has(b));
+	function creuxBordures(t, nx, step, [x0, y0, x1, y1], exact = false) {
+		const index = /* @__PURE__ */ new Map(), R = [], cases = /* @__PURE__ */ new Set();
+		let fond = 0;
+		for (const b of t.bordures) {
+			const loin = 1.5 * (b.de + b.largeur) + CASE$2;
+			let ax0 = Infinity, ax1 = -Infinity, ay0 = Infinity, ay1 = -Infinity;
+			b.ligne.forEach((v, q) => {
+				if (q % 2) {
+					ay0 = Math.min(ay0, v);
+					ay1 = Math.max(ay1, v);
+				} else {
+					ax0 = Math.min(ax0, v);
+					ax1 = Math.max(ax1, v);
+				}
+			});
+			if (ax0 > x1 + loin || ax1 < x0 - loin || ay0 > y1 + loin || ay1 < y0 - loin) continue;
+			const k = R.length, r = reliefBordure(b), coupe = exact ? COUPES.get(b) : void 0, f0 = r.f;
+			R.push(coupe ? {
+				...r,
+				f: (x, y, l) => {
+					const h = f0(x, y, l);
+					return h && coupe(x, y) ? 0 : h;
+				}
+			} : r);
+			fond = Math.max(fond, profondeurJoint(b.hauteur));
+			const pres = /* @__PURE__ */ new Map();
+			r.seg.forEach(([ax, ay, bx, by], q) => {
+				const l2 = (bx - ax) ** 2 + (by - ay) ** 2;
+				for (let j = Math.floor(Math.max(y0, Math.min(ay, by) - loin) / CASE$2); j * CASE$2 <= Math.min(y1, Math.max(ay, by) + loin); j++) for (let i = Math.floor(Math.max(x0, Math.min(ax, bx) - loin) / CASE$2); i * CASE$2 <= Math.min(x1, Math.max(ax, bx) + loin); i++) {
+					const cx = (i + .5) * CASE$2, cy = (j + .5) * CASE$2, u = Math.min(1, Math.max(0, ((cx - ax) * (bx - ax) + (cy - ay) * (by - ay)) / l2));
+					const d = Math.hypot(cx - ax - u * (bx - ax), cy - ay - u * (by - ay)), cle = `${i},${j}`;
+					if (d > loin) continue;
+					pres.set(cle, Math.min(d, pres.get(cle) ?? Infinity));
+					let e = index.get(cle);
+					if (!e) index.set(cle, e = /* @__PURE__ */ new Map());
+					const l = e.get(k);
+					if (l) l.push(q);
+					else e.set(k, [q]);
+				}
+			});
+			for (const [cle, d] of pres) if (d >= b.de - CASE$2) cases.add(cle);
+		}
+		if (!index.size) return null;
+		let ci = NaN, cj = NaN, ici;
+		const brut = (x, y) => {
+			const i = Math.floor(x / CASE$2), j = Math.floor(y / CASE$2);
+			if (i !== ci || j !== cj) {
+				ci = i;
+				cj = j;
+				ici = index.get(`${i},${j}`);
+			}
+			if (!ici) return 0;
+			let h = 0;
+			for (const [k, l] of ici) h = Math.max(h, R[k].f(x, y, l));
+			return h;
+		}, part = partBordures(t.masque, nx, step, exact);
+		return Object.assign((x, y) => {
+			const h = brut(x, y);
+			return h ? h * part(x, y) : 0;
+		}, {
+			brut,
+			cases,
+			cote: CASE$2,
+			fond
+		});
+	}
+	var rangPierre = (largeur) => largeur > 7 ? 5 : largeur;
+	var plat = (P) => P.flatMap((p) => [p[0], p[1]]);
+	function ruesPosees(els) {
+		const L = els.filter((e) => e.ctrl.length >= 2), plan = planRaccords(L, (r) => band(r), 3), out = [], posees = /* @__PURE__ */ new Set(), attente = /* @__PURE__ */ new Map();
+		const pose = (e) => {
+			const r = plan.get(e.id) ?? null;
+			if (r?.apres && !posees.has(r.apres)) {
+				attente.set(r.apres, [...attente.get(r.apres) ?? [], e]);
+				return;
+			}
+			const ctrl = r?.ctrl ?? e.ctrl, half = e.width / 2, top = half + band(e);
+			let d;
+			if (e.straight) {
+				const f = bordOnglet(plat(ctrl), 0);
+				d = (x, y) => -f(x, y);
+			} else {
+				const t = track(ctrl, 3, false);
+				d = (x, y) => frameOf$2(t, x, y).d;
+			}
+			out.push({
+				e,
+				ctrl,
+				half,
+				top,
+				d,
+				route: r,
+				rang: out.length
+			});
+			if (r) {
+				posees.add(r);
+				for (const a of attente.get(r) ?? []) pose(a);
+			}
+		};
+		L.forEach(pose);
+		return out;
+	}
+	var faites$1 = /* @__PURE__ */ new WeakMap();
+	function resoudre(elements) {
+		let v = faites$1.get(elements);
+		if (v) return v;
+		v = [];
+		const rues = ruesPosees(elements.filter((e) => e.kind === "street"));
+		const places = elements.filter((e) => e.kind === "square").map((e) => {
+			const r = regionOf(e);
+			return {
+				e,
+				r,
+				sd: (x, y) => r.sd(x, y, 50),
+				border: e.border > 0 ? Math.max(KERB_MIN, e.border) : 0
+			};
+		});
+		for (const a of rues) {
+			if (!enPierre(a.e)) continue;
+			const w = rangPierre(a.top - a.half), voisin = (b) => a.route?.voisins.find((o) => o.r === b.route), autres = rues.filter((b) => b !== a).map((b) => ({
+				b,
+				lie: voisin(b),
+				retour: b.route?.voisins.find((o) => o.r === a.route)
+			}));
+			const coupe = (x, y) => {
+				for (const { b, lie, retour } of autres) {
+					const d = b.d(x, y);
+					if (b.rang < a.rang) {
+						if (!lie) continue;
+						if (lie.perdu && lie.perdu(x, y) > 0) return 1;
+						if (d <= b.half) return 1;
+						if (d <= b.top) return 2;
+					} else if (d <= (lie ? b.half : b.top) && !(retour?.perdu && retour.perdu(x, y) > 0)) return lie ? 1 : 2;
+				}
+				for (const p of places) if (p.sd(x, y) < 0) return 2;
+				return 0;
+			};
+			const P = a.e.straight ? a.ctrl : track(a.ctrl, 3, false).pts, base = {
+				ligne: plat(P),
+				droit: a.e.straight,
+				de: a.half,
+				largeur: w,
+				hauteur: a.e.kerb,
+				graine: a.e.seed
+			};
+			v.push({
+				coupe,
+				b: {
+					...base,
+					pierres: poserPierres(base, coupe)
+				},
+				dans: (x, y) => {
+					const d = a.d(x, y) - a.half;
+					return Math.min(d, w - d);
+				},
+				boite: autour$1(P, 1.5 * a.top)
+			});
+		}
+		places.forEach((a, k) => {
+			if (!enPierre(a.e) || !a.border) return;
+			const w = rangPierre(a.border), e = a.e, c = Math.cos(e.angle), s = Math.sin(e.angle);
+			const P = a.r.shape?.P ?? [
+				[1, 1],
+				[-1, 1],
+				[-1, -1],
+				[1, -1]
+			].map(([i, j]) => {
+				const u = i * e.w / 2, v = j * e.d / 2;
+				return [e.x + u * c - v * s, e.y + u * s + v * c];
+			});
+			const coupe = (x, y) => {
+				for (const b of rues) if (b.d(x, y) <= b.half) return 1;
+				for (let q = 0; q < places.length; q++) {
+					const d = places[q].sd(x, y);
+					if (q < k && d < -places[q].border) return 1;
+					if (q > k && d < 0) return 2;
+				}
+				return 0;
+			};
+			const base = {
+				ligne: plat(P),
+				droit: !a.r.shape || e.sharp === true,
+				contour: true,
+				...a.r.shape ? {} : { arrondi: Math.min(10, e.w / 4, e.d / 4) },
+				de: a.border - w,
+				largeur: w,
+				hauteur: e.kerb,
+				graine: e.seed
+			};
+			v.push({
+				coupe,
+				b: {
+					...base,
+					pierres: poserPierres(base, coupe)
+				},
+				dans: (x, y) => {
+					const d = -a.sd(x, y) - base.de;
+					return Math.min(d, w - d);
+				},
+				boite: autour$1(P, 2)
+			});
+		});
+		for (const { b, coupe } of v) COUPES.set(b, coupe);
+		faites$1.set(elements, v);
+		return v;
+	}
+	function autour$1(P, m) {
+		const b = [
+			Infinity,
+			Infinity,
+			-Infinity,
+			-Infinity
+		];
+		for (const [x, y] of P) {
+			b[0] = Math.min(b[0], x - m);
+			b[1] = Math.min(b[1], y - m);
+			b[2] = Math.max(b[2], x + m);
+			b[3] = Math.max(b[3], y + m);
+		}
+		return b;
+	}
+	function borduresDe(elements, hf, surface) {
+		if (!elements.some((e) => (e.kind === "street" || e.kind === "square") && enPierre(e))) return null;
+		const L = resoudre(elements);
+		if (!L.length) return null;
+		const masque = new Uint8Array(hf.nx * hf.ny);
+		for (const { dans, coupe, boite: [x0, y0, x1, y1] } of L) forBox(hf, x0, x1, y0, y1, (q, x, y) => {
+			if (masque[q] === 1) return;
+			const d = dans(x, y);
+			if (d >= 0 && surface[q] === SURFACE.trottoir) masque[q] = 1;
+			else if (d > .01 && masque[q] !== 2) masque[q] = coupe(x, y) ? 3 : 2;
+		});
+		return {
+			bordures: L.map((o) => o.b),
+			masque
+		};
+	}
 	// src/core/models/encodage.ts
 	var Q = 65535;
 	function encoderMaillage(positions, indices) {
@@ -11714,7 +12590,8 @@
 			if (r) neuves.push(r);
 		}
 		const traces = [...fige?.traces ?? [], ...neuves], textures = !!L.sols?.sols.length;
-		if (!textures && !traces.length) return null;
+		const bordures = joindre(L.sols?.bordures, borduresDe(L.elements, t.height, S), S);
+		if (!textures && !traces.length && !bordures) return null;
 		const M = L.sols ? Uint16Array.from(L.sols.masque) : new Uint16Array(nx * ny), X = traces.length ? fige?.interdit ? Uint8Array.from(fige.interdit) : new Uint8Array(nx * ny) : null;
 		if (X) {
 			for (let q = 0; q < X.length; q++) if (SANS_TRACE.has(S[q])) X[q] = 1;
@@ -11731,7 +12608,15 @@
 			M,
 			X,
 			traces,
-			textures
+			textures,
+			bordures
+		};
+	}
+	function joindre(a, b, S) {
+		if (!a) return b;
+		return {
+			bordures: [...a.bordures, ...b?.bordures ?? []],
+			masque: a.masque.map((v, q) => b?.masque[q] || (v === 1 && S[q] !== SURFACE.trottoir ? 2 : v))
 		};
 	}
 	function retraitsDe(t, step) {
@@ -11751,7 +12636,7 @@
 			if (e.kind !== "decor") continue;
 			const d = e;
 			if (!anchored(d) && !estAccessoire(d)) continue;
-			const R = Math.max(anchored(d) ? shieldExtent(d, step) : 0, rayonPied(d)) + MARGE$3, coins = !d.round && !isBridge(d);
+			const R = Math.max(anchored(d) ? shieldExtent(d, step) : 0, rayonPied(d)) + MARGE$3, pied = piedDecor(d);
 			out.push({
 				boite: [
 					d.x - R,
@@ -11759,10 +12644,15 @@
 					d.x + R,
 					d.y + R
 				],
-				d: (x, y) => Math.min(footSdf(d, x, y) - MARGE$3, coins ? rectSdf(d, x, y) - MARGE$3 : Infinity, anchored(d) ? shieldSdf(d, x, y, step) - SHIELD_FADE : Infinity)
+				d: (x, y) => Math.min(pied(x, y) - MARGE$3, anchored(d) ? shieldSdf(d, x, y, step) - SHIELD_FADE : Infinity)
 			});
 		}
 		return out;
+	}
+	function piedDecor(d) {
+		const forme = formeDe(d);
+		if (forme) return forme;
+		return d.round || isBridge(d) ? (x, y) => footSdf(d, x, y) : (x, y) => Math.min(footSdf(d, x, y), rectSdf(d, x, y));
 	}
 	function piedMur(e0) {
 		const e = clampWall(e0), w = wallTrack(e), p = pillarsOn(e, w.len), pw = pillarWidth(e), R = Math.max(e.thickness, p.start || p.end ? pw : 0) / 2 + (e.terracePillar?.out ?? 0) + MARGE$3;
@@ -11781,14 +12671,15 @@
 	function calcule(t) {
 		const b = solsBruts(t);
 		if (!b) return null;
-		const L = t.landscape, { nx, ny, step } = t.height, { M, X, traces, textures } = b;
+		const L = t.landscape, { nx, ny, step } = t.height, { M, X, traces, textures, bordures } = b, K = bordures?.masque;
 		const vide = (x0, y0, x1, y1, dedans) => {
 			const i0 = Math.max(0, Math.floor(x0 / step)), i1 = Math.min(nx - 1, Math.ceil(x1 / step)), j0 = Math.max(0, Math.floor(y0 / step)), j1 = Math.min(ny - 1, Math.ceil(y1 / step));
 			for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
 				const q = j * nx + i;
-				if ((M[q] || X && !X[q]) && dedans(i * step, j * step)) {
+				if ((M[q] || X && !X[q] || K?.[q] === 1) && dedans(i * step, j * step)) {
 					M[q] = 0;
 					if (X) X[q] = 1;
+					if (K?.[q]) K[q] = 2;
 				}
 			}
 		};
@@ -11804,14 +12695,15 @@
 			if (e.kind !== "decor") continue;
 			const d = e;
 			if (!anchored(d) && !estAccessoire(d)) continue;
-			const R = Math.max(anchored(d) ? shieldExtent(d, step) : 0, rayonPied(d)) + MARGE$3, coins = !d.round && !isBridge(d);
-			vide(d.x - R, d.y - R, d.x + R, d.y + R, (x, y) => footSdf(d, x, y) <= MARGE$3 || coins && rectSdf(d, x, y) <= MARGE$3 || anchored(d) && shieldWeight(d, x, y, step) < 1);
+			const R = Math.max(anchored(d) ? shieldExtent(d, step) : 0, rayonPied(d)) + MARGE$3, pied = piedDecor(d);
+			vide(d.x - R, d.y - R, d.x + R, d.y + R, (x, y) => pied(x, y) <= MARGE$3 || anchored(d) && shieldWeight(d, x, y, step) < 1);
 		}
 		const reste = textures && M.some((v) => v > 0);
-		if (!reste && !X) return null;
+		if (!reste && !X && !bordures) return null;
 		return {
 			sols: reste ? L.sols.sols : [],
 			masque: M,
+			...bordures ? { bordures } : {},
 			...X ? { traces: {
 				traces,
 				...X.some((v) => v > 0) ? { interdit: X } : {}
@@ -11837,11 +12729,30 @@
 			masque[j * n + i] = v;
 		}
 		const traces = coupeTraces(s.traces, nx, step, i0, j0, n);
-		return sols.length || traces ? {
+		const bordures = coupeBordures(s.bordures, nx, i0, j0, n, dx, dy, (n - 1) * step);
+		return sols.length || traces || bordures ? {
 			sols,
 			masque,
-			...traces ? { traces } : {}
+			...traces ? { traces } : {},
+			...bordures ? { bordures } : {}
 		} : void 0;
+	}
+	function coupeBordures(t, nx, i0, j0, n, dx, dy, T) {
+		if (!t) return void 0;
+		const masque = Uint8Array.from({ length: n * n }, (_, q) => t.masque[(j0 + Math.floor(q / n)) * nx + i0 + q % n]);
+		if (!masque.some((v) => v === 1)) return void 0;
+		const touche = (b) => {
+			const m = 1.5 * (b.de + b.largeur), X = b.ligne.filter((_, q) => !(q % 2)), Y = b.ligne.filter((_, q) => q % 2);
+			return Math.min(...X) < dx + T + m && Math.max(...X) > dx - m && Math.min(...Y) < dy + T + m && Math.max(...Y) > dy - m;
+		};
+		return {
+			masque,
+			bordures: t.bordures.filter(touche).map((b) => ({
+				...b,
+				origine: [(b.origine?.[0] ?? 0) + dx, (b.origine?.[1] ?? 0) + dy],
+				ligne: b.ligne.map((c, q) => c - (q % 2 ? dy : dx))
+			}))
+		};
 	}
 	function coupeTraces(t, nx, step, i0, j0, n) {
 		const dx = i0 * step, dy = j0 * step, T = (n - 1) * step, r3 = (v) => Math.round(v * 1e3) / 1e3;
@@ -11873,10 +12784,18 @@
 			traces: t.traces,
 			...X ? { interdit: Uint8Array.from({ length: n * n }, (_, q) => X[au(Math.floor(q / n)) * n0 + au(q % n)]) } : {}
 		};
+		const B = fige.bordures, bordures = B && {
+			bordures: B.bordures,
+			masque: Uint8Array.from({ length: n * n }, (_, q) => {
+				const v = B.masque[au(Math.floor(q / n)) * n0 + au(q % n)];
+				return v === 1 && ajoute(q) ? 2 : v;
+			})
+		};
 		return {
 			sols: [...fige.sols, ...ajouts?.sols ?? []],
 			masque,
-			...traces ? { traces } : {}
+			...traces ? { traces } : {},
+			...bordures ? { bordures } : {}
 		};
 	}
 	function bordFige(M, n, step, k) {
@@ -11908,10 +12827,14 @@
 		return q === len ? M : null;
 	}
 	function encodeSols(s) {
-		const t = s.traces;
+		const t = s.traces, b = s.bordures;
 		return {
 			sols: s.sols,
 			masque: plages(s.masque),
+			...b ? { bordures: {
+				bordures: b.bordures,
+				masque: plages(b.masque)
+			} } : {},
 			...t ? { traces: {
 				traces: t.traces,
 				...t.interdit ? { interdit: plages(t.interdit) } : {}
@@ -11946,6 +12869,34 @@
 			...X ? { interdit: Uint8Array.from(X) } : {}
 		};
 	}
+	function lireBordures(o, len) {
+		const nombres = (l, min) => Array.isArray(l) && l.length >= min && l.length % 2 === 0 && l.every(fini), bordures = [];
+		for (const b of o.bordures) {
+			if (!nombres(b.ligne, 4) || ![
+				b.de,
+				b.largeur,
+				b.hauteur,
+				b.graine
+			].every(fini) || !(b.de >= 0) || !(b.largeur > 0) || !Array.isArray(b.pierres) || !b.pierres.every((l) => nombres(l, 0))) return null;
+			bordures.push({
+				ligne: b.ligne,
+				droit: b.droit === true,
+				...b.contour === true ? { contour: true } : {},
+				...fini(b.arrondi) ? { arrondi: b.arrondi } : {},
+				de: b.de,
+				largeur: b.largeur,
+				hauteur: b.hauteur,
+				graine: b.graine,
+				...nombres(b.origine, 2) ? { origine: b.origine } : {},
+				pierres: b.pierres
+			});
+		}
+		const M = lirePlages(o.masque, len, 3);
+		return M && {
+			bordures,
+			masque: Uint8Array.from(M)
+		};
+	}
 	var fini = (v) => typeof v === "number" && Number.isFinite(v);
 	function decodeSols(raw, len) {
 		try {
@@ -11972,11 +12923,12 @@
 					...fini(s.portee) && s.portee > 0 ? { portee: s.portee } : {}
 				});
 			}
-			const masque = lirePlages(o.masque, len, sols.length), traces = o.traces && lireTraces(o.traces, len);
-			return masque && traces !== null && (sols.length || traces) ? {
+			const masque = lirePlages(o.masque, len, sols.length), traces = o.traces && lireTraces(o.traces, len), bordures = o.bordures && lireBordures(o.bordures, len);
+			return masque && traces !== null && bordures !== null && (sols.length || traces || bordures) ? {
 				sols,
 				masque,
-				...traces ? { traces } : {}
+				...traces ? { traces } : {},
+				...bordures ? { bordures } : {}
 			} : null;
 		} catch {
 			return null;
@@ -15816,16 +16768,22 @@
 		};
 	}
 	// src/core/adaptiveMesh.ts
-	function buildTileMeshAdaptive(hf, cfg, tx, ty, tol) {
+	function places(c, s, T, jeu) {
+		const m = s > jeu ? 1 : Math.min(c >> 1, Math.ceil(2 * jeu / s - 1e-9)), pas = (m * s - jeu) / m;
+		return (a) => a === 0 ? jeu : a === c ? T - jeu : a < m ? jeu + a * pas : c - a < m ? T - jeu - (c - a) * pas : a * s;
+	}
+	function buildTileMeshAdaptive(hf, cfg, tx, ty, o) {
+		const fin = typeof o === "number" ? { tols: [o] } : o, { tols, maxi = Infinity, arete = false } = fin;
+		const divise = (k = 1) => cellsPerTile(cfg) % k ? 1 : k, grain = divise(fin.grain), bas = divise(fin.bas);
 		const c = cellsPerTile(cfg), s = hf.step, T = cfg.tileSize, jeu = cfg.clearance, ch = cfg.chamfer;
 		const i0 = tx * c, j0 = ty * c, n1 = c + 1;
 		const H = (a, b) => hf.get(i0 + a, j0 + b);
-		const coord = (a) => a === 0 ? jeu : a === c ? T - jeu : a * s;
+		const coord = places(c, s, T, jeu);
 		const inward = (a) => a === 0 ? 1 : a === c ? -1 : 0;
-		const half = tol / 2;
+		const large = tols[tols.length - 1] / 2;
 		const planar = (a0, b0, a1, b1) => {
 			let n = 0, sx = 0, sy = 0, sz = 0, sxx = 0, syy = 0, sxy = 0, sxz = 0, syz = 0;
-			for (let b = b0; b <= b1; b++) for (let a = a0; a <= a1; a++) {
+			for (let b = b0; b <= b1; b += grain) for (let a = a0; a <= a1; a += grain) {
 				const z = H(a, b), x = coord(a) - coord(a0), y = coord(b) - coord(b0);
 				n++;
 				sx += x;
@@ -15861,7 +16819,7 @@
 				let piv = col;
 				for (let r = col + 1; r < 3; r++) if (Math.abs(m[r][col]) > Math.abs(m[piv][col])) piv = r;
 				[m[col], m[piv]] = [m[piv], m[col]];
-				if (Math.abs(m[col][col]) < 1e-12) return false;
+				if (Math.abs(m[col][col]) < 1e-12) return Infinity;
 				for (let r = 0; r < 3; r++) {
 					if (r === col) continue;
 					const f = m[r][col] / m[col][col];
@@ -15869,13 +16827,25 @@
 				}
 			}
 			const k0 = m[0][3] / m[0][0], p = m[1][3] / m[1][1], q = m[2][3] / m[2][2];
-			for (let b = b0; b <= b1; b++) for (let a = a0; a <= a1; a++) if (Math.abs(H(a, b) - (k0 + p * (coord(a) - coord(a0)) + q * (coord(b) - coord(b0)))) > half) return false;
-			return true;
+			let pire = 0;
+			for (let b = b0; b <= b1; b += grain) for (let a = a0; a <= a1; a += grain) {
+				const e = Math.abs(H(a, b) - (k0 + p * (coord(a) - coord(a0)) + q * (coord(b) - coord(b0))));
+				if (e > large) return Infinity;
+				if (e > pire) pire = e;
+			}
+			return pire;
 		};
-		const leaves = [];
-		const used = new Uint8Array(n1 * n1);
+		let leaves = [], half = 0;
+		const used = new Uint8Array(n1 * n1), ecarts = /* @__PURE__ */ new Map();
+		const plan = (a0, b0, a1, b1) => {
+			if (tols.length === 1) return planar(a0, b0, a1, b1) <= half;
+			const cle = (b0 * n1 + a0) * n1 + (a1 - a0);
+			let e = ecarts.get(cle);
+			if (e === void 0) ecarts.set(cle, e = planar(a0, b0, a1, b1));
+			return e <= half;
+		};
 		const split = (a0, b0, a1, b1) => {
-			if (a1 - a0 <= 1 && b1 - b0 <= 1 || planar(a0, b0, a1, b1)) {
+			if (a1 - a0 <= grain && b1 - b0 <= grain || plan(a0, b0, a1, b1)) {
 				leaves.push([
 					a0,
 					b0,
@@ -15885,14 +16855,33 @@
 				used[b0 * n1 + a0] = used[b0 * n1 + a1] = used[b1 * n1 + a0] = used[b1 * n1 + a1] = 1;
 				return;
 			}
-			const am = a1 - a0 > 1 ? a0 + a1 >> 1 : a1, bm = b1 - b0 > 1 ? b0 + b1 >> 1 : b1;
+			const mi = (p, q) => q - p > grain ? grain * ((p + q) / grain >> 1) : q, am = mi(a0, a1), bm = mi(b0, b1);
 			split(a0, b0, am, bm);
 			if (am < a1) split(am, b0, a1, bm);
 			if (bm < b1) split(a0, bm, am, b1);
 			if (am < a1 && bm < b1) split(am, bm, a1, b1);
 		};
-		split(0, 0, c, c);
-		for (let k = 0; k <= c; k++) used[k] = used[c * n1 + k] = used[k * n1] = used[k * n1 + c] = 1;
+		const compte = () => {
+			let n = 4 * c + 16 * (c / bas);
+			for (const [a0, b0, a1, b1] of leaves) {
+				let k = 0;
+				for (let a = a0; a < a1; a++) k += used[b0 * n1 + a] + used[b1 * n1 + a + 1];
+				for (let b = b0; b < b1; b++) k += used[b * n1 + a1] + used[(b + 1) * n1 + a0];
+				n += k === 4 ? 2 : k;
+			}
+			return n;
+		};
+		let tient = false;
+		for (const x of tols) {
+			half = x / 2;
+			leaves = [];
+			used.fill(0);
+			split(0, 0, c, c);
+			for (let k = 0; k <= c; k++) used[k] = used[c * n1 + k] = used[k * n1] = used[k * n1 + c] = 1;
+			if (tient = maxi === Infinity || compte() <= maxi) break;
+		}
+		ecarts.clear();
+		if (!tient) return null;
 		const vid = new Int32Array(n1 * n1).fill(-1);
 		const pos = [];
 		const add = (x, y, z) => {
@@ -15911,20 +16900,25 @@
 			for (let a = a1; a > a0; a--) if (used[b1 * n1 + a]) ring.push(vid[b1 * n1 + a]);
 			for (let b = b1; b > b0; b--) if (used[b * n1 + a0]) ring.push(vid[b * n1 + a0]);
 			if (ring.length === 4) {
+				if (arete && Math.abs(pos[3 * ring[1] + 2] - pos[3 * ring[3] + 2]) < Math.abs(pos[3 * ring[0] + 2] - pos[3 * ring[2] + 2])) {
+					tri(ring[0], ring[1], ring[3]);
+					tri(ring[1], ring[2], ring[3]);
+					continue;
+				}
 				tri(ring[0], ring[1], ring[2]);
 				tri(ring[0], ring[2], ring[3]);
 				continue;
 			}
-			const am = (a0 + a1) / 2, bm = (b0 + b1) / 2, exact = Number.isInteger(am) && Number.isInteger(bm);
+			const am = (a0 + a1) / 2, bm = (b0 + b1) / 2, exact = Number.isInteger(am / grain) && Number.isInteger(bm / grain);
 			const zc = exact ? H(am, bm) : (H(a0, b0) + H(a1, b0) + H(a1, b1) + H(a0, b1)) / 4;
 			const ctr = add(exact ? coord(am) : (coord(a0) + coord(a1)) / 2, exact ? coord(bm) : (coord(b0) + coord(b1)) / 2, zc);
 			for (let k = 0; k < ring.length; k++) tri(ctr, ring[k], ring[(k + 1) % ring.length]);
 		}
 		const perim = [];
-		for (let a = 0; a < c; a++) perim.push([a, 0]);
-		for (let b = 0; b < c; b++) perim.push([c, b]);
-		for (let a = c; a > 0; a--) perim.push([a, c]);
-		for (let b = c; b > 0; b--) perim.push([0, b]);
+		for (let a = 0; a < c; a += bas) perim.push([a, 0]);
+		for (let b = 0; b < c; b += bas) perim.push([c, b]);
+		for (let a = c; a > 0; a -= bas) perim.push([a, c]);
+		for (let b = c; b > 0; b -= bas) perim.push([0, b]);
 		const nP = perim.length;
 		const mid = pos.length / 3;
 		perim.forEach(([a, b]) => add(coord(a), coord(b), ch));
@@ -15934,9 +16928,10 @@
 		for (let k = 0; k < nP; k++) {
 			const k1 = (k + 1) % nP;
 			const [a, b] = perim[k], [a1, b1] = perim[k1];
-			const p = vid[b * n1 + a], p1 = vid[b1 * n1 + a1];
-			tri(p, mid + k, mid + k1);
-			tri(p, mid + k1, p1);
+			const ux = (a1 - a) / bas, uy = (b1 - b) / bas, haut = (i) => vid[(b + i * uy) * n1 + a + i * ux], h = bas >> 1;
+			for (let i = 0; i < h; i++) tri(haut(i), mid + k, haut(i + 1));
+			tri(haut(h), mid + k, mid + k1);
+			for (let i = h; i < bas; i++) tri(haut(i), mid + k1, haut(i + 1));
 			tri(mid + k, bot + k, bot + k1);
 			tri(mid + k, bot + k1, mid + k1);
 			tri(center, bot + k1, bot + k);
@@ -16349,7 +17344,8 @@
 	var TERRE$1 = /* @__PURE__ */ new Set([
 		SURFACE.herbe,
 		SURFACE.chemin,
-		SURFACE.zone
+		SURFACE.zone,
+		254
 	]);
 	var memoFaces = /* @__PURE__ */ new WeakMap();
 	function faceRaide(hf, surface) {
@@ -16385,6 +17381,57 @@
 			f
 		});
 		return f;
+	}
+	var MONTEE = 20;
+	function bergesSousEau(hf, sol) {
+		const { nx, ny, step: s, data } = hf, douce = Math.tan(20 * Math.PI / 180), K = new Uint8Array(nx * ny), D = [
+			-nx - 1,
+			-nx,
+			-nx + 1,
+			-1,
+			1,
+			nx - 1,
+			nx,
+			nx + 1
+		];
+		let v = sol;
+		for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
+			if (sol[j * nx + i] !== SURFACE.eau || K[j * nx + i]) continue;
+			const suite = [];
+			let q = j * nx + i, ok = 2;
+			while (suite.length * s <= MONTEE) {
+				if (sol[q] !== SURFACE.eau) {
+					ok = sol[q] === 255 ? 2 : 1;
+					break;
+				}
+				if (K[q]) {
+					ok = K[q];
+					break;
+				}
+				const a = q % nx, b = Math.floor(q / nx);
+				if (a < 1 || b < 1 || a > nx - 2 || b > ny - 2 || Math.hypot(data[q + 1] - data[q - 1], data[q + nx] - data[q - nx]) / (2 * s) < douce) break;
+				suite.push(q);
+				let best = 0, p = -1;
+				for (const d of D) {
+					const g = (data[q + d] - data[q]) / (Math.abs(d) === 1 || Math.abs(d) === nx ? 1 : Math.SQRT2);
+					if (g > best) {
+						best = g;
+						p = q + d;
+					}
+				}
+				if (p < 0) break;
+				q = p;
+			}
+			K[j * nx + i] = 2;
+			for (const p of suite) {
+				K[p] = ok;
+				if (ok === 1) {
+					if (v === sol) v = Uint8Array.from(sol);
+					v[p] = 254;
+				}
+			}
+		}
+		return v;
 	}
 	var memoPoids = /* @__PURE__ */ new WeakMap();
 	function poidsParoi(hf, surface) {
@@ -16814,7 +17861,7 @@
 			const f = b * poids(x + ox, y + oy) / sw;
 			return [sx * f, sy * f];
 		};
-		const R = raffine(mesh, choisis, f, vec, maxTriangles);
+		const R = raffine(mesh, choisis, f, vec, maxTriangles, aBerge(t.height, t.landscape.surface, ox, oy, T));
 		if (!R) return {
 			mesh,
 			taille: new Uint8Array(I.length / 3),
@@ -17019,7 +18066,12 @@
 			capped: false
 		};
 	}
-	function raffine(mesh, choisis, f, vec, max) {
+	var aBerge = (h, surface, ox, oy, T) => {
+		const i0 = Math.round(ox / h.step), j0 = Math.round(oy / h.step), n = Math.round(T / h.step);
+		for (let j = j0; j <= Math.min(h.ny - 1, j0 + n); j++) for (let i = i0; i <= Math.min(h.nx - 1, i0 + n); i++) if (surface[j * h.nx + i] === 254) return true;
+		return false;
+	};
+	function raffine(mesh, choisis, f, vec, max, sobre) {
 		const P = mesh.positions, key = /* @__PURE__ */ new Map(), remap = new Int32Array(P.length / 3), pos = [];
 		for (let v = 0; v < P.length / 3; v++) {
 			const k = `${P[3 * v]},${P[3 * v + 1]},${P[3 * v + 2]}`;
@@ -17035,15 +18087,17 @@
 		for (const t of choisis) sel[t] = 1;
 		const len2 = (a, b) => (pos[3 * a] - pos[3 * b]) ** 2 + (pos[3 * a + 1] - pos[3 * b + 1]) ** 2 + (pos[3 * a + 2] - pos[3 * b + 2]) ** 2;
 		const ek = (a, b) => a < b ? a * 134217728 + b : b * 134217728 + a;
-		const passe = (coupe) => {
+		const passe = (coupe, l2) => {
 			const nT = sel.length, cut = /* @__PURE__ */ new Map();
 			for (let t = 0; t < nT; t++) {
 				if (!sel[t]) continue;
 				const a = tri[3 * t], b = tri[3 * t + 1], c = tri[3 * t + 2];
 				if (coupe(a, b, c)) {
-					cut.set(ek(a, b), -1);
-					cut.set(ek(b, c), -1);
-					cut.set(ek(c, a), -1);
+					for (const [p, q] of [
+						[a, b],
+						[b, c],
+						[c, a]
+					]) if (!sobre || len2(p, q) > l2) cut.set(ek(p, q), -1);
 				}
 			}
 			if (!cut.size) return 0;
@@ -17108,7 +18162,7 @@
 		};
 		const e2 = f.arete * f.arete, f2 = f.fine * f.fine;
 		for (let n = 0; n < 14; n++) {
-			const r = passe((a, b, c) => Math.max(len2(a, b), len2(b, c), len2(c, a)) > e2);
+			const r = passe((a, b, c) => Math.max(len2(a, b), len2(b, c), len2(c, a)) > e2, e2);
 			if (r < 0) return null;
 			if (!r) break;
 		}
@@ -17120,7 +18174,7 @@
 			return Math.hypot(m[0] - (p[0] + q[0]) / 2, m[1] - (p[1] + q[1]) / 2) > f.ecart;
 		};
 		for (let n = 0; n < 4; n++) {
-			const r = passe((a, b, c) => plie(a, b) || plie(b, c) || plie(c, a));
+			const r = passe((a, b, c) => plie(a, b) || plie(b, c) || plie(c, a), f2);
 			if (r < 0) return null;
 			if (!r) break;
 		}
@@ -17354,6 +18408,8 @@
 			});
 			blocs.sort((p, q) => p.z0 - q.z0 || p.i - q.i);
 			const reste = [], enTravers = (p, q) => Math.min(p.v1, q.v1) - Math.max(p.v0, q.v0) > .6;
+			const porte = (q, o) => q.z1 >= o.z0 - 1 && q.z0 < o.z0 && enTravers(o, q);
+			const abri = Math.min(...blocs.filter((o) => o.cop && o.s0 >= Z - .2).map((o) => o.s0));
 			for (const o of blocs) {
 				const jeu = (r() - .5) * .16 * H;
 				let garde = true;
@@ -17364,10 +18420,31 @@
 				}
 				if (garde && o.s0 < Z && o.z0 > pied(o.s0) + .6) {
 					const s = o.s0 + .9;
-					garde = reste.some((q) => q.s0 <= s && q.s1 > s && q.z1 >= o.z0 - 1 && q.z0 < o.z0 && enTravers(o, q));
+					garde = reste.some((q) => q.s0 <= s && q.s1 > s && porte(q, o));
+				}
+				if (!garde && !o.cop && o.s1 > abri + .7) {
+					garde = true;
+					casser(o, o.z0 > pied(o.s0) + .6 ? appui(o) : o.s0);
 				}
 				if (garde) reste.push(o);
 				else out.retirees.add(o.i);
+			}
+			function appui(o) {
+				let a = Infinity;
+				for (const q of reste) if (porte(q, o)) {
+					const c = Math.max(o.s0, q.s0 - .9);
+					if (q.s1 > c + .9) a = Math.min(a, c);
+				}
+				return Math.min(a, Math.max(o.s0, abri + .7));
+			}
+			function casser(o, c) {
+				if (c <= o.s0) return;
+				const h = Math.max(.1, o.z1 - o.z0), jeu = Math.min(.5, .2 * (o.s1 - c));
+				stones[o.i] = stones[o.i].map((p, n) => {
+					const f = frameOf$2(t, p[0], p[1]), s = (b.fin ? L - f.a : f.a) - f.over, d = c + jeu * (.7 * (p[2] - o.z0) / h + .3 * (n * 7 % 5) / 4);
+					return s < d ? [...lieu(d, f.s), p[2]] : p;
+				});
+				o.s0 = c;
 			}
 			const der = reste.filter((o) => o.cop).sort((p, q) => p.s0 - q.s0)[0], fin = der ? der.s0 + Math.min(1, .33 * (der.s1 - der.s0)) : Z + 1;
 			if (b.fin) out.noyau[1] = L - fin;
@@ -18420,22 +19497,31 @@
 			degenerate: Math.max(r.degenerate, w.collapsed)
 		};
 	}
+	function rangees$1(nv, u, v, n) {
+		const debut = new Uint32Array(nv + 2), vers = new Uint32Array(n);
+		for (let k = 0; k < n; k++) debut[u[k] + 2]++;
+		for (let k = 2; k < nv + 2; k++) debut[k] += debut[k - 1];
+		for (let k = 0; k < n; k++) vers[debut[u[k] + 1]++] = v[k];
+		for (let a = 0; a < nv; a++) if (debut[a + 1] - debut[a] > 1) vers.subarray(debut[a], debut[a + 1]).sort();
+		return {
+			debut,
+			vers
+		};
+	}
 	function checkMesh(mesh) {
 		const { positions: p, indices: ix } = mesh;
 		const nv = p.length / 3;
-		const edges = /* @__PURE__ */ new Map();
+		const U = new Uint32Array(ix.length), V = new Uint32Array(ix.length);
 		let degenerate = 0;
 		let vol6 = 0;
 		for (let t = 0; t < ix.length; t += 3) {
 			const a = ix[t], b = ix[t + 1], c = ix[t + 2];
-			for (const [u, v] of [
-				[a, b],
-				[b, c],
-				[c, a]
-			]) {
-				const key = u * nv + v;
-				edges.set(key, (edges.get(key) ?? 0) + 1);
-			}
+			U[t] = a;
+			V[t] = b;
+			U[t + 1] = b;
+			V[t + 1] = c;
+			U[t + 2] = c;
+			V[t + 2] = a;
 			const ax = p[a * 3], ay = p[a * 3 + 1], az = p[a * 3 + 2];
 			const bx = p[b * 3] - ax, by = p[b * 3 + 1] - ay, bz = p[b * 3 + 2] - az;
 			const cx = p[c * 3] - ax, cy = p[c * 3 + 1] - ay, cz = p[c * 3 + 2] - az;
@@ -18444,10 +19530,21 @@
 			vol6 += ax * nx + ay * ny + az * nz;
 		}
 		let unmatched = 0, overused = 0;
-		for (const [key, count] of edges) {
+		const { debut, vers } = rangees$1(nv, U, V, ix.length);
+		const combien = (u, v) => {
+			let k = 0;
+			for (let q = debut[u]; q < debut[u + 1]; q++) if (vers[q] === v) k++;
+			return k;
+		};
+		for (let u = 0; u < nv; u++) for (let q = debut[u]; q < debut[u + 1];) {
+			const v = vers[q];
+			let count = 0;
+			while (q < debut[u + 1] && vers[q] === v) {
+				q++;
+				count++;
+			}
 			if (count > 1) overused++;
-			const u = Math.floor(key / nv), v = key % nv;
-			if (edges.get(v * nv + u) !== count) unmatched++;
+			if (combien(v, u) !== count) unmatched++;
 		}
 		return {
 			triangles: ix.length / 3,
@@ -18461,39 +19558,33 @@
 	function checkWeldedStl(stl, tol = 1e-5) {
 		const dv = new DataView(stl.buffer, stl.byteOffset, stl.byteLength);
 		const n = dv.getUint32(80, true);
-		const ids = /* @__PURE__ */ new Map(), far = /* @__PURE__ */ new Map();
+		let taille = 1024;
+		while (taille < 6 * n) taille *= 2;
+		const cases = new Int32Array(taille).fill(-1), Q = new Float64Array(9 * n);
 		let count = 0;
 		const id = (o) => {
 			const qx = Math.round(dv.getFloat32(o, true) / tol), qy = Math.round(dv.getFloat32(o + 4, true) / tol);
 			const qz = Math.round(dv.getFloat32(o + 8, true) / tol);
-			if (qx < 0 || qy < 0 || qx >= 67108864 || qy >= 67108864) {
-				const k = `${qx},${qy},${qz}`;
-				let v = far.get(k);
-				if (v === void 0) {
-					v = count++;
-					far.set(k, v);
+			let h = Math.imul(qx | 0, 73856093) ^ Math.imul(qy | 0, 19349663) ^ Math.imul(qz | 0, 83492791);
+			h = Math.imul(h ^ h >>> 15, 739982445);
+			for (h = (h ^ h >>> 13) & taille - 1;; h = h + 1 & taille - 1) {
+				const v = cases[h];
+				if (v < 0) {
+					Q[3 * count] = qx;
+					Q[3 * count + 1] = qy;
+					Q[3 * count + 2] = qz;
+					return cases[h] = count++;
 				}
-				return v;
+				if (Q[3 * v] === qx && Q[3 * v + 1] === qy && Q[3 * v + 2] === qz) return v;
 			}
-			const kxy = qx * 67108864 + qy;
-			let row = ids.get(kxy);
-			if (!row) {
-				row = /* @__PURE__ */ new Map();
-				ids.set(kxy, row);
-			}
-			let v = row.get(qz);
-			if (v === void 0) {
-				v = count++;
-				row.set(qz, v);
-			}
-			return v;
 		};
-		const edges = /* @__PURE__ */ new Map();
-		const tri = [];
-		let collapsed = 0;
+		const tri = new Uint32Array(3 * n), U = new Uint32Array(3 * n), V = new Uint32Array(3 * n);
+		let collapsed = 0, m = 0;
 		for (let t = 0; t < n; t++) {
 			const o = 84 + t * 50 + 12;
-			tri.push(id(o), id(o + 12), id(o + 24));
+			tri[3 * t] = id(o);
+			tri[3 * t + 1] = id(o + 12);
+			tri[3 * t + 2] = id(o + 24);
 		}
 		const nv = count;
 		for (let t = 0; t < tri.length; t += 3) {
@@ -18502,17 +19593,22 @@
 				collapsed++;
 				continue;
 			}
-			for (const [u, v] of [
-				[a, b],
-				[b, c],
-				[c, a]
-			]) {
-				const key = u < v ? u * nv + v : v * nv + u;
-				edges.set(key, (edges.get(key) ?? 0) + 1);
-			}
+			U[m] = Math.min(a, b);
+			V[m++] = Math.max(a, b);
+			U[m] = Math.min(b, c);
+			V[m++] = Math.max(b, c);
+			U[m] = Math.min(c, a);
+			V[m++] = Math.max(c, a);
 		}
 		let bad = 0, over = 0;
-		for (const c of edges.values()) {
+		const { debut, vers } = rangees$1(nv, U, V, m);
+		for (let u = 0; u < nv; u++) for (let q = debut[u]; q < debut[u + 1];) {
+			const v = vers[q];
+			let c = 0;
+			while (q < debut[u + 1] && vers[q] === v) {
+				q++;
+				c++;
+			}
 			if (c !== 2) bad++;
 			if (c > 2) over++;
 		}
@@ -23825,7 +24921,10 @@
 		"Bords de table fermés": "Closed table edges",
 		"Inverser le sens du courant": "Reverse the flow direction",
 		"Largeur de chaussée": "Roadway width",
-		"Trottoir": "Sidewalk",
+		"Largeur de bordure": "Kerb width",
+		"Garder le relief": "Keep the relief",
+		"Lisse": "Smooth",
+		"Pierre": "Stone",
 		"Raccorder aux autres routes": "Join other roads",
 		"Pente maxi en long": "Max lengthwise slope",
 		"Paliers": "Levels",
@@ -23997,11 +25096,13 @@
 		"Taille en plan, × celle du fichier. La poignée de coin règle l’échelle et la hauteur ensemble.": "Size in plan, × that of the file. The corner handle sets scale and height together.",
 		"Enfonce le modèle sous le niveau moyen du sol autour de lui.": "Sinks the model below the average ground level around it.",
 		"Rayon de la base de l’aiguille.": "Radius of the spire’s base.",
-		"Largeur de la bordure de pierre autour de la place ; 0 = sans bordure.": "Width of the stone kerb around the square; 0 = no kerb.",
+		"Largeur de la bordure autour de la place ; 0 = sans bordure. En pierre, au-delà de 7 mm : un rang de pierres de 5 mm, le reste lisse.": "Width of the kerb around the square; 0 = no kerb. In stone, above 7 mm: one row of 5 mm stones, the rest smooth.",
+		"Lisse, ou en pierres taillées de 14 à 21 mm de long, aux arêtes un peu usées, avec une pierre d’équerre à chaque coin. Les joints de 0,8 mm sont creusés à l’export.": "Smooth, or cut stones 14 to 21 mm long with slightly worn edges and an L-shaped stone at each corner. The 0.8 mm joints are carved at export.",
 		"Hauteur de la place au-dessus du terrain (négatif : en contrebas).": "Height of the square above the terrain (negative: sunken).",
-		"Largeur de la chaussée, entre les trottoirs.": "Width of the roadway, between the sidewalks.",
+		"Largeur de la chaussée, entre les bordures.": "Width of the roadway, between the kerbs.",
 		"Là où elle touche une autre route, le trottoir s’ouvre, les pavés se touchent et les hauteurs se rejoignent. Il suffit de cocher une des deux. Décoché : chaque route garde son trottoir tout autour d’elle.": "Where it touches another road, the sidewalk opens, the cobbles meet and the heights line up. Ticking either road is enough. Unchecked: each road keeps its sidewalk all around it.",
-		"Largeur de chaque trottoir ; 0 = sans trottoir.": "Width of each sidewalk; 0 = no sidewalk.",
+		"Largeur de la bordure, ou du trottoir, de chaque côté. En pierre, au-delà de 7 mm : un rang de pierres de 5 mm, le reste lisse.": "Width of the kerb, or sidewalk, on each side. In stone, above 7 mm: one row of 5 mm stones, the rest smooth.",
+		"La roche qui borde la route garde sa forme : les pavés vont jusqu’à son pied et la bordure s’y arrête. Le vide d’un rebord n’est plus comblé au-delà de la bordure. Décoché : la route taille ou remblaie jusqu’à 40 mm de chaque côté.": "The rock beside the road keeps its shape: the cobbles run up to its foot and the kerb stops there. The drop beside a ledge is no longer filled beyond the kerb. Unticked: the road cuts or fills up to 40 mm on each side.",
 		"Pente la plus forte permise le long de la route : le terrain est raboté ou remblayé pour la tenir.": "Steepest slope allowed along the road: the terrain is cut or filled to hold it.",
 		"Nombre de paliers plats.": "Number of flat levels.",
 		"Hauteur du mur entre deux paliers.": "Height of the wall between two levels.",
@@ -25250,7 +26351,7 @@
 		[/^Bordure portée à ([\d.,]+) mm pour s'imprimer\.$/, (m) => `Kerb raised to ${n(m[1])} mm to print.`],
 		[/^Cascades selon le terrain : une chute par hauteur visée de descente, là où le terrain chute ; aucune sous ([\d.,]+) mm\.$/, (m) => `Cascades follow the terrain: one drop per target height of descent, where the terrain drops; none under ${n(m[1])} mm.`],
 		[/^Méandres réduits à (\d+) mm : un virage plus serré que la largeur du lit ferait chevaucher les berges\.$/, (m) => `Meanders reduced to ${m[1]} mm: a bend tighter than the bed width would make the banks overlap.`],
-		[/^Chaussée plane en travers, pente en long ≤ (\d+)° ; (?:trottoirs de ([\d.,]+) mm|bordure de ([\d.,]+) mm)\.$/, (m) => `Roadway flat across, lengthwise slope ≤ ${m[1]}°; ${m[2] ? `${n(m[2])} mm sidewalks` : `${n(m[3])} mm kerb`}.`],
+		[/^Chaussée plane en travers, pente en long ≤ (\d+)° ; (?:bordures (en pierre )?de ([\d.,]+) mm|bordure de ([\d.,]+) mm)\.$/, (m) => `Roadway flat across, lengthwise slope ≤ ${m[1]}°; ${m[3] ? `${n(m[3])} mm ${m[2] ? "stone " : ""}kerbs` : `${n(m[4])} mm kerb`}.`],
 		[/^Remblai plat à ([\d,]+) mm au-dessus du terrain autour, tenu par un muret de pierres sèches posé sur le contour, (fermé|ouvert), soudé aux dalles à l'export\.$/, (m) => `Flat fill ${n(m[1])} mm above the surrounding ground, held by a dry-stone wall laid on the outline, ${m[2] === "fermé" ? "closed" : "open"}, welded to the tiles on export.`],
 		[/^On entre par une brèche de ([\d,]+) mm dans le mur, au niveau du remblai \(poignée verte sur le mur pour la déplacer\)\.$/, (m) => `You go in through a ${n(m[1])} mm gap in the wall, level with the fill (green handle on the wall to move it).`],
 		[/^Devant elle, une rampe à ([\d,]+)° descend vers l'extérieur jusqu'au terrain, entre deux talus de terre ; plus douce, elle est plus longue\.$/, (m) => `In front of it, a ${n(m[1])}° ramp goes down outwards to the ground, between two earth banks; gentler, it is longer.`],
@@ -28395,10 +29496,11 @@
 				min: 10
 			}),
 			...champsTexture(),
+			champBordure("border", 3, (e) => e.border > 0),
 			{
 				key: "border",
 				expert: true,
-				label: "Bordure",
+				label: "Largeur de bordure",
 				unit: "mm"
 			},
 			{
@@ -28434,6 +29536,7 @@
 		read: (raw, out) => {
 			readFreeRect(raw, out);
 			lireTexture(raw, out);
+			lireBordure(raw, out);
 			return true;
 		},
 		hit: (e, x, y) => {
@@ -31888,19 +32991,20 @@
 		return L;
 	}
 	var solNotice = (faits) => {
-		const d = faits.filter((x) => x.sol), r = d.filter((x) => x.sol.traces?.length), t = d.filter((x) => x.sol.motifs.length);
+		const d = faits.filter((x) => x.sol), r = d.filter((x) => x.sol.traces?.length), t = d.filter((x) => x.sol.motifs.length), b = d.filter((x) => x.sol.bordures).map((x) => x.tile);
 		const ou = (l) => l.map((x) => ({
 			tile: x.tile,
 			retenu: x.sol.retenu
 		}));
-		if (!r.length && !t.length) return void 0;
+		if (!r.length && !t.length && !b.length) return void 0;
 		return {
 			motifs: MOTIFS_SOL.filter((m) => t.some((x) => x.sol.motifs.includes(m))),
 			tiles: ou(t),
 			...r.length ? { traces: {
 				types: TYPES_TRACE.filter((k) => r.some((x) => x.sol.traces.includes(k))),
 				tiles: ou(r)
-			} } : {}
+			} } : {},
+			...b.length ? { bordures: b } : {}
 		};
 	};
 	var TRACE_NOMS_EN = {
@@ -31919,6 +33023,7 @@
 		if (r.tiles.length) L.push(say(`- Texture de sol creusée (${r.motifs.map((m) => SOL_NOMS[m].toLowerCase()).join(", ")}) sur ${r.tiles.map((x) => x.tile).join(", ")} : fichiers plus lourds. Le dessus des pierres et des planches reste au niveau du sol, rien ne dépasse sous un socle.`, `- Ground texture carved (${r.motifs.map((m) => SOL_NOMS_EN[m]).join(", ")}) on ${r.tiles.map((x) => x.tile).join(", ")}: heavier files. The tops of stones and planks stay at ground level, nothing sticks out under a base.`), say(`  Motifs : Poly Haven, domaine public (CC0) : ${r.motifs.map((m) => `« ${SOL_SOURCES[m]} »`).join(", ")}.`, `  Patterns: Poly Haven, public domain (CC0): ${r.motifs.map((m) => `“${SOL_SOURCES[m]}”`).join(", ")}.`));
 		const m = mince(r.tiles);
 		if (m.length) L.push(say(`- ${m.join(", ")} : texture moins profonde par endroits, pour garder l'épaisseur au-dessus des aimants et du dessous de la dalle.`, `- ${m.join(", ")}: shallower texture in places, to keep the thickness above the magnets and the underside of the tile.`));
+		if (r.bordures) L.push(say(`- Bordures en pierre sur ${r.bordures.join(", ")} : joints de 0,8 mm, fichiers plus lourds.`, `- Stone kerbs on ${r.bordures.join(", ")}: 0.8 mm joints, heavier files.`));
 		if (r.traces) {
 			const { types, tiles } = r.traces, ou = tiles.map((x) => x.tile).join(", "), n = mince(tiles).filter((x) => !m.includes(x));
 			L.push(say(`- Traces de roues creusées (${types.map((k) => TRACE_NOMS[k].toLowerCase()).join(", ")}) sur ${ou} : fichiers plus lourds. Rien ne dépasse du sol sous un socle.`, `- Wheel tracks carved (${types.map((k) => TRACE_NOMS_EN[k]).join(", ")}) on ${ou}: heavier files. Nothing sticks out of the ground under a base.`));
@@ -33163,8 +34268,8 @@
 	var faits = /* @__PURE__ */ new WeakMap();
 	function surfaceRoche(hf, surface, els) {
 		if (!els?.length) return surface;
-		const f = faits.get(surface);
-		if (f?.els === els && f.nx === hf.nx) return f.v;
+		const f = faits.get(surface), data = "data" in hf ? hf.data : hf.heights;
+		if (f?.els === els && f.nx === hf.nx && f.data === data) return f.v;
 		const { nx, ny, step } = hf;
 		let v = surface;
 		const garde = (x0, y0, x1, y1, dedans) => {
@@ -33192,9 +34297,16 @@
 			const R = rayonPied(d) + MARGE$2, coins = !d.round && !isBridge(d);
 			garde(d.x - R, d.y - R, d.x + R, d.y + R, (x, y) => footSdf(d, x, y) <= MARGE$2 || coins && rectSdf(d, x, y) <= MARGE$2);
 		}
+		v = bergesSousEau({
+			nx,
+			ny,
+			step,
+			data
+		}, v);
 		faits.set(surface, {
 			els,
 			nx,
+			data,
 			v
 		});
 		return v;
@@ -33244,7 +34356,15 @@
 		}
 	};
 	// src/core/solReel.ts
-	var SOL_PAS = .25;
+	var SOL_PAS = .125;
+	var SOL_TOLS = [
+		.05,
+		.07,
+		.1,
+		.14
+	];
+	var AVANT_PAS = .25;
+	var AVANT_TOL = .1;
 	var BORD = 1;
 	var PENTE = [40, 50].map((d) => Math.tan(d * Math.PI / 180));
 	var cartes = /* @__PURE__ */ new Map();
@@ -33295,6 +34415,7 @@
 			return [u * ca + v * sa, v * ca - u * sa];
 		};
 	}
+	var JOINT$3 = [.3, 1.1];
 	function reliefSol(s, boite) {
 		const m = SOL_MOTIFS[s.motif], px = carteSol(s.motif), n = m.nx, k = n / (m.mm * s.echelle), place = repereSol(s, boite);
 		const lit = (u, v) => {
@@ -33303,9 +34424,16 @@
 			const h = (px[j0 * n + i0] * (1 - f) + px[j0 * n + i1] * f) * (1 - g) + (px[j1 * n + i0] * (1 - f) + px[j1 * n + i1] * f) * g;
 			return s.profondeur * (1 - h / 63);
 		};
-		return (x, y) => {
+		const pose = s.trace && s.trace.length >= 4 ? jointsPose(s.trace, !!s.onglet, s.portee) : null;
+		if (!pose) return (x, y) => {
 			const [u, v] = place(x, y);
 			return lit(u, v);
+		};
+		return (x, y) => {
+			const d = pose(x, y), [u, v] = place(x, y), h = lit(u, v);
+			if (d >= JOINT$3[1]) return h;
+			const w = Math.max(0, (d - JOINT$3[0]) / (JOINT$3[1] - JOINT$3[0]));
+			return Math.max(h, s.profondeur * (1 - w * w * (3 - 2 * w)));
 		};
 	}
 	function plancher(cfg, tx, ty, g) {
@@ -33327,7 +34455,8 @@
 			return z;
 		};
 	}
-	function carteFine(hf, cfg, tx, ty, t, g = {}, bilan) {
+	var estFin = (t) => t.sols.length > 0 || !!t.bordures;
+	function carteFine(hf, cfg, tx, ty, t, g = {}, bilan, fin = estFin(t)) {
 		if (t.masque.length !== hf.nx * hf.ny) throw new Error("masque des sols : taille incohérente");
 		const c = cellsPerTile(cfg), i0 = tx * c, j0 = ty * c, s = hf.step, n1 = c + 1, M = t.masque;
 		let touche = false;
@@ -33341,7 +34470,13 @@
 			(i0 + c) * s,
 			(j0 + c) * s
 		]) : null;
-		if (!touche && !traces) return null;
+		const pierres = t.bordures ? creuxBordures(t.bordures, hf.nx, s, [
+			i0 * s,
+			j0 * s,
+			(i0 + c) * s,
+			(j0 + c) * s
+		]) : null;
+		if (!touche && !traces && !pierres) return null;
 		const R = Math.ceil(BORD / s), poids = new Float32Array(n1 * n1);
 		for (let j = 0; j < n1; j++) for (let i = 0; i < n1; i++) {
 			const a = i0 + i, b = j0 + j;
@@ -33352,7 +34487,7 @@
 		}
 		const passe = traces && poidsTraces(hf, i0, j0, n1, t.traces.interdit);
 		let creuse = touche;
-		const F = Math.max(1, Math.ceil(s / SOL_PAS - 1e-9)), pas = s / F, n = c * F + 1, out = new Heightfield(n, n, pas);
+		const F = Math.max(1, Math.ceil(s / (fin ? SOL_PAS : AVANT_PAS) - 1e-9)), pas = s / F, n = c * F + 1, out = new Heightfield(n, n, pas);
 		const reliefs = t.sols.map((x) => reliefSol(x, [
 			i0 * s,
 			j0 * s,
@@ -33396,6 +34531,7 @@
 				if (e > .1) bilan?.traces?.add(traces.dernier());
 				creux = Math.max(creux, e);
 			}
+			if (pierres) creux = Math.max(creux, pierres((i0 + a + u) * s, (j0 + b + v) * s));
 			if (!(creux > 0)) {
 				out.data[j * n + i] = z;
 				continue;
@@ -33421,12 +34557,28 @@
 		}
 		return out;
 	}
-	function solTile(hf, cfg, tx, ty, t, g = {}, bilan) {
-		const fine = carteFine(hf, cfg, tx, ty, t, g, bilan);
-		return fine && buildTileMeshAdaptive(fine, {
+	function solTile(hf, cfg, tx, ty, t, g = {}, bilan, fin = estFin(t)) {
+		const fine = carteFine(hf, cfg, tx, ty, t, g, bilan, fin);
+		if (!fine) return null;
+		const c = {
 			...cfg,
 			step: fine.step
-		}, 0, 0, Math.max(.1, cfg.meshTolerance));
+		};
+		const tol = (x) => Math.max(x, cfg.meshTolerance);
+		if (!fin) return buildTileMeshAdaptive(fine, c, 0, 0, tol(AVANT_TOL));
+		const o = {
+			bas: Math.round(hf.step / fine.step),
+			arete: true
+		};
+		return buildTileMeshAdaptive(fine, c, 0, 0, {
+			...o,
+			tols: SOL_TOLS.map(tol),
+			maxi: 1e6
+		}) ?? buildTileMeshAdaptive(fine, c, 0, 0, {
+			...o,
+			tols: [tol(AVANT_TOL)],
+			grain: Math.max(1, Math.round(AVANT_PAS / fine.step))
+		});
 	}
 	// src/core/rockTexture.ts
 	var ROCK_DEFAULT = {
@@ -34357,11 +35509,20 @@
 		if (!brut) return null;
 		for (let j = ty * c; j <= (ty + 1) * c; j++) for (let i = tx * c; i <= (tx + 1) * c; i++) vus.add(M[j * hf.nx + i]);
 		vus.delete(0);
+		const K = src.sols.bordures?.masque;
+		let bordures = false;
+		if (K) {
+			for (let j = ty * c; j <= (ty + 1) * c && !bordures; j++) for (let i = tx * c; i <= (tx + 1) * c; i++) if (K[j * hf.nx + i] === 1) {
+				bordures = true;
+				break;
+			}
+		}
 		return {
 			brut,
 			sol: {
 				motifs: [...new Set([...vus].map((k) => src.sols.sols[k - 1].motif))],
 				retenu: bilan.retenu,
+				...bordures ? { bordures } : {},
 				...bilan.traces.size ? { traces: TYPES_TRACE.filter((x) => bilan.traces.has(x)) } : {}
 			}
 		};
@@ -34424,7 +35585,7 @@
 	}
 	async function solideDalle(src, job, say) {
 		const hf = fieldOf$1(src);
-		if (src.sols) say?.(`${job.title} : ${src.sols.sols.length ? "texture de sol" : "traces de roues"}…`);
+		if (src.sols) say?.(`${job.title} : ${src.sols.sols.length ? "texture de sol" : src.sols.bordures ? "bordures en pierre" : "traces de roues"}…`);
 		const creuse = creuserSol(src, hf, job.tx, job.ty, job.morceau);
 		const solid = await buildTileSolid(hf, src.cfg, src.sites, job.tx, job.ty, src.holes, {
 			pockets: src.pockets,
@@ -35740,7 +36901,8 @@
 				depth
 			})),
 			plancher,
-			...ctx.sols?.sols.length ? { sols: ctx.sols } : {}
+			...ctx.sols?.sols.length ? { sols: ctx.sols } : {},
+			...ctx.talus ? { talus: closeTalus(ctx.talus, hf) } : {}
 		};
 	}
 	function dunes(cfg) {
@@ -37669,6 +38831,7 @@
 		const decor = (elements ?? []).filter((e) => e.kind === "decor");
 		const bare = cfg.piece && !isEmptySculpt(sculpt) ? new Heightfield(terrain.nx, terrain.ny, terrain.step, Float32Array.from(terrain.data)) : null;
 		applySculpt(sculpted, sculpt, bare, stage.walls?.wall ?? null);
+		lisserTalus(sculpted, sculpt, landscape?.talus);
 		if (!isEmptySculpt(sculpt)) shieldAnchors(sculpted, terrain, decor);
 		applyFinish(sculpted, cfg, landscape?.surface ?? null, finish);
 		const origin = mod ? originRelief(mod, cfg.base, terrain.step, terrain.nx) : null;
@@ -39541,7 +40704,8 @@
 			sol: {
 				motifs: solParts.flatMap((x) => x.sol?.motifs ?? []),
 				retenu: Math.max(...solParts.map((x) => x.sol?.retenu ?? 0)),
-				traces: solParts.flatMap((x) => x.sol?.traces ?? [])
+				traces: solParts.flatMap((x) => x.sol?.traces ?? []),
+				...solParts.some((x) => x.sol?.bordures) ? { bordures: true } : {}
 			}
 		}] : []) : solNotice(solParts);
 		const notice = piece ? buildPieceNotice({
@@ -40643,6 +41807,7 @@
 			nx,
 			ny,
 			step,
+			bordures: step <= pas + 1e-9 ? solsDe(t)?.bordures ?? null : b.bordures,
 			demi: pas / 2,
 			sols: L,
 			present,
@@ -40793,6 +41958,11 @@
 				const q = t[(a + 1) % 3], g = src(p), h = src(q);
 				return Math.hypot(uv[2 * p] - uv[2 * q], uv[2 * p + 1] - uv[2 * q + 1]) * mm > SAUT * step * Math.hypot(g % nx - h % nx, Math.floor(g / nx) - Math.floor(h / nx));
 			});
+			const pose = o.trace && o.trace.length >= 4 ? jointsPose(o.trace, !!o.onglet, o.portee) : null, pres = Math.max(JOINT$3[1], step / 2);
+			const joint = (t) => !!pose && t.some((p) => {
+				const g = src(p);
+				return pose(g % nx * step, Math.floor(g / nx) * step) < pres;
+			});
 			const net = [], sauts = [];
 			for (let a = 0; a < ix.length; a += 3) {
 				const t = [
@@ -40800,7 +41970,7 @@
 					ix[a + 1],
 					ix[a + 2]
 				];
-				(o.trace && saute(t) ? sauts : net).push(...t);
+				(o.trace && (saute(t) || joint(t)) ? sauts : net).push(...t);
 			}
 			if (net.length) out.push({
 				tx,
@@ -40913,7 +42083,11 @@
 			px[j * n + i] = Math.round(255 * (1 - Math.min(1, e * W / prof)));
 			vu[q * c + p] = 1;
 		}
-		const N = n1 * n1, src = (q) => vers ? vers[q] : q, hors = (q) => !!dehors && dehors[(j0 + Math.floor(q / n1)) * hf.nx + i0 + q % n1] >= 0, ix = [], uv = new Float32Array(2 * N);
+		return calque(px, vu, n, F, prof, hf.nx, i0, j0, c, tx, ty, dehors, vers);
+	}
+	function calque(px, vu, n, F, prof, nx, i0, j0, c, tx, ty, dehors, vers) {
+		const n1 = c + 1;
+		const N = n1 * n1, src = (q) => vers ? vers[q] : q, hors = (q) => !!dehors && dehors[(j0 + Math.floor(q / n1)) * nx + i0 + q % n1] >= 0, ix = [], uv = new Float32Array(2 * N);
 		for (let q = 0; q < N; q++) {
 			const g = src(q);
 			uv[2 * q] = (g % n1 * F + .5) / n;
@@ -40951,6 +42125,53 @@
 			indices: Uint32Array.from(ix)
 		}] : [];
 	}
+	var pierresCle = "";
+	var pierres = /* @__PURE__ */ new Map();
+	function pierresBrutes(t, nx, s, pas, x0, y0, T) {
+		const cle = JSON.stringify(t.bordures), ici = `${x0},${y0},${T},${pas}`, n = Math.round(T / pas) + 1;
+		if (cle !== pierresCle) {
+			pierres.clear();
+			pierresCle = cle;
+		}
+		let b = pierres.get(ici);
+		if (b !== void 0) return b;
+		const f = creuxBordures(t, nx, s, [
+			x0,
+			y0,
+			x0 + T,
+			y0 + T
+		], coupesExactes(t)), q = [], e = [], borne = (v) => Math.min(n, Math.max(0, Math.ceil(v / pas - 1e-9)));
+		for (const k of f?.cases ?? []) {
+			const [a, c] = k.split(",").map(Number), C = f.cote, u0 = borne(a * C - x0), u1 = borne((a + 1) * C - x0), v0 = borne(c * C - y0), v1 = borne((c + 1) * C - y0);
+			for (let j = v0; j < v1; j++) for (let i = u0; i < u1; i++) {
+				const h = f.brut(x0 + i * pas, y0 + j * pas);
+				if (h >= .02) {
+					q.push(j * n + i);
+					e.push(h);
+				}
+			}
+		}
+		if (pierres.size > 400) pierres.clear();
+		pierres.set(ici, b = q.length ? {
+			q: Int32Array.from(q),
+			e: Float32Array.from(e),
+			fond: f.fond
+		} : null);
+		return b;
+	}
+	function bordures(fin, t, retrait, hf, i0, j0, c, tx, ty, dehors, vers) {
+		if (!t) return [];
+		const s = hf.step, F = Math.max(1, Math.ceil(s / fin - 1e-9)), pas = s / F, n = c * F + 1, b = pierresBrutes(t, hf.nx, s, pas, i0 * s, j0 * s, c * s);
+		if (!b) return [];
+		const px = new Uint8Array(n * n).fill(255), vu = new Uint8Array(c * c), part = partBordures(t.masque, hf.nx, s, coupesExactes(t));
+		b.q.forEach((q, k) => {
+			const i = q % n, j = (q - i) / n, x = (i0 + i / F) * s, y = (j0 + j / F) * s, w = part(x, y), h = w > 0 ? b.e[k] * w * Math.min(1, Math.max(0, retrait(x, y))) : 0;
+			if (!(h > 0)) return;
+			px[q] = Math.round(255 * (1 - Math.min(1, h / b.fond)));
+			vu[Math.min(c - 1, Math.floor(j / F)) * c + Math.min(c - 1, Math.floor(i / F))] = 1;
+		});
+		return calque(px, vu, n, F, b.fond, hf.nx, i0, j0, c, tx, ty, dehors, vers);
+	}
 	function solsVue(t, g, cfg, geste = false, pas = g.step, couleur) {
 		const s = g.factor === 1 ? solsDe(t) : null, c = g.cellsPerTile, out = [];
 		const b = s && bordsDe(t, pas);
@@ -40967,7 +42188,7 @@
 				ty,
 				...m
 			});
-			out.push(...dalle$1(geste, b, tx * c, ty * c, c + 1, tx, ty, dehors), ...traces(geste ? TRACE_GESTE : TRACE_VUE, b.traces, b.retraitTraces, t.height, tx * c, ty * c, c, tx, ty, dehors));
+			out.push(...dalle$1(geste, b, tx * c, ty * c, c + 1, tx, ty, dehors), ...traces(geste ? TRACE_GESTE : TRACE_VUE, b.traces, b.retraitTraces, t.height, tx * c, ty * c, c, tx, ty, dehors), ...bordures(geste ? TRACE_GESTE : TRACE_VUE, b.bordures, b.retraitTraces, t.height, tx * c, ty * c, c, tx, ty, dehors));
 		}
 		if (bords.dalles.length) couleur?.(bords);
 		return out.length ? out : null;
@@ -40997,7 +42218,7 @@
 					bords.classe[p] = Math.max(bords.classe[p], b.classe[vers[q]]);
 				}
 			}
-			out.push(...dalle$1(false, b, 0, 0, n, tx, ty, null, vers), ...traces(TRACE_VUE, b.traces, b.retraitTraces, t.height, 0, 0, n - 1, tx, ty, null, vers));
+			out.push(...dalle$1(false, b, 0, 0, n, tx, ty, null, vers), ...traces(TRACE_VUE, b.traces, b.retraitTraces, t.height, 0, 0, n - 1, tx, ty, null, vers), ...bordures(TRACE_VUE, b.bordures, b.retraitTraces, t.height, 0, 0, n - 1, tx, ty, null, vers));
 		});
 		if (bords.dalles.length) couleur?.(bords);
 		return out.length ? out : null;
@@ -42949,7 +44170,6 @@
 		const b = amp > 0 ? Math.max(-.12, Math.min(BORNE, RELIEF * e / amp)) : 0;
 		return p.teinte * joint * (1 + b * (1 - r));
 	}
-	// src/view/dalleStl.ts
 	var CASE = 4;
 	async function clartePierres(s, tx, ty) {
 		const T = s.cfg.tileSize, cases = /* @__PURE__ */ new Map(), hf = new Heightfield(s.nx, s.ny, s.step, s.data);
@@ -43035,7 +44255,7 @@
 		positions.set(P);
 		const teinte = (v, c) => {
 			for (let e = 0; e < 3; e++) couleurs[4 * v + e] = Math.round(255 * Math.min(1, c[e]));
-			couleurs[4 * v + 3] = 255;
+			couleurs[4 * v + 3] = 128;
 		};
 		for (let v = 0; v < nV; v++) {
 			if (role[v] === 3) {
@@ -43054,13 +44274,22 @@
 				couleurs[4 * v + 3] = 0;
 				continue;
 			}
-			teinte(v, s.sol ? soilColor(cfg, mur || pose(a, b, z) ? SURFACE.caillou : s.sol[b * nx + a], z - s.plain) : ramp((z - cfg.base) / Math.max(cfg.relief, 1)));
+			const solide = mur || pose(a, b, z);
+			teinte(v, s.sol ? soilColor(cfg, solide ? SURFACE.caillou : s.sol[b * nx + a], z - s.plain) : ramp((z - cfg.base) / Math.max(cfg.relief, 1)));
+			if (!solide) couleurs[4 * v + 3] = 255;
 		}
 		for (let k = 0; k < nT; k++) if (tranche[k]) for (let e = 0; e < 3; e++) {
 			const v = I[3 * k + e];
 			if (role[v] === 3) indices[3 * k + e] = double[v];
 		}
 		const sol = /* @__PURE__ */ new Map(), plusP = [], plusC = [];
+		const c1 = Math.round(T / step) + 1, carte = new Uint8Array(4 * c1 * c1);
+		for (let b = 0; b < c1; b++) for (let a = 0; a < c1; a++) {
+			const q = Math.min(ny - 1, b + ty * (c1 - 1)) * nx + Math.min(nx - 1, a + tx * (c1 - 1)), k = 4 * (b * c1 + a), z = H[q];
+			const c = s.sol ? soilColor(cfg, s.sol[q], z - s.plain) : ramp((z - cfg.base) / Math.max(cfg.relief, 1));
+			for (let e = 0; e < 3; e++) carte[k + e] = Math.round(255 * Math.min(1, c[e]));
+			carte[k + 3] = 255;
+		}
 		for (let k = 0; pierre && k < nT; k++) {
 			const q = [
 				indices[3 * k],
@@ -43090,9 +44319,11 @@
 		return {
 			tx,
 			ty,
+			cote: T,
 			positions: joindre(positions, plusP),
 			indices,
 			couleurs: joindre(couleurs, plusC),
+			carte,
 			triangles: nT,
 			octets: 84 + 50 * nT
 		};
@@ -43103,7 +44334,8 @@
 		transfer: (o) => [
 			o.positions.buffer,
 			o.indices.buffer,
-			o.couleurs.buffer
+			o.couleurs.buffer,
+			o.carte.buffer
 		],
 		title: (job) => job.title,
 		pool: "bassin de la vue",
@@ -48240,7 +49472,44 @@
 		return rendre((nu ? null : solTile(d.hf, d.cfg, 0, 0, {
 			sols: [s],
 			masque
-		})) ?? buildTileMesh(d.hf, d.cfg, 0, 0), w, h, {
+		}, {}, void 0, false)) ?? buildTileMesh(d.hf, d.cfg, 0, 0), w, h, {
+			x0: 3,
+			x1: 57,
+			y0: 6,
+			y1: 46
+		}, PLAN, false);
+	}
+	function bordureImage(pierre, w, h) {
+		const b = {
+			ligne: [
+				6,
+				8,
+				54,
+				8,
+				54,
+				44,
+				6,
+				44
+			],
+			droit: true,
+			contour: true,
+			de: 0,
+			largeur: 5,
+			hauteur: 1,
+			graine: 5
+		};
+		const bord = (x, y) => Math.min(x - 6, 54 - x, y - 8, 44 - y), d = dalle(60, .5, (x, y) => bord(x, y) >= 5 ? 5 : bord(x, y) >= 0 ? 6 : 5), N = d.hf.nx ** 2;
+		return rendre((pierre ? solTile(d.hf, d.cfg, 0, 0, {
+			sols: [],
+			masque: new Uint8Array(N),
+			bordures: {
+				bordures: [{
+					...b,
+					pierres: poserPierres(b, () => 0)
+				}],
+				masque: new Uint8Array(N).fill(1)
+			}
+		}) : null) ?? buildTileMesh(d.hf, d.cfg, 0, 0), w, h, {
 			x0: 3,
 			x1: 57,
 			y0: 6,
@@ -48253,6 +49522,17 @@
 			frame: (v, w, h) => solImage(ligne, set(v), w, h)
 		});
 		return {
+			bordure: {
+				values: [
+					0,
+					1,
+					0,
+					1,
+					0,
+					1
+				],
+				frame: (v, w, h) => bordureImage(v === 1, w, h)
+			},
 			texture: sc([
 				0,
 				1,
@@ -48291,7 +49571,7 @@
 				motif
 			}],
 			masque
-		}) ?? buildTileMesh(d.hf, d.cfg, 0, 0), w, h, {
+		}, {}, void 0, false) ?? buildTileMesh(d.hf, d.cfg, 0, 0), w, h, {
 			x0: 3,
 			x1: 57,
 			y0: 6,
@@ -51670,7 +52950,7 @@
 			const fr = planFrames(key.kind, key.field ?? "", 240, 160);
 			return fr ? shown(t0, fr) : null;
 		}
-		if (key.field?.startsWith("tex") && [
+		if ((key.field?.startsWith("tex") || key.field === "bordure") && [
 			"square",
 			"street",
 			"path"
@@ -52157,6 +53437,25 @@
 				ctrl: [[100, 195], [100, 100]],
 				width: 40,
 				sidewalk: 12
+			}
+		},
+		"street.garde": {
+			under: [{
+				kind: "plateau",
+				x: 60,
+				y: 100,
+				set: {
+					height: 24,
+					slope: 1.3,
+					rough: 0,
+					rocky: false,
+					scree: 0
+				}
+			}],
+			set: {
+				ctrl: [[140, 10], [140, 190]],
+				width: 30,
+				sidewalk: 5
 			}
 		},
 		"path.fordSlabs": {
@@ -68183,7 +69482,10 @@ var EN$1 = {
 	"Bords de table fermés": "Closed table edges",
 	"Inverser le sens du courant": "Reverse the flow direction",
 	"Largeur de chaussée": "Roadway width",
-	"Trottoir": "Sidewalk",
+	"Largeur de bordure": "Kerb width",
+	"Garder le relief": "Keep the relief",
+	"Lisse": "Smooth",
+	"Pierre": "Stone",
 	"Raccorder aux autres routes": "Join other roads",
 	"Pente maxi en long": "Max lengthwise slope",
 	"Paliers": "Levels",
@@ -68355,11 +69657,13 @@ var EN$1 = {
 	"Taille en plan, × celle du fichier. La poignée de coin règle l’échelle et la hauteur ensemble.": "Size in plan, × that of the file. The corner handle sets scale and height together.",
 	"Enfonce le modèle sous le niveau moyen du sol autour de lui.": "Sinks the model below the average ground level around it.",
 	"Rayon de la base de l’aiguille.": "Radius of the spire’s base.",
-	"Largeur de la bordure de pierre autour de la place ; 0 = sans bordure.": "Width of the stone kerb around the square; 0 = no kerb.",
+	"Largeur de la bordure autour de la place ; 0 = sans bordure. En pierre, au-delà de 7 mm : un rang de pierres de 5 mm, le reste lisse.": "Width of the kerb around the square; 0 = no kerb. In stone, above 7 mm: one row of 5 mm stones, the rest smooth.",
+	"Lisse, ou en pierres taillées de 14 à 21 mm de long, aux arêtes un peu usées, avec une pierre d’équerre à chaque coin. Les joints de 0,8 mm sont creusés à l’export.": "Smooth, or cut stones 14 to 21 mm long with slightly worn edges and an L-shaped stone at each corner. The 0.8 mm joints are carved at export.",
 	"Hauteur de la place au-dessus du terrain (négatif : en contrebas).": "Height of the square above the terrain (negative: sunken).",
-	"Largeur de la chaussée, entre les trottoirs.": "Width of the roadway, between the sidewalks.",
+	"Largeur de la chaussée, entre les bordures.": "Width of the roadway, between the kerbs.",
 	"Là où elle touche une autre route, le trottoir s’ouvre, les pavés se touchent et les hauteurs se rejoignent. Il suffit de cocher une des deux. Décoché : chaque route garde son trottoir tout autour d’elle.": "Where it touches another road, the sidewalk opens, the cobbles meet and the heights line up. Ticking either road is enough. Unchecked: each road keeps its sidewalk all around it.",
-	"Largeur de chaque trottoir ; 0 = sans trottoir.": "Width of each sidewalk; 0 = no sidewalk.",
+	"Largeur de la bordure, ou du trottoir, de chaque côté. En pierre, au-delà de 7 mm : un rang de pierres de 5 mm, le reste lisse.": "Width of the kerb, or sidewalk, on each side. In stone, above 7 mm: one row of 5 mm stones, the rest smooth.",
+	"La roche qui borde la route garde sa forme : les pavés vont jusqu’à son pied et la bordure s’y arrête. Le vide d’un rebord n’est plus comblé au-delà de la bordure. Décoché : la route taille ou remblaie jusqu’à 40 mm de chaque côté.": "The rock beside the road keeps its shape: the cobbles run up to its foot and the kerb stops there. The drop beside a ledge is no longer filled beyond the kerb. Unticked: the road cuts or fills up to 40 mm on each side.",
 	"Pente la plus forte permise le long de la route : le terrain est raboté ou remblayé pour la tenir.": "Steepest slope allowed along the road: the terrain is cut or filled to hold it.",
 	"Nombre de paliers plats.": "Number of flat levels.",
 	"Hauteur du mur entre deux paliers.": "Height of the wall between two levels.",
@@ -69608,7 +70912,7 @@ var EN_PATTERNS = [
 	[/^Bordure portée à ([\d.,]+) mm pour s'imprimer\.$/, (m) => `Kerb raised to ${n(m[1])} mm to print.`],
 	[/^Cascades selon le terrain : une chute par hauteur visée de descente, là où le terrain chute ; aucune sous ([\d.,]+) mm\.$/, (m) => `Cascades follow the terrain: one drop per target height of descent, where the terrain drops; none under ${n(m[1])} mm.`],
 	[/^Méandres réduits à (\d+) mm : un virage plus serré que la largeur du lit ferait chevaucher les berges\.$/, (m) => `Meanders reduced to ${m[1]} mm: a bend tighter than the bed width would make the banks overlap.`],
-	[/^Chaussée plane en travers, pente en long ≤ (\d+)° ; (?:trottoirs de ([\d.,]+) mm|bordure de ([\d.,]+) mm)\.$/, (m) => `Roadway flat across, lengthwise slope ≤ ${m[1]}°; ${m[2] ? `${n(m[2])} mm sidewalks` : `${n(m[3])} mm kerb`}.`],
+	[/^Chaussée plane en travers, pente en long ≤ (\d+)° ; (?:bordures (en pierre )?de ([\d.,]+) mm|bordure de ([\d.,]+) mm)\.$/, (m) => `Roadway flat across, lengthwise slope ≤ ${m[1]}°; ${m[3] ? `${n(m[3])} mm ${m[2] ? "stone " : ""}kerbs` : `${n(m[4])} mm kerb`}.`],
 	[/^Remblai plat à ([\d,]+) mm au-dessus du terrain autour, tenu par un muret de pierres sèches posé sur le contour, (fermé|ouvert), soudé aux dalles à l'export\.$/, (m) => `Flat fill ${n(m[1])} mm above the surrounding ground, held by a dry-stone wall laid on the outline, ${m[2] === "fermé" ? "closed" : "open"}, welded to the tiles on export.`],
 	[/^On entre par une brèche de ([\d,]+) mm dans le mur, au niveau du remblai \(poignée verte sur le mur pour la déplacer\)\.$/, (m) => `You go in through a ${n(m[1])} mm gap in the wall, level with the fill (green handle on the wall to move it).`],
 	[/^Devant elle, une rampe à ([\d,]+)° descend vers l'extérieur jusqu'au terrain, entre deux talus de terre ; plus douce, elle est plus longue\.$/, (m) => `In front of it, a ${n(m[1])}° ramp goes down outwards to the ground, between two earth banks; gentler, it is longer.`],
@@ -70797,8 +72101,8 @@ var TOP_VAR = .35;
 var FACET0 = .08;
 var FACET = .25;
 var PEAK = .4;
-var EDGE = 2;
-var STEEP = 3;
+var EDGE$1 = 2;
+var STEEP$1 = 3;
 var RAGGED = .8;
 var GRAIN = .04;
 var TILT$1 = .3;
@@ -70931,8 +72235,8 @@ function borderBlocks(e, t, ground) {
 				t1: cuts[k + 1].t,
 				s0,
 				s1,
-				i0: r === 0 ? (rnd() * 2 - 1) * EDGE * v : 0,
-				i1: r === rows - 1 ? (rnd() * 2 - 1) * EDGE * v : 0,
+				i0: r === 0 ? (rnd() * 2 - 1) * EDGE$1 * v : 0,
+				i1: r === rows - 1 ? (rnd() * 2 - 1) * EDGE$1 * v : 0,
 				top: height * (1 - TOP_VAR * v * rnd()),
 				pa: (rnd() - .5) * PEAK * L,
 				ps: (rnd() - .5) * PEAK * D,
@@ -71015,7 +72319,7 @@ function stampBorder(ctx, e) {
 		return snap[j * hf.nx + i];
 	};
 	const blocks = borderBlocks(e, t, sample);
-	const [x0, x1, y0, y1] = t.box, m = half + EDGE + RAGGED + 1;
+	const [x0, x1, y0, y1] = t.box, m = half + EDGE$1 + RAGGED + 1;
 	const open = openings(ctx, [
 		x0 - m,
 		x1 + m,
@@ -71046,7 +72350,7 @@ function stampBorder(ctx, e) {
 	};
 	forBox(hf, x0 - m, x1 + m, y0 - m, y1 + m, (q, x, y) => {
 		const f = frameOf$2(t, x, y);
-		if (f.over > 0 || f.d > half + EDGE + RAGGED) return;
+		if (f.over > 0 || f.d > half + EDGE$1 + RAGGED) return;
 		const s = f.s, a = f.a;
 		const b = find(a, s);
 		if (!b || b.gone) return;
@@ -71059,7 +72363,7 @@ function stampBorder(ctx, e) {
 		const am = (b.a0 + b.a1) / 2 + (b.t0 + b.t1) / 2 * s + b.pa, sm = (b.s0 + b.s1) / 2 + b.ps;
 		let facet = 0;
 		for (const [ga, gs] of b.facets) facet = Math.min(facet, ga * (a - am) + gs * (s - sm));
-		const z = b.base + Math.min(b.top + facet + GRAIN * height * noise.fbm(a / 3 + 50, s / 3 - 50, 3), d * STEEP);
+		const z = b.base + Math.min(b.top + facet + GRAIN * height * noise.fbm(a / 3 + 50, s / 3 - 50, 3), d * STEEP$1);
 		if (z > hf.data[q]) {
 			hf.data[q] = z;
 			ctx.surf[q] = SURFACE.roche;
@@ -71086,7 +72390,7 @@ function signedArea$1(P) {
 	for (let i = 0, j = P.length - 1; i < P.length; j = i++) a += P[j][0] * P[i][1] - P[i][0] * P[j][1];
 	return a / 2;
 }
-var KEEP$1 = .01;
+var KEEP$2 = .01;
 function roundCorners(P, r) {
 	const n = P.length, out = [], radius = new Array(n).fill(0), tangent = new Array(n).fill(0);
 	if (!(r > 0) || n < 3) return {
@@ -71114,7 +72418,7 @@ function roundCorners(P, r) {
 		}
 		const half = sin / (1 + dot);
 		const t = Math.min(r / half, la / 2, lc / 2), re = t * half;
-		if (re * (1 / Math.sqrt((1 - dot) / 2) - 1) < KEEP$1) {
+		if (re * (1 / Math.sqrt((1 - dot) / 2) - 1) < KEEP$2) {
 			push(b[0], b[1]);
 			continue;
 		}
@@ -78962,6 +80266,60 @@ function measuredRadius(path, f) {
 	if (f.i1 - f.i0 < 2) return 0;
 	return circumradius(path.pts[f.i0], path.pts[f.i0 + f.i1 >> 1], path.pts[f.i1]);
 }
+var enPierre = (e) => e.bordure === 1;
+function champBordure(largeur, lisse, when) {
+	return {
+		key: "bordure",
+		label: "Bordure",
+		type: "choice",
+		choices: ["Lisse", "Pierre"],
+		def: 0,
+		...when ? { when } : {},
+		set: (e, v) => {
+			const [de, a] = v === 1 ? [lisse, 5] : [5, lisse];
+			return {
+				...e,
+				bordure: v,
+				...(e.bordure ?? 0) !== v && e[largeur] === de ? { [largeur]: a } : {}
+			};
+		}
+	};
+}
+function lireBordure(raw, out) {
+	if (raw.bordure === 0 || raw.bordure === 1) out.bordure = raw.bordure;
+	else delete out.bordure;
+}
+// src/core/operators/gardeRelief.ts
+var PAS$2 = .5;
+var FENETRE = 2;
+function solAvant(hf) {
+	const { nx, ny, step } = hf, D = hf.data.slice();
+	return (x, y) => {
+		const a = Math.min(nx - 1, Math.max(0, x / step)), b = Math.min(ny - 1, Math.max(0, y / step)), i = Math.min(nx - 2, Math.floor(a)), j = Math.min(ny - 2, Math.floor(b)), u = a - i, v = b - j, q = j * nx + i;
+		return (D[q] * (1 - u) + D[q + 1] * u) * (1 - v) + (D[q + nx] * (1 - u) + D[q + nx + 1] * u) * v;
+	};
+}
+function front(sol, ax, ay, ux, uy, loin, z, pente) {
+	const n = Math.ceil(loin / PAS$2) + 1, w = Math.round(FENETRE / PAS$2), H = [], h = (k) => H[k] ??= sol(ax + ux * k * PAS$2, ay + uy * k * PAS$2), out = {
+		pied: Infinity,
+		bord: Infinity
+	};
+	for (let k = 0; k <= n; k++) {
+		const d = h(k + w) - h(k);
+		if (out.pied === Infinity && d > pente * FENETRE && h(k + w) > z + .5) {
+			let p = k;
+			while (p < k + w && h(p + 1) <= Math.max(h(k), z)) p++;
+			out.pied = p * PAS$2;
+			break;
+		}
+		if (out.bord === Infinity && -d > pente * FENETRE && h(k + w) < z - 1.5) {
+			let p = k;
+			while (p < k + w && h(p + 1) >= h(k) - .3) p++;
+			out.bord = p * PAS$2;
+		}
+	}
+	return out;
+}
 // src/core/solMeta.ts
 var MOTIFS_SOL = [
 	"paves",
@@ -79099,6 +80457,124 @@ function noteSol(ctx, sol, bord, ext, partage) {
 		c.masque[q] = k;
 	};
 }
+var SIGMA = .75;
+var LINE$1 = 2;
+var EDGE = 2;
+var KEEP$1 = [.8, 1.6];
+var STEEP = [.15, .35];
+var HARD = /* @__PURE__ */ new Set([
+	SURFACE.eau,
+	SURFACE.roche,
+	SURFACE.caillou,
+	SURFACE.zone,
+	SURFACE.lave,
+	SURFACE.pave,
+	SURFACE.trottoir,
+	SURFACE.ballast
+]);
+function photoTalus(t, q, z, surf) {
+	t.photo[q] = z;
+	if (!t.zone[q] && HARD.has(surf)) t.zone[q] = 3;
+}
+function closeTalus(t, hf) {
+	const { zone, photo } = t;
+	for (let q = 0; q < zone.length; q++) if (photo[q] === photo[q] && hf.data[q] !== photo[q]) zone[q] = 3;
+	return { zone };
+}
+var ramp$1 = (a, b, v) => {
+	const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+	return t * t * (3 - 2 * t);
+};
+function lisserTalus(hf, s, tz) {
+	if (!s || !tz || tz.zone.length !== hf.data.length || hf.step >= s.step) return;
+	const { nx, ny, step, data } = hf, zone = tz.zone;
+	let i0 = nx, i1 = -1, j0 = ny, j1 = -1;
+	for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (zone[j * nx + i] === 2) {
+		if (i < i0) i0 = i;
+		if (i > i1) i1 = i;
+		if (j < j0) j0 = j;
+		if (j > j1) j1 = j;
+	}
+	if (i1 < 0) return;
+	const m = Math.ceil(3.5 * s.step / step), sig = SIGMA * s.step, r = Math.ceil(3 * sig / step);
+	i0 = Math.max(0, i0 - m);
+	i1 = Math.min(nx - 1, i1 + m);
+	j0 = Math.max(0, j0 - m);
+	j1 = Math.min(ny - 1, j1 + m);
+	const w = i1 - i0 + 1, h = j1 - j0 + 1, line = new Float32Array(w * h), stop = new Float32Array(w * h);
+	const st = s.step, n = s.nx, d = s.data;
+	for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) {
+		const c = b * w + a, i = i0 + a, j = j0 + b, z = zone[j * nx + i];
+		line[c] = z === 2 ? 0 : 1e6;
+		const u = Math.min(s.nx - 2, Math.floor(i * step / st)), k = Math.min(s.ny - 2, Math.floor(j * step / st)) * n + u;
+		stop[c] = z === 3 || !(d[k] || d[k + 1] || d[k + n] || d[k + n + 1]) ? 0 : 1e6;
+	}
+	spread(line, w, h, step);
+	spread(stop, w, h, step);
+	const slope = (i, j) => {
+		const a = Math.max(0, i - 2), b = Math.min(s.nx - 1, i + 2), e = Math.max(0, j - 2), f = Math.min(s.ny - 1, j + 2);
+		return Math.hypot((d[j * n + b] - d[j * n + a]) / ((b - a) * st), (d[f * n + i] - d[e * n + i]) / ((f - e) * st));
+	};
+	const pente = (x, y) => {
+		const i = Math.min(s.nx - 2, Math.floor(x / st)), j = Math.min(s.ny - 2, Math.floor(y / st)), u = x / st - i, v = y / st - j;
+		return (slope(i, j) * (1 - u) + slope(i + 1, j) * u) * (1 - v) + (slope(i, j + 1) * (1 - u) + slope(i + 1, j + 1) * u) * v;
+	};
+	const g = Array.from({ length: 2 * r + 1 }, (_, k) => Math.exp(-(((k - r) * step) ** 2) / (2 * sig * sig)));
+	const sx = new Float64Array(w * h), nxw = new Float64Array(w * h);
+	for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) {
+		let v = 0, p = 0;
+		for (let k = -r; k <= r; k++) {
+			const i = i0 + a + k, q = (j0 + b) * nx + i;
+			if (i < 0 || i >= nx || zone[q] === 3) continue;
+			v += g[k + r] * data[q];
+			p += g[k + r];
+		}
+		sx[b * w + a] = v;
+		nxw[b * w + a] = p;
+	}
+	const out = new Float32Array(w * h);
+	for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) {
+		const c = b * w + a, z = data[(j0 + b) * nx + i0 + a];
+		out[c] = z;
+		const edge = ramp$1(0, EDGE, stop[c]);
+		if (edge <= 0) continue;
+		const ligne = 1 - ramp$1(LINE$1 * st, 3.5 * st, line[c]);
+		const raide = ligne > 0 || zone[(j0 + b) * nx + i0 + a] ? ramp$1(STEEP[0], STEEP[1], pente((i0 + a) * step, (j0 + b) * step)) : 0;
+		if (ligne <= 0 && raide <= 0) continue;
+		let v = 0, p = 0;
+		for (let k = -r; k <= r; k++) {
+			const e = b + k;
+			if (e >= 0 && e < h) {
+				v += g[k + r] * sx[e * w + a];
+				p += g[k + r] * nxw[e * w + a];
+			}
+		}
+		const gap = v / p - z;
+		out[c] = z + gap * edge * Math.max(raide, ligne * (1 - ramp$1(KEEP$1[0], KEEP$1[1], Math.abs(gap))));
+	}
+	for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) data[(j0 + b) * nx + i0 + a] = out[b * w + a];
+}
+function spread(D, w, h, step) {
+	const e = step, x = step * Math.SQRT2;
+	for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) {
+		const c = b * w + a;
+		if (a > 0) D[c] = Math.min(D[c], D[c - 1] + e);
+		if (b > 0) {
+			D[c] = Math.min(D[c], D[c - w] + e);
+			if (a > 0) D[c] = Math.min(D[c], D[c - w - 1] + x);
+			if (a + 1 < w) D[c] = Math.min(D[c], D[c - w + 1] + x);
+		}
+	}
+	for (let b = h - 1; b >= 0; b--) for (let a = w - 1; a >= 0; a--) {
+		const c = b * w + a;
+		if (a + 1 < w) D[c] = Math.min(D[c], D[c + 1] + e);
+		if (b + 1 < h) {
+			D[c] = Math.min(D[c], D[c + w] + e);
+			if (a + 1 < w) D[c] = Math.min(D[c], D[c + w + 1] + x);
+			if (a > 0) D[c] = Math.min(D[c], D[c + w - 1] + x);
+		}
+	}
+}
 // src/core/operators/path.ts
 var PATH_RAMP = Math.tan(6 * Math.PI / 180);
 var PATH_CLIMB = 15 * Math.PI / 180;
@@ -79115,6 +80591,8 @@ var MAX_GRADE_BOUNDS = [rad$1(5), rad$1(30)];
 var ROUND_MARGIN = 1.08;
 var CUT_REACH = 120;
 var FINE = 4;
+var FOOT_SOFT = .4;
+var FOOT_FADE = 3;
 var CUT_HELP = "Taille sa pente : déblai et remblai raccordés par des talus, bande sans dévers, virages arrondis (rayon au moins égal à la largeur).";
 var cutting = (p) => p.cut === true && !!activePins(p.pointZ, p.ctrl.length);
 var SLAB_RISE_BOUNDS = [.5, 5];
@@ -79289,8 +80767,14 @@ var path = {
 					trace: g.points.flat(),
 					portee: g.half + g.edge
 				}), (x, y) => g.half + g.edge / 2 - nearest$1(g.points, x, y).d);
-				if (cutting(e)) applyCut(ctx.hf, ctx.surf, g, e.ruts, optional(e.cutBank, CUT_BANK, ...CUT_BANK_BOUNDS), note);
-				else applyPath(ctx.hf, ctx.surf, g, e.ruts, note);
+				if (cutting(e)) {
+					const n = ctx.hf.data.length;
+					ctx.talus ??= {
+						zone: new Uint8Array(n),
+						photo: new Float32Array(n).fill(NaN)
+					};
+					applyCut(ctx.hf, ctx.surf, g, e.ruts, optional(e.cutBank, CUT_BANK, ...CUT_BANK_BOUNDS), note, ctx.talus);
+				} else applyPath(ctx.hf, ctx.surf, g, e.ruts, note);
 				(ctx.roads ??= []).push({
 					kind: "path",
 					id: e.id,
@@ -79497,7 +80981,7 @@ function applyPath(hf, surf, tr, ruts, note) {
 		}
 	}
 }
-function applyCut(hf, surf, tr, ruts, bank, note) {
+function applyCut(hf, surf, tr, ruts, bank, note, trace) {
 	const { nx, ny, step, data } = hf;
 	const half = tr.half, tb = Math.tan(bank);
 	const P = [], Z = [], R = [];
@@ -79535,6 +81019,22 @@ function applyCut(hf, surf, tr, ruts, bank, note) {
 			}
 		}
 	}
+	const edgeD = new Float32Array(data.length).fill(Infinity), edgeZ = new Float32Array(data.length), wide = 2 * half;
+	for (let k = 0; k + 1 < n; k++) {
+		const [ax, ay] = P[k], [bx, by] = P[k + 1];
+		const ex = bx - ax, ey = by - ay, el = ex * ex + ey * ey || 1;
+		const i0 = Math.max(0, Math.ceil((Math.min(ax, bx) - wide) / step)), i1 = Math.min(nx - 1, Math.floor((Math.max(ax, bx) + wide) / step));
+		const j0 = Math.max(0, Math.ceil((Math.min(ay, by) - wide) / step)), j1 = Math.min(ny - 1, Math.floor((Math.max(ay, by) + wide) / step));
+		for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+			const px = i * step - ax, py = j * step - ay;
+			const t = Math.max(0, Math.min(1, (px * ex + py * ey) / el));
+			const dd = Math.hypot(px - t * ex, py - t * ey), q = j * nx + i;
+			if (dd < edgeD[q] && dd < wide) {
+				edgeD[q] = dd;
+				edgeZ[q] = Z[k] + t * (Z[k + 1] - Z[k]);
+			}
+		}
+	}
 	const seg = new Int32Array(data.length).fill(-1);
 	for (let q = 0; q < data.length; q++) if (dist[q] < half) seg[q] = near[q];
 	let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
@@ -79559,21 +81059,35 @@ function applyCut(hf, surf, tr, ruts, bank, note) {
 	}
 	const W = I1 - I0 + 1, H = J1 - J0 + 1, mask = new Uint8Array(W * H);
 	let cur = new Float32Array(W * H);
+	const soft = new Float32Array(W * H);
 	for (let b = 0; b < H; b++) for (let a = 0; a < W; a++) {
 		const q = (J0 + b) * nx + I0 + a;
 		let z = dist[q] < half ? zAt[q] : data[q];
 		if (dist[q] < half) mask[b * W + a] = 2;
 		else {
-			const f = fill.z[q], c = cutz.z[q];
+			const hasF = fill.z[q] === fill.z[q], hasC = cutz.z[q] === cutz.z[q];
+			let f = hasF ? fill.z[q] : -Infinity, c = hasC ? cutz.z[q] : Infinity;
+			const ed = edgeD[q] - half;
+			const K = FOOT_SOFT * Math.min(1, Math.min(hasF ? fill.off[q] : Infinity, hasC ? cutz.off[q] : Infinity) / FOOT_FADE);
+			if (ed < half && (hasF || hasC)) {
+				const ouvre = tb * Math.max(0, ed - half / 2), hi = edgeZ[q] + ouvre, lo = edgeZ[q] - ouvre;
+				if (hasF && f > hi - K) f = Math.min(f, hi) - conge(f - hi, K);
+				if (hasC && c < lo + K) c = Math.max(c, lo) + conge(c - lo, K);
+			}
+			const g0 = data[q];
 			if (f > c) z = c + (f - c) * cutz.off[q] / Math.max(1e-6, fill.off[q] + cutz.off[q]);
 			else {
-				if (f > z) z = f;
-				if (c < z) z = c;
+				if (f > z - K) z = Math.max(f, z) + conge(f - z, K);
+				if (c < z + K) z = Math.min(c, z) - conge(z - c, K);
 			}
-			if (z !== data[q]) mask[b * W + a] = 1;
+			if (z !== data[q]) {
+				mask[b * W + a] = 1;
+				soft[b * W + a] = Math.min(1, Math.max(f > c ? 1 : 0, f - g0 + K, g0 - c + K) / (2 * FOOT_SOFT));
+			}
 		}
 		cur[b * W + a] = z;
 	}
+	const raw = cur;
 	for (let pass = 0; pass < 3; pass++) {
 		const nxt = Float32Array.from(cur);
 		for (let b = 1; b < H - 1; b++) for (let a = 1; a < W - 1; a++) {
@@ -79595,16 +81109,24 @@ function applyCut(hf, surf, tr, ruts, bank, note) {
 			let z = zAt[q];
 			if (ruts > 0) z -= ruts * rutAt[q] * Math.exp(-(((dd - rw) / rs) ** 2));
 			data[q] = z;
-		} else if (mask[b * W + a] === 1) data[q] = cur[b * W + a];
+		} else if (mask[b * W + a] === 1) data[q] = raw[b * W + a] + (cur[b * W + a] - raw[b * W + a]) * soft[b * W + a];
 		if (dd < raccord) {
 			surf[q] = SURFACE.chemin;
 			note?.(q);
 		}
+		const kind = Math.abs(edgeD[q] - half) < step || mask[b * W + a] === 1 && soft[b * W + a] < 1 ? 2 : mask[b * W + a] === 1 ? 1 : 0;
+		if (kind && (trace.zone[q] === 3 || kind > trace.zone[q])) trace.zone[q] = kind;
 	}
+	const m = Math.ceil(12 / step);
+	for (let j = Math.max(0, J0 - m); j <= Math.min(ny - 1, J1 + m); j++) for (let q = j * nx + Math.max(0, I0 - m); q <= j * nx + Math.min(nx - 1, I1 + m); q++) photoTalus(trace, q, data[q], surf[q]);
 }
+var conge = (d, k) => {
+	const h = k - Math.abs(d);
+	return h > 0 ? h * h / (4 * k) : 0;
+};
 function talus(ground, nx, step, I0, I1, J0, J1, seg, P, Z, half, slope, lim, within) {
 	const W = I1 - I0 + 1, H = J1 - J0 + 1;
-	const src = new Int32Array(W * H).fill(-1), val = new Float64Array(W * H), band = new Uint8Array(W * H);
+	const src = new Int32Array(W * H).fill(-1), val = new Float64Array(W * H), band = new Uint8Array(W * H), tail = new Uint8Array(W * H);
 	const sign = slope < 0 ? 1 : -1;
 	for (let b = 0; b < H; b++) for (let a = 0; a < W; a++) {
 		const k = seg[(J0 + b) * nx + I0 + a];
@@ -79628,10 +81150,13 @@ function talus(ground, nx, step, I0, I1, J0, J1, seg, P, Z, half, slope, lim, wi
 		if (within && !(within[(J0 + b) * nx + I0 + a] === within[(J0 + b) * nx + I0 + a])) return false;
 		const x = (I0 + a) * step, y = (J0 + b) * step, g = ground[(J0 + b) * nx + I0 + a];
 		const v = cone(k0, x, y);
-		if (!(sign * (v - g) > 0)) return false;
+		const over = sign * (v - g);
+		if (!(over > -.4)) return false;
+		if (over > 0 && tail[nb * W + na]) return false;
 		if (src[c] >= 0 && sign * (v - val[c]) <= 0) return false;
 		src[c] = k0;
 		val[c] = v;
+		tail[c] = over > 0 ? 0 : 1;
 		return true;
 	};
 	for (let it = 0; it < 24; it++) {
@@ -79961,7 +81486,6 @@ function chantier(ctx) {
 	return c;
 }
 var KERB_MIN = 1.6;
-var SAMPLE$1 = 3;
 var street = {
 	kind: "street",
 	label: "Route",
@@ -79984,7 +81508,8 @@ var street = {
 		grade: deg$1(6),
 		bank: deg$1(35),
 		straight: true,
-		raccord: true
+		raccord: true,
+		garde: true
 	}),
 	fields: [
 		{
@@ -80000,12 +81525,19 @@ var street = {
 		},
 		{
 			key: "sidewalk",
-			label: "Trottoir",
+			label: "Largeur de bordure",
 			unit: "mm"
 		},
+		champBordure("sidewalk", 7),
 		{
 			key: "raccord",
 			label: "Raccorder aux autres routes",
+			type: "bool",
+			def: false
+		},
+		{
+			key: "garde",
+			label: "Garder le relief",
 			type: "bool",
 			def: false
 		},
@@ -80040,11 +81572,14 @@ var street = {
 			bounds: SLOPE_BOUNDS
 		}
 	],
-	help: (e) => `Chaussée plane en travers, pente en long ≤ ${(e.grade * 180 / Math.PI).toFixed(0)}° ; ${e.sidewalk >= 1.6 ? `trottoirs de ${e.sidewalk} mm` : `bordure de ${KERB_MIN} mm`}. ${pinGradeHelp(e)}${PIN_HELP} ${LINE_HELP}`,
+	help: (e) => `Chaussée plane en travers, pente en long ≤ ${(e.grade * 180 / Math.PI).toFixed(0)}° ; ${e.sidewalk >= 1.6 ? `bordures ${enPierre(e) ? "en pierre " : ""}de ${e.sidewalk} mm` : `bordure de ${KERB_MIN} mm`}. ${pinGradeHelp(e)}${PIN_HELP} ${LINE_HELP}`,
 	read: (raw, out) => {
 		if (typeof raw.straight !== "boolean") out.straight = false;
 		if (typeof raw.raccord === "boolean") out.raccord = raw.raccord;
 		else delete out.raccord;
+		if (typeof raw.garde === "boolean") out.garde = raw.garde;
+		else delete out.garde;
+		lireBordure(raw, out);
 		readOptional(raw, out, "raise", -30, 30);
 		lireTexture(raw, out);
 		return readCtrl(raw, out);
@@ -80059,7 +81594,7 @@ var street = {
 		run: (ctx, e) => {
 			if (e.ctrl.length < 2) return;
 			chantier(ctx).els.push(e);
-			const t = track(e.ctrl, SAMPLE$1, e.straight), reach = e.width / 2 + band(e) + 3;
+			const t = track(e.ctrl, 3, e.straight), reach = e.width / 2 + band(e) + 3;
 			ctx.reserved.push((x, y) => {
 				const [x0, x1, y0, y1] = t.box;
 				if (x < x0 - reach || x > x1 + reach || y < y0 - reach || y > y1 + reach) return false;
@@ -80076,7 +81611,7 @@ var street = {
 function pinGrades(e) {
 	const pins = activePins(e.pointZ, e.ctrl.length);
 	if (!pins || e.ctrl.length < 2) return [];
-	const t = track(e.ctrl, SAMPLE$1, e.straight), A = ctrlAbscissas(e.ctrl, SAMPLE$1, t.cum), out = [];
+	const t = track(e.ctrl, 3, e.straight), A = ctrlAbscissas(e.ctrl, 3, t.cum), out = [];
 	let prev = -1;
 	pins.forEach((v, i) => {
 		if (typeof v !== "number") return;
@@ -80095,8 +81630,8 @@ function pinGradeHelp(e) {
 }
 var band = (e) => Math.max(KERB_MIN, e.sidewalk);
 var at$2 = (hf, x, y) => hf.get(Math.min(hf.nx - 1, Math.max(0, Math.round(x / hf.step))), Math.min(hf.ny - 1, Math.max(0, Math.round(y / hf.step))));
-function streetProfile(hf, e) {
-	const t = track(e.ctrl, SAMPLE$1, e.straight), P = t.pts, n = P.length;
+function streetProfile(hf, e, sol) {
+	const t = track(e.ctrl, 3, e.straight), P = t.pts, n = P.length;
 	const raw = new Float64Array(n);
 	for (let k = 0; k < n; k++) {
 		const [ax, ay] = P[Math.max(0, k - 1)], [bx, by] = P[Math.min(n - 1, k + 1)];
@@ -80110,8 +81645,9 @@ function streetProfile(hf, e) {
 			.5
 		]) s += at$2(hf, P[k][0] + nx * f * e.width, P[k][1] + ny * f * e.width);
 		raw[k] = s / 5;
+		if (sol) raw[k] = moyenneGardee(sol, P[k], nx, ny, e) ?? raw[k];
 	}
-	const half = Math.max(1, Math.round(22 / SAMPLE$1)), level = new Float64Array(n);
+	const half = Math.max(1, Math.round(22 / 3)), level = new Float64Array(n);
 	for (let k = 0; k < n; k++) {
 		let s = 0, c = 0;
 		for (let q = Math.max(0, k - half); q <= Math.min(n - 1, k + half); q++) {
@@ -80128,11 +81664,32 @@ function streetProfile(hf, e) {
 	const raise = optional(e.raise, 0, -30, 30);
 	if (raise) for (let k = 0; k < n; k++) level[k] += raise;
 	const pins = activePins(e.pointZ, e.ctrl.length);
-	if (pins) pinProfile(level, t.cum, ctrlAbscissas(e.ctrl, SAMPLE$1, t.cum), pins);
+	if (pins) pinProfile(level, t.cum, ctrlAbscissas(e.ctrl, 3, t.cum), pins);
 	return {
 		t,
 		level
 	};
+}
+function moyenneGardee(sol, [x, y], nx, ny, e) {
+	const z0 = sol(x, y), h = e.width / 2, l = [z0];
+	let coupe = false;
+	for (const sg of [-1, 1]) {
+		const f = front(sol, x, y, nx * sg, ny * sg, h, z0, Math.tan(clampSlope(e.bank))), fin = Math.min(f.pied, f.bord);
+		if (fin <= h) coupe = true;
+		for (const d of [h / 2, h]) if (d <= fin) l.push(sol(x + nx * sg * d, y + ny * sg * d));
+	}
+	return coupe ? l.reduce((a, b) => a + b, 0) / l.length : null;
+}
+function pointA(t, a) {
+	const c = t.cum, n = c.length - 1;
+	let lo = 0, hi = n;
+	while (hi - lo > 1) {
+		const m = lo + hi >> 1;
+		if (c[m] <= a) lo = m;
+		else hi = m;
+	}
+	const u = Math.min(1, Math.max(0, (a - c[lo]) / (c[hi] - c[lo] || 1)));
+	return [t.pts[lo][0] + (t.pts[hi][0] - t.pts[lo][0]) * u, t.pts[lo][1] + (t.pts[hi][1] - t.pts[lo][1]) * u];
 }
 function levelAt$1(t, level, a) {
 	const c = t.cum;
@@ -80149,7 +81706,7 @@ function levelAt$1(t, level, a) {
 }
 function poserRue(ctx, e) {
 	if (e.ctrl.length < 2) return;
-	const c = chantier(ctx), r = (c.plan ??= planRaccords(c.els, (r) => band(r), SAMPLE$1)).get(e.id);
+	const c = chantier(ctx), r = (c.plan ??= planRaccords(c.els, (r) => band(r), 3)).get(e.id);
 	if (!r) return applyStreet(ctx, e);
 	if (r.apres && !c.posees.has(r.apres)) {
 		c.attente.set(r.apres, [...c.attente.get(r.apres) ?? [], e]);
@@ -80194,7 +81751,8 @@ function accroches(ctx, e, r, t, level) {
 function applyStreet(ctx, e, route) {
 	if (e.ctrl.length < 2) return;
 	const { data } = ctx.hf;
-	const { t, level } = streetProfile(ctx.hf, e);
+	const sol = e.garde ? solAvant(ctx.hf) : null;
+	const { t, level } = streetProfile(ctx.hf, e, sol ?? void 0);
 	if (route && e.straight) paliers(e.ctrl, t, level, route.top);
 	const half = e.width / 2, b = band(e), top = half + b;
 	let worst = 0;
@@ -80203,6 +81761,10 @@ function applyStreet(ctx, e, route) {
 		const [ax, ay] = P[Math.max(0, k - 1)], [bx, by] = P[Math.min(P.length - 1, k + 1)];
 		const l = Math.hypot(bx - ax, by - ay) || 1, nx = -(by - ay) / l, ny = (bx - ax) / l;
 		for (const sg of [-1, 1]) {
+			if (sol) {
+				const f = front(sol, P[k][0], P[k][1], nx * sg, ny * sg, top + 6, level[k] + e.kerb, Math.tan(clampSlope(e.bank)));
+				if (Math.min(f.pied, f.bord) <= top + 6) continue;
+			}
 			const g = at$2(ctx.hf, P[k][0] + nx * sg * (top + 6), P[k][1] + ny * sg * (top + 6));
 			worst = Math.max(worst, Math.abs(g - (level[k] + e.kerb)));
 		}
@@ -80218,8 +81780,25 @@ function applyStreet(ctx, e, route) {
 		level
 	});
 	const dedans = e.straight ? bordOnglet(e.ctrl.flat(), half) : (x, y) => half - frameOf$2(t, x, y).d;
+	const rayon = (x, y, a, z) => {
+		const [ax, ay] = pointA(t, a), r = Math.hypot(x - ax, y - ay) || 1e-9;
+		return {
+			r,
+			f: front(sol, ax, ay, (x - ax) / r, (y - ay) / r, r, z, Math.tan(clampSlope(e.bank)))
+		};
+	};
 	const dehors = e.straight ? bordOnglet(e.ctrl.flat(), top) : (x, y) => top - frameOf$2(t, x, y).d;
 	const perdus = (route?.voisins ?? []).flatMap((v) => v.perdu && chantier(ctx).posees.has(v.r) ? [v.perdu] : []), hors = perdus.length ? (x, y) => perdus.some((f) => f(x, y) > 0) ? -9 : dehors(x, y) : dehors;
+	const auPied = (x, y) => {
+		const f = frameOf$2(t, x, y);
+		if (f.d > R) return R;
+		const g = rayon(x, y, f.a, levelAt$1(t, level, f.a) + e.kerb);
+		return Math.min(R, g.f.pied - g.r);
+	};
+	const jusquAuPied = (x, y) => {
+		const d = dedans(x, y);
+		return d <= -3 ? d : Math.min(d, auPied(x, y));
+	};
 	const note = noteSol(ctx, () => solDe(e, {
 		x: 0,
 		y: 0,
@@ -80227,8 +81806,24 @@ function applyStreet(ctx, e, route) {
 		trace: (e.straight ? e.ctrl : t.pts).flat(),
 		portee: 2 * top,
 		...e.straight ? { onglet: true } : {}
-	}), dedans, b > 0 ? hors : void 0, route && partage(ctx, route, dedans));
+	}), sol ? jusquAuPied : dedans, b > 0 ? sol ? (x, y) => Math.min(hors(x, y), auPied(x, y)) : hors : void 0, route && partage(ctx, route, sol ? jusquAuPied : dedans));
 	const nx = ctx.hf.nx;
+	const garde = (q, d, L, walk, u, kerb) => {
+		const x = q % nx * aa, y = Math.floor(q / nx) * aa, { r, f } = rayon(x, y, along.get(q), walk), haut = r > f.pied;
+		if (!haut && !(d > top && r > f.bord)) return false;
+		const avant = data[q], z = d <= top ? L + kerb * u : walk + (avant - walk) * smoothstep$1(0, skirt, d - top);
+		if (haut) {
+			if (avant >= z || r > f.pied + 3) return true;
+			data[q] = z + (avant - z) * smoothstep$1(0, 3, r - f.pied);
+			if (d <= top) {
+				ctx.surf[q] = d <= half ? SURFACE.pave : SURFACE.trottoir;
+				if (d <= half) note?.(q);
+			}
+			return true;
+		}
+		data[q] = z + (avant - z) * smoothstep$1(0, 1, r - Math.max(f.bord, r - (d - top)));
+		return true;
+	};
 	dist.forEach((d, q) => {
 		if (d >= R) return;
 		let L = levelAt$1(t, level, along.get(q)), kerb = e.kerb, u = Math.min(1, Math.max(0, (d - half) / aa + .5));
@@ -80255,6 +81850,7 @@ function applyStreet(ctx, e, route) {
 			if (reste) return;
 		}
 		const walk = L + kerb;
+		if (sol && garde(q, d, L, walk, u, kerb)) return;
 		if (d <= top) {
 			data[q] = L + kerb * u;
 			ctx.surf[q] = d <= half ? SURFACE.pave : SURFACE.trottoir;
@@ -80274,7 +81870,7 @@ function applyStreet(ctx, e, route) {
 	});
 }
 function paliers(ctrl, t, level, top) {
-	const a = ctrlAbscissas(ctrl, SAMPLE$1, t.cum), n = ctrl.length - 1, boucle = n > 2 && Math.hypot(ctrl[0][0] - ctrl[n][0], ctrl[0][1] - ctrl[n][1]) < .5, avant = level.slice();
+	const a = ctrlAbscissas(ctrl, 3, t.cum), n = ctrl.length - 1, boucle = n > 2 && Math.hypot(ctrl[0][0] - ctrl[n][0], ctrl[0][1] - ctrl[n][1]) < .5, avant = level.slice();
 	const dir = (k) => Math.atan2(ctrl[k + 1][1] - ctrl[k][1], ctrl[k + 1][0] - ctrl[k][0]);
 	const large = (k, k2) => {
 		let v = Math.abs(dir(k2) - dir(k)) % (2 * Math.PI);
@@ -80300,7 +81896,7 @@ function paliers(ctrl, t, level, top) {
 	});
 	P.forEach((p, k) => {
 		const reste = Math.min(k ? p.a - P[k - 1].a : Infinity, k + 1 < P.length ? P[k + 1].a - p.a : Infinity);
-		p.w = p.w < .1 ? 0 : Math.min(p.w + SAMPLE$1, .45 * reste);
+		p.w = p.w < .1 ? 0 : Math.min(p.w + 3, .45 * reste);
 	});
 	const Q = P.filter((p) => p.w > 0);
 	t.cum.forEach((c, k) => {
@@ -83935,10 +85531,11 @@ var square = {
 			min: 10
 		}),
 		...champsTexture(),
+		champBordure("border", 3, (e) => e.border > 0),
 		{
 			key: "border",
 			expert: true,
-			label: "Bordure",
+			label: "Largeur de bordure",
 			unit: "mm"
 		},
 		{
@@ -83974,6 +85571,7 @@ var square = {
 	read: (raw, out) => {
 		readFreeRect(raw, out);
 		lireTexture(raw, out);
+		lireBordure(raw, out);
 		return true;
 	},
 	hit: (e, x, y) => {
@@ -84521,7 +86119,8 @@ var HAUT_FACE = 4;
 var TERRE = /* @__PURE__ */ new Set([
 	SURFACE.herbe,
 	SURFACE.chemin,
-	SURFACE.zone
+	SURFACE.zone,
+	254
 ]);
 var memoFaces = /* @__PURE__ */ new WeakMap();
 function faceRaide(hf, surface) {
@@ -84557,6 +86156,57 @@ function faceRaide(hf, surface) {
 		f
 	});
 	return f;
+}
+var MONTEE = 20;
+function bergesSousEau(hf, sol) {
+	const { nx, ny, step: s, data } = hf, douce = Math.tan(20 * Math.PI / 180), K = new Uint8Array(nx * ny), D = [
+		-nx - 1,
+		-nx,
+		-nx + 1,
+		-1,
+		1,
+		nx - 1,
+		nx,
+		nx + 1
+	];
+	let v = sol;
+	for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
+		if (sol[j * nx + i] !== SURFACE.eau || K[j * nx + i]) continue;
+		const suite = [];
+		let q = j * nx + i, ok = 2;
+		while (suite.length * s <= MONTEE) {
+			if (sol[q] !== SURFACE.eau) {
+				ok = sol[q] === 255 ? 2 : 1;
+				break;
+			}
+			if (K[q]) {
+				ok = K[q];
+				break;
+			}
+			const a = q % nx, b = Math.floor(q / nx);
+			if (a < 1 || b < 1 || a > nx - 2 || b > ny - 2 || Math.hypot(data[q + 1] - data[q - 1], data[q + nx] - data[q - nx]) / (2 * s) < douce) break;
+			suite.push(q);
+			let best = 0, p = -1;
+			for (const d of D) {
+				const g = (data[q + d] - data[q]) / (Math.abs(d) === 1 || Math.abs(d) === nx ? 1 : Math.SQRT2);
+				if (g > best) {
+					best = g;
+					p = q + d;
+				}
+			}
+			if (p < 0) break;
+			q = p;
+		}
+		K[j * nx + i] = 2;
+		for (const p of suite) {
+			K[p] = ok;
+			if (ok === 1) {
+				if (v === sol) v = Uint8Array.from(sol);
+				v[p] = 254;
+			}
+		}
+	}
+	return v;
 }
 var memoPoids = /* @__PURE__ */ new WeakMap();
 function poidsParoi(hf, surface) {
@@ -89329,7 +90979,8 @@ function buildLandscape(cfg, elements, grainKeep) {
 			depth
 		})),
 		plancher,
-		...ctx.sols?.sols.length ? { sols: ctx.sols } : {}
+		...ctx.sols?.sols.length ? { sols: ctx.sols } : {},
+		...ctx.talus ? { talus: closeTalus(ctx.talus, hf) } : {}
 	};
 }
 function dunes(cfg) {
@@ -91338,6 +92989,422 @@ function placeVariant(t, n, firstId, x, y, cfg) {
 		}
 	};
 }
+// src/core/bordurePierre.ts
+var PIERRE$1 = {
+	mini: 14,
+	maxi: 21,
+	joint: .8,
+	bras: [8, 11]
+};
+var COIN = 20 * Math.PI / 180;
+var LISIERE = .4;
+var LOIN = 1e3;
+var hasard = (x, y, s) => {
+	let n = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(s, 1274126177);
+	n = Math.imul(n ^ n >>> 13, 1103515245);
+	return ((n ^ n >>> 16) >>> 0) / 4294967296;
+};
+function traceBordure(b) {
+	const P = [];
+	for (let q = 0; q < b.ligne.length; q += 2) {
+		const x = b.ligne[q], y = b.ligne[q + 1], p = P[P.length - 1];
+		if (!p || Math.hypot(x - p[0], y - p[1]) > 1e-6) P.push([x, y]);
+	}
+	if (b.contour && P.length > 2) {
+		const z = P[P.length - 1];
+		if (Math.hypot(z[0] - P[0][0], z[1] - P[0][1]) < 1e-6) P.pop();
+		if (P.reduce((s, p, k) => {
+			const q = P[(k + 1) % P.length];
+			return s + p[0] * q[1] - q[0] * p[1];
+		}, 0) < 0) P.reverse();
+		P.push(P[0]);
+	}
+	const n = P.length - 1, ferme = !!b.contour || n > 2 && Math.hypot(P[0][0] - P[n][0], P[0][1] - P[n][1]) < .5, m = b.de + b.largeur / 2;
+	const U = Array.from({ length: Math.max(0, n) }, (_, k) => {
+		const dx = P[k + 1][0] - P[k][0], dy = P[k + 1][1] - P[k][1], l = Math.hypot(dx, dy);
+		return {
+			x: P[k][0],
+			y: P[k][1],
+			ex: dx / l,
+			ey: dy / l,
+			l
+		};
+	});
+	const vire = (j) => {
+		if (!ferme && (j === 0 || j === n)) return 0;
+		const p = U[(j - 1 + n) % n], q = U[j % n];
+		return Math.atan2(p.ex * q.ey - p.ey * q.ex, p.ex * q.ex + p.ey * q.ey);
+	};
+	const V = Array.from({ length: n + 1 }, (_, j) => vire(j)), tan = V.map((v) => Math.tan(Math.min(2.4, Math.max(-2.4, v)) / 2)), coin = V.map((v) => b.droit && Math.abs(v) > COIN);
+	const chaines = [], brins = /* @__PURE__ */ new Map();
+	for (const cote of b.contour ? [0] : [0, 1]) {
+		const v = cote ? -m : m, ordre = Array.from({ length: n }, (_, k) => k);
+		if (ferme) {
+			const j = ordre.find((k) => coin[k]);
+			if (j) ordre.push(...ordre.splice(0, j));
+		}
+		let l = 0, debut = 0;
+		const L = [];
+		const clore = (fin) => {
+			const M = L.splice(0), c = chaines.length, bout = (z) => ferme || !b.droit ? -1 : 4 * n + 2 * cote + z;
+			const a = coin[debut] ? 2 * debut + cote : debut === 0 ? bout(0) : -1, z = coin[fin] ? 2 * (ferme ? fin % n : fin) + cote : fin === n ? bout(1) : -1;
+			const au = (s) => {
+				let o = M[0];
+				for (const e of M) if (e.s <= s) o = e;
+				const u = U[o.k], w = o.u + s - o.s;
+				return [u.x + u.ex * w - u.ey * v, u.y + u.ey * w + u.ex * v];
+			};
+			for (const { k } of M) brins.get(2 * k + cote).c = c;
+			chaines.push({
+				l,
+				a,
+				b: z,
+				ronde: ferme && !coin.some(Boolean),
+				au
+			});
+			l = 0;
+		};
+		ordre.forEach((k, r) => {
+			if (!L.length) debut = k;
+			const u0 = v * tan[k], long = Math.max(0, U[k].l - v * tan[k + 1] - u0);
+			brins.set(2 * k + cote, {
+				c: -1,
+				s0: l,
+				l: long,
+				t0: tan[k],
+				t1: tan[k + 1],
+				coin0: coin[k],
+				coin1: coin[k + 1]
+			});
+			L.push({
+				k,
+				s: l,
+				u: u0
+			});
+			l += long;
+			if (coin[k + 1] || r === n - 1) clore(k + 1);
+		});
+	}
+	const cap = chaines.length;
+	if (!ferme && n > 0) for (const bout of [0, 1]) {
+		const u = U[bout ? n - 1 : 0], [px, py] = P[bout ? n : 0], sg = bout ? 1 : -1;
+		chaines.push(b.droit ? {
+			l: 2 * m,
+			a: 4 * n + 2 + bout,
+			b: 4 * n + bout,
+			ronde: false,
+			au: (s) => {
+				const v = s - m;
+				return [px + sg * u.ex * m - u.ey * v, py + sg * u.ey * m + u.ex * v];
+			}
+		} : {
+			l: Math.PI * m,
+			a: -1,
+			b: -1,
+			ronde: false,
+			au: (s) => {
+				const g = s / m - Math.PI / 2, a = sg * Math.cos(g) * m, v = Math.sin(g) * m;
+				return [px + u.ex * a - u.ey * v, py + u.ey * a + u.ex * v];
+			}
+		});
+	}
+	const tous = U.map((_, k) => k);
+	const lieu = (x, y, liste = tous) => {
+		let d = Infinity, k = -1, w = 0, v = 0;
+		for (const q of liste) {
+			const o = U[q], a = (x - o.x) * o.ex + (y - o.y) * o.ey, e = o.ex * (y - o.y) - o.ey * (x - o.x), g = Math.hypot(Math.max(-a, a - o.l, 0), e);
+			if (g > d + 1e-6 || g > d - 1e-6 && Math.abs(e) <= Math.abs(v)) continue;
+			d = g;
+			k = q;
+			w = a;
+			v = e;
+		}
+		if (k < 0) return null;
+		if (b.contour) {
+			if (v < 0 && d > LISIERE) return null;
+			const r = b.arrondi ?? 0, e = Math.min(w, U[k].l - w);
+			if (v < 0) d = -d;
+			if (e < r && v < r) d = r - Math.hypot(r - v, r - e);
+		} else if (!ferme) {
+			const av = k === 0 && w < 0 ? -w : 0, ap = k === n - 1 && w > U[k].l ? w - U[k].l : 0, h = Math.max(av, ap);
+			if (h > 0 && b.droit && h >= Math.abs(v)) return {
+				c: cap + (ap > av ? 1 : 0),
+				s: v + m,
+				t: h - b.de
+			};
+			if (h > 0 && !b.droit) return {
+				c: cap + (ap > av ? 1 : 0),
+				s: (Math.atan2(v, h) + Math.PI / 2) * m,
+				t: d - b.de
+			};
+		}
+		const droite = v < 0 && !b.contour, B = brins.get(2 * k + (droite ? 1 : 0)), vm = droite ? -m : m;
+		const u0 = (B.coin0 ? vm : v) * B.t0, f = U[k].l - (B.coin1 ? vm : v) * B.t1 - u0;
+		return {
+			c: B.c,
+			s: B.s0 + (f > 1e-6 ? (w - u0) / f * B.l : 0),
+			t: (b.contour ? d : Math.abs(v)) - b.de
+		};
+	};
+	return {
+		chaines,
+		lieu,
+		seg: U.map((o) => [
+			o.x,
+			o.y,
+			o.x + o.ex * o.l,
+			o.y + o.ey * o.l
+		])
+	};
+}
+var COUPES = /* @__PURE__ */ new WeakMap();
+function poserPierres(b, coupe) {
+	const { mini, maxi, joint: J, bras } = PIERRE$1;
+	return traceBordure(b).chaines.map((C, c) => {
+		const out = [], lit = (s) => coupe(...C.au(Math.min(C.l, Math.max(0, s)))), brasDe = (coin) => bras[0] + (bras[1] - bras[0]) * hasard(coin, 3, b.graine);
+		if (C.l < .5) return C.a >= 0 || C.b >= 0 ? [-1e3, C.l + LOIN] : [];
+		const N = Math.max(1, Math.ceil(C.l / .5)), en = (k) => k * C.l / N;
+		const net = (a, z) => {
+			const va = lit(a);
+			for (let q = 0; q < 12; q++) {
+				const m = (a + z) / 2;
+				if (lit(m) === va) a = m;
+				else z = m;
+			}
+			return (a + z) / 2;
+		};
+		let tir = 1;
+		for (let k = 0; k <= N; k++) {
+			if (lit(en(k))) continue;
+			const k0 = k;
+			while (k < N && !lit(en(k + 1))) k++;
+			const coinA = k0 === 0 && C.a >= 0, coinZ = k === N && C.b >= 0;
+			let a = 0, z = C.l;
+			if (k0 > 0) {
+				a = net(en(k0 - 1), en(k0));
+				if (lit(en(k0 - 1)) === 2) {
+					out.push(a, a);
+					a += J;
+				}
+			}
+			if (k < N) z = net(en(k), en(k + 1));
+			const fin = z, bute = k < N && lit(en(k + 1)) === 2;
+			if (bute) z -= J;
+			if (C.ronde && k0 === 0 && k === N) z -= J;
+			if (z - a >= 1) {
+				let ga = coinA ? brasDe(C.a) : 0, gz = coinZ ? brasDe(C.b) : 0;
+				let reste = z - a - ga - gz - (coinA ? J : 0) - (coinZ ? J : 0);
+				let n = Math.round((reste + J) / ((mini + maxi) / 2 + J));
+				if ((coinA || coinZ) && (n < 1 || reste / n < .6 * mini)) {
+					n = 0;
+					if (!coinZ) ga = z - a;
+					else if (!coinA) gz = z - a;
+					else if (z - a < 6) {
+						ga = z - a;
+						gz = 0;
+					} else {
+						ga = (z - a - J) * ga / (ga + gz);
+						gz = z - a - J - ga;
+					}
+				} else n = Math.max(1, n);
+				if (n && (coinA || coinZ)) {
+					const min = n * mini + (n - 1) * J, max = n * maxi + (n - 1) * J, deux = coinA && coinZ ? 2 : 1, manque = (reste < min ? reste - min : reste > max ? reste - max : 0) / deux, cale = (g) => Math.min(14, Math.max(5, g + manque));
+					if (coinA) ga = cale(ga);
+					if (coinZ) gz = cale(gz);
+					reste = 0;
+				}
+				if (coinA) out.push(-1e3, coinZ && !gz ? C.l + LOIN : a + ga);
+				if (n) {
+					const total = (coinZ ? z - gz - J : z) - (coinA ? a + ga + J : a) - (n - 1) * J, L = longueurs(n, total, () => hasard(tir++, c + 7, b.graine));
+					let s = coinA ? a + ga + J : a;
+					for (const l of L) {
+						out.push(s, s + l);
+						s += l + J;
+					}
+				}
+				if (coinZ && gz) out.push(z - gz, C.l + LOIN);
+			}
+			if (bute) out.push(fin, fin);
+		}
+		return out.map((v) => Math.round(v * 1e3) / 1e3);
+	});
+}
+function longueurs(n, total, h) {
+	const { mini, maxi } = PIERRE$1, L = Array.from({ length: n }, () => mini + (maxi - mini) * h()), ecart = total - L.reduce((a, b) => a + b, 0), borne = ecart > 0 ? maxi : mini;
+	const marge = L.reduce((a, l) => a + Math.abs(borne - l), 0);
+	return Math.abs(ecart) <= marge ? L.map((l) => l + ecart * Math.abs(borne - l) / marge) : L.map(() => total / n);
+}
+var rangPierre = (largeur) => largeur > 7 ? 5 : largeur;
+var plat = (P) => P.flatMap((p) => [p[0], p[1]]);
+function ruesPosees(els) {
+	const L = els.filter((e) => e.ctrl.length >= 2), plan = planRaccords(L, (r) => band(r), 3), out = [], posees = /* @__PURE__ */ new Set(), attente = /* @__PURE__ */ new Map();
+	const pose = (e) => {
+		const r = plan.get(e.id) ?? null;
+		if (r?.apres && !posees.has(r.apres)) {
+			attente.set(r.apres, [...attente.get(r.apres) ?? [], e]);
+			return;
+		}
+		const ctrl = r?.ctrl ?? e.ctrl, half = e.width / 2, top = half + band(e);
+		let d;
+		if (e.straight) {
+			const f = bordOnglet(plat(ctrl), 0);
+			d = (x, y) => -f(x, y);
+		} else {
+			const t = track(ctrl, 3, false);
+			d = (x, y) => frameOf$2(t, x, y).d;
+		}
+		out.push({
+			e,
+			ctrl,
+			half,
+			top,
+			d,
+			route: r,
+			rang: out.length
+		});
+		if (r) {
+			posees.add(r);
+			for (const a of attente.get(r) ?? []) pose(a);
+		}
+	};
+	L.forEach(pose);
+	return out;
+}
+var faites = /* @__PURE__ */ new WeakMap();
+function resoudre(elements) {
+	let v = faites.get(elements);
+	if (v) return v;
+	v = [];
+	const rues = ruesPosees(elements.filter((e) => e.kind === "street"));
+	const places = elements.filter((e) => e.kind === "square").map((e) => {
+		const r = regionOf(e);
+		return {
+			e,
+			r,
+			sd: (x, y) => r.sd(x, y, 50),
+			border: e.border > 0 ? Math.max(KERB_MIN, e.border) : 0
+		};
+	});
+	for (const a of rues) {
+		if (!enPierre(a.e)) continue;
+		const w = rangPierre(a.top - a.half), voisin = (b) => a.route?.voisins.find((o) => o.r === b.route), autres = rues.filter((b) => b !== a).map((b) => ({
+			b,
+			lie: voisin(b),
+			retour: b.route?.voisins.find((o) => o.r === a.route)
+		}));
+		const coupe = (x, y) => {
+			for (const { b, lie, retour } of autres) {
+				const d = b.d(x, y);
+				if (b.rang < a.rang) {
+					if (!lie) continue;
+					if (lie.perdu && lie.perdu(x, y) > 0) return 1;
+					if (d <= b.half) return 1;
+					if (d <= b.top) return 2;
+				} else if (d <= (lie ? b.half : b.top) && !(retour?.perdu && retour.perdu(x, y) > 0)) return lie ? 1 : 2;
+			}
+			for (const p of places) if (p.sd(x, y) < 0) return 2;
+			return 0;
+		};
+		const P = a.e.straight ? a.ctrl : track(a.ctrl, 3, false).pts, base = {
+			ligne: plat(P),
+			droit: a.e.straight,
+			de: a.half,
+			largeur: w,
+			hauteur: a.e.kerb,
+			graine: a.e.seed
+		};
+		v.push({
+			coupe,
+			b: {
+				...base,
+				pierres: poserPierres(base, coupe)
+			},
+			dans: (x, y) => {
+				const d = a.d(x, y) - a.half;
+				return Math.min(d, w - d);
+			},
+			boite: autour(P, 1.5 * a.top)
+		});
+	}
+	places.forEach((a, k) => {
+		if (!enPierre(a.e) || !a.border) return;
+		const w = rangPierre(a.border), e = a.e, c = Math.cos(e.angle), s = Math.sin(e.angle);
+		const P = a.r.shape?.P ?? [
+			[1, 1],
+			[-1, 1],
+			[-1, -1],
+			[1, -1]
+		].map(([i, j]) => {
+			const u = i * e.w / 2, v = j * e.d / 2;
+			return [e.x + u * c - v * s, e.y + u * s + v * c];
+		});
+		const coupe = (x, y) => {
+			for (const b of rues) if (b.d(x, y) <= b.half) return 1;
+			for (let q = 0; q < places.length; q++) {
+				const d = places[q].sd(x, y);
+				if (q < k && d < -places[q].border) return 1;
+				if (q > k && d < 0) return 2;
+			}
+			return 0;
+		};
+		const base = {
+			ligne: plat(P),
+			droit: !a.r.shape || e.sharp === true,
+			contour: true,
+			...a.r.shape ? {} : { arrondi: Math.min(10, e.w / 4, e.d / 4) },
+			de: a.border - w,
+			largeur: w,
+			hauteur: e.kerb,
+			graine: e.seed
+		};
+		v.push({
+			coupe,
+			b: {
+				...base,
+				pierres: poserPierres(base, coupe)
+			},
+			dans: (x, y) => {
+				const d = -a.sd(x, y) - base.de;
+				return Math.min(d, w - d);
+			},
+			boite: autour(P, 2)
+		});
+	});
+	for (const { b, coupe } of v) COUPES.set(b, coupe);
+	faites.set(elements, v);
+	return v;
+}
+function autour(P, m) {
+	const b = [
+		Infinity,
+		Infinity,
+		-Infinity,
+		-Infinity
+	];
+	for (const [x, y] of P) {
+		b[0] = Math.min(b[0], x - m);
+		b[1] = Math.min(b[1], y - m);
+		b[2] = Math.max(b[2], x + m);
+		b[3] = Math.max(b[3], y + m);
+	}
+	return b;
+}
+function borduresDe(elements, hf, surface) {
+	if (!elements.some((e) => (e.kind === "street" || e.kind === "square") && enPierre(e))) return null;
+	const L = resoudre(elements);
+	if (!L.length) return null;
+	const masque = new Uint8Array(hf.nx * hf.ny);
+	for (const { dans, coupe, boite: [x0, y0, x1, y1] } of L) forBox(hf, x0, x1, y0, y1, (q, x, y) => {
+		if (masque[q] === 1) return;
+		const d = dans(x, y);
+		if (d >= 0 && surface[q] === SURFACE.trottoir) masque[q] = 1;
+		else if (d > .01 && masque[q] !== 2) masque[q] = coupe(x, y) ? 3 : 2;
+	});
+	return {
+		bordures: L.map((o) => o.b),
+		masque
+	};
+}
 // src/core/solTable.ts
 var SANS_TRACE = /* @__PURE__ */ new Set([
 	SURFACE.eau,
@@ -91361,7 +93428,8 @@ function solsBruts(t) {
 		if (r) neuves.push(r);
 	}
 	const traces = [...fige?.traces ?? [], ...neuves], textures = !!L.sols?.sols.length;
-	if (!textures && !traces.length) return null;
+	const bordures = joindre(L.sols?.bordures, borduresDe(L.elements, t.height, S), S);
+	if (!textures && !traces.length && !bordures) return null;
 	const M = L.sols ? Uint16Array.from(L.sols.masque) : new Uint16Array(nx * ny), X = traces.length ? fige?.interdit ? Uint8Array.from(fige.interdit) : new Uint8Array(nx * ny) : null;
 	if (X) {
 		for (let q = 0; q < X.length; q++) if (SANS_TRACE.has(S[q])) X[q] = 1;
@@ -91378,8 +93446,21 @@ function solsBruts(t) {
 		M,
 		X,
 		traces,
-		textures
+		textures,
+		bordures
 	};
+}
+function joindre(a, b, S) {
+	if (!a) return b;
+	return {
+		bordures: [...a.bordures, ...b?.bordures ?? []],
+		masque: a.masque.map((v, q) => b?.masque[q] || (v === 1 && S[q] !== SURFACE.trottoir ? 2 : v))
+	};
+}
+function piedDecor(d) {
+	const forme = formeDe(d);
+	if (forme) return forme;
+	return d.round || isBridge(d) ? (x, y) => footSdf(d, x, y) : (x, y) => Math.min(footSdf(d, x, y), rectSdf(d, x, y));
 }
 function piedMur(e0) {
 	const e = clampWall(e0), w = wallTrack(e), p = pillarsOn(e, w.len), pw = pillarWidth(e), R = Math.max(e.thickness, p.start || p.end ? pw : 0) / 2 + (e.terracePillar?.out ?? 0) + MARGE$1;
@@ -91398,14 +93479,15 @@ function piedMur(e0) {
 function calcule(t) {
 	const b = solsBruts(t);
 	if (!b) return null;
-	const L = t.landscape, { nx, ny, step } = t.height, { M, X, traces, textures } = b;
+	const L = t.landscape, { nx, ny, step } = t.height, { M, X, traces, textures, bordures } = b, K = bordures?.masque;
 	const vide = (x0, y0, x1, y1, dedans) => {
 		const i0 = Math.max(0, Math.floor(x0 / step)), i1 = Math.min(nx - 1, Math.ceil(x1 / step)), j0 = Math.max(0, Math.floor(y0 / step)), j1 = Math.min(ny - 1, Math.ceil(y1 / step));
 		for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
 			const q = j * nx + i;
-			if ((M[q] || X && !X[q]) && dedans(i * step, j * step)) {
+			if ((M[q] || X && !X[q] || K?.[q] === 1) && dedans(i * step, j * step)) {
 				M[q] = 0;
 				if (X) X[q] = 1;
+				if (K?.[q]) K[q] = 2;
 			}
 		}
 	};
@@ -91421,14 +93503,15 @@ function calcule(t) {
 		if (e.kind !== "decor") continue;
 		const d = e;
 		if (!anchored(d) && !estAccessoire(d)) continue;
-		const R = Math.max(anchored(d) ? shieldExtent(d, step) : 0, rayonPied(d)) + MARGE$1, coins = !d.round && !isBridge(d);
-		vide(d.x - R, d.y - R, d.x + R, d.y + R, (x, y) => footSdf(d, x, y) <= MARGE$1 || coins && rectSdf(d, x, y) <= MARGE$1 || anchored(d) && shieldWeight(d, x, y, step) < 1);
+		const R = Math.max(anchored(d) ? shieldExtent(d, step) : 0, rayonPied(d)) + MARGE$1, pied = piedDecor(d);
+		vide(d.x - R, d.y - R, d.x + R, d.y + R, (x, y) => pied(x, y) <= MARGE$1 || anchored(d) && shieldWeight(d, x, y, step) < 1);
 	}
 	const reste = textures && M.some((v) => v > 0);
-	if (!reste && !X) return null;
+	if (!reste && !X && !bordures) return null;
 	return {
 		sols: reste ? L.sols.sols : [],
 		masque: M,
+		...bordures ? { bordures } : {},
 		...X ? { traces: {
 			traces,
 			...X.some((v) => v > 0) ? { interdit: X } : {}
@@ -91454,11 +93537,30 @@ function coupeSols(s, nx, step, i0, j0, n) {
 		masque[j * n + i] = v;
 	}
 	const traces = coupeTraces(s.traces, nx, step, i0, j0, n);
-	return sols.length || traces ? {
+	const bordures = coupeBordures(s.bordures, nx, i0, j0, n, dx, dy, (n - 1) * step);
+	return sols.length || traces || bordures ? {
 		sols,
 		masque,
-		...traces ? { traces } : {}
+		...traces ? { traces } : {},
+		...bordures ? { bordures } : {}
 	} : void 0;
+}
+function coupeBordures(t, nx, i0, j0, n, dx, dy, T) {
+	if (!t) return void 0;
+	const masque = Uint8Array.from({ length: n * n }, (_, q) => t.masque[(j0 + Math.floor(q / n)) * nx + i0 + q % n]);
+	if (!masque.some((v) => v === 1)) return void 0;
+	const touche = (b) => {
+		const m = 1.5 * (b.de + b.largeur), X = b.ligne.filter((_, q) => !(q % 2)), Y = b.ligne.filter((_, q) => q % 2);
+		return Math.min(...X) < dx + T + m && Math.max(...X) > dx - m && Math.min(...Y) < dy + T + m && Math.max(...Y) > dy - m;
+	};
+	return {
+		masque,
+		bordures: t.bordures.filter(touche).map((b) => ({
+			...b,
+			origine: [(b.origine?.[0] ?? 0) + dx, (b.origine?.[1] ?? 0) + dy],
+			ligne: b.ligne.map((c, q) => c - (q % 2 ? dy : dx))
+		}))
+	};
 }
 function coupeTraces(t, nx, step, i0, j0, n) {
 	const dx = i0 * step, dy = j0 * step, T = (n - 1) * step, r3 = (v) => Math.round(v * 1e3) / 1e3;
@@ -91490,10 +93592,18 @@ function fusionSols(fige, n0, step0, ajouts, n, step, ajoute) {
 		traces: t.traces,
 		...X ? { interdit: Uint8Array.from({ length: n * n }, (_, q) => X[au(Math.floor(q / n)) * n0 + au(q % n)]) } : {}
 	};
+	const B = fige.bordures, bordures = B && {
+		bordures: B.bordures,
+		masque: Uint8Array.from({ length: n * n }, (_, q) => {
+			const v = B.masque[au(Math.floor(q / n)) * n0 + au(q % n)];
+			return v === 1 && ajoute(q) ? 2 : v;
+		})
+	};
 	return {
 		sols: [...fige.sols, ...ajouts?.sols ?? []],
 		masque,
-		...traces ? { traces } : {}
+		...traces ? { traces } : {},
+		...bordures ? { bordures } : {}
 	};
 }
 function bordFige(M, n, step, k) {
@@ -91525,10 +93635,14 @@ function lirePlages(s, len, max) {
 	return q === len ? M : null;
 }
 function encodeSols(s) {
-	const t = s.traces;
+	const t = s.traces, b = s.bordures;
 	return {
 		sols: s.sols,
 		masque: plages(s.masque),
+		...b ? { bordures: {
+			bordures: b.bordures,
+			masque: plages(b.masque)
+		} } : {},
 		...t ? { traces: {
 			traces: t.traces,
 			...t.interdit ? { interdit: plages(t.interdit) } : {}
@@ -91563,6 +93677,34 @@ function lireTraces(o, len) {
 		...X ? { interdit: Uint8Array.from(X) } : {}
 	};
 }
+function lireBordures(o, len) {
+	const nombres = (l, min) => Array.isArray(l) && l.length >= min && l.length % 2 === 0 && l.every(fini), bordures = [];
+	for (const b of o.bordures) {
+		if (!nombres(b.ligne, 4) || ![
+			b.de,
+			b.largeur,
+			b.hauteur,
+			b.graine
+		].every(fini) || !(b.de >= 0) || !(b.largeur > 0) || !Array.isArray(b.pierres) || !b.pierres.every((l) => nombres(l, 0))) return null;
+		bordures.push({
+			ligne: b.ligne,
+			droit: b.droit === true,
+			...b.contour === true ? { contour: true } : {},
+			...fini(b.arrondi) ? { arrondi: b.arrondi } : {},
+			de: b.de,
+			largeur: b.largeur,
+			hauteur: b.hauteur,
+			graine: b.graine,
+			...nombres(b.origine, 2) ? { origine: b.origine } : {},
+			pierres: b.pierres
+		});
+	}
+	const M = lirePlages(o.masque, len, 3);
+	return M && {
+		bordures,
+		masque: Uint8Array.from(M)
+	};
+}
 var fini = (v) => typeof v === "number" && Number.isFinite(v);
 function decodeSols(raw, len) {
 	try {
@@ -91589,11 +93731,12 @@ function decodeSols(raw, len) {
 				...fini(s.portee) && s.portee > 0 ? { portee: s.portee } : {}
 			});
 		}
-		const masque = lirePlages(o.masque, len, sols.length), traces = o.traces && lireTraces(o.traces, len);
-		return masque && traces !== null && (sols.length || traces) ? {
+		const masque = lirePlages(o.masque, len, sols.length), traces = o.traces && lireTraces(o.traces, len), bordures = o.bordures && lireBordures(o.bordures, len);
+		return masque && traces !== null && bordures !== null && (sols.length || traces || bordures) ? {
 			sols,
 			masque,
-			...traces ? { traces } : {}
+			...traces ? { traces } : {},
+			...bordures ? { bordures } : {}
 		} : null;
 	} catch {
 		return null;
@@ -95678,6 +97821,7 @@ function sculptTable(stage, sculpt = null) {
 	const decor = (elements ?? []).filter((e) => e.kind === "decor");
 	const bare = cfg.piece && !isEmptySculpt(sculpt) ? new Heightfield(terrain.nx, terrain.ny, terrain.step, Float32Array.from(terrain.data)) : null;
 	applySculpt(sculpted, sculpt, bare, stage.walls?.wall ?? null);
+	lisserTalus(sculpted, sculpt, landscape?.talus);
 	if (!isEmptySculpt(sculpt)) shieldAnchors(sculpted, terrain, decor);
 	applyFinish(sculpted, cfg, landscape?.surface ?? null, finish);
 	const origin = mod ? originRelief(mod, cfg.base, terrain.step, terrain.nx) : null;
@@ -97454,6 +99598,8 @@ function ecrouler(e, t, hf, stones, copings, foot, bas) {
 		});
 		blocs.sort((p, q) => p.z0 - q.z0 || p.i - q.i);
 		const reste = [], enTravers = (p, q) => Math.min(p.v1, q.v1) - Math.max(p.v0, q.v0) > .6;
+		const porte = (q, o) => q.z1 >= o.z0 - 1 && q.z0 < o.z0 && enTravers(o, q);
+		const abri = Math.min(...blocs.filter((o) => o.cop && o.s0 >= Z - .2).map((o) => o.s0));
 		for (const o of blocs) {
 			const jeu = (r() - .5) * .16 * H;
 			let garde = true;
@@ -97464,10 +99610,31 @@ function ecrouler(e, t, hf, stones, copings, foot, bas) {
 			}
 			if (garde && o.s0 < Z && o.z0 > pied(o.s0) + .6) {
 				const s = o.s0 + .9;
-				garde = reste.some((q) => q.s0 <= s && q.s1 > s && q.z1 >= o.z0 - 1 && q.z0 < o.z0 && enTravers(o, q));
+				garde = reste.some((q) => q.s0 <= s && q.s1 > s && porte(q, o));
+			}
+			if (!garde && !o.cop && o.s1 > abri + .7) {
+				garde = true;
+				casser(o, o.z0 > pied(o.s0) + .6 ? appui(o) : o.s0);
 			}
 			if (garde) reste.push(o);
 			else out.retirees.add(o.i);
+		}
+		function appui(o) {
+			let a = Infinity;
+			for (const q of reste) if (porte(q, o)) {
+				const c = Math.max(o.s0, q.s0 - .9);
+				if (q.s1 > c + .9) a = Math.min(a, c);
+			}
+			return Math.min(a, Math.max(o.s0, abri + .7));
+		}
+		function casser(o, c) {
+			if (c <= o.s0) return;
+			const h = Math.max(.1, o.z1 - o.z0), jeu = Math.min(.5, .2 * (o.s1 - c));
+			stones[o.i] = stones[o.i].map((p, n) => {
+				const f = frameOf$2(t, p[0], p[1]), s = (b.fin ? L - f.a : f.a) - f.over, d = c + jeu * (.7 * (p[2] - o.z0) / h + .3 * (n * 7 % 5) / 4);
+				return s < d ? [...lieu(d, f.s), p[2]] : p;
+			});
+			o.s0 = c;
 		}
 		const der = reste.filter((o) => o.cop).sort((p, q) => p.s0 - q.s0)[0], fin = der ? der.s0 + Math.min(1, .33 * (der.s1 - der.s0)) : Z + 1;
 		if (b.fin) out.noyau[1] = L - fin;
@@ -99011,8 +101178,8 @@ var MARGE = .8;
 var faits = /* @__PURE__ */ new WeakMap();
 function surfaceRoche(hf, surface, els) {
 	if (!els?.length) return surface;
-	const f = faits.get(surface);
-	if (f?.els === els && f.nx === hf.nx) return f.v;
+	const f = faits.get(surface), data = "data" in hf ? hf.data : hf.heights;
+	if (f?.els === els && f.nx === hf.nx && f.data === data) return f.v;
 	const { nx, ny, step } = hf;
 	let v = surface;
 	const garde = (x0, y0, x1, y1, dedans) => {
@@ -99040,9 +101207,16 @@ function surfaceRoche(hf, surface, els) {
 		const R = rayonPied(d) + MARGE, coins = !d.round && !isBridge(d);
 		garde(d.x - R, d.y - R, d.x + R, d.y + R, (x, y) => footSdf(d, x, y) <= MARGE || coins && rectSdf(d, x, y) <= MARGE);
 	}
+	v = bergesSousEau({
+		nx,
+		ny,
+		step,
+		data
+	}, v);
 	faits.set(surface, {
 		els,
 		nx,
+		data,
 		v
 	});
 	return v;
@@ -99647,8 +101821,8 @@ function accessEdgeNote(cfg, e) {
 }
 // src/core/version.ts
 var APP_VERSION = "0.1.0";
-var APP_COMMIT = "45942684";
-var APP_DATE = "2026-12-28";
+var APP_COMMIT = "7ec38608";
+var APP_DATE = "2026-12-29";
 var APP_STAGE = "bêta";
 var APP_STAGE_EN = "beta";
 var versionLabel = (lang = "fr") => [APP_VERSION, lang === "en" ? APP_STAGE_EN : APP_STAGE].filter(Boolean).join(" ");
@@ -155708,7 +157882,7 @@ function carteTexture({ n, px }) {
 	return t;
 }
 var v3$1 = (x, y, z) => new Vector3(x, y, z).normalize();
-function matiere(motif, profondeur, crayon, bord, place) {
+function matiere$1(motif, profondeur, crayon, bord, place) {
 	return new ShaderMaterial({
 		uniforms: {
 			uMotif: { value: motif },
@@ -155793,7 +157967,7 @@ var SolTexture = (0, import_react.memo)(function SolTexture({ sol, cote, dalle, 
 	(0, import_react.useEffect)(() => () => carte?.dispose(), [carte]);
 	const bord = (0, import_react.useMemo)(() => sol.fin ? carteDistance(sol.fin.n, sol.fin.px, 1) : null, [sol.fin]);
 	(0, import_react.useEffect)(() => () => bord?.dispose(), [bord]);
-	const mat = (0, import_react.useMemo)(() => matiere(carte ?? (sol.motif && textures.get(sol.motif)) ?? null, sol.profondeur, crayon, bord, new Vector4(...sol.fin ? placeCarte(sol.tx * cote, sol.ty * cote, cote, sol.fin.n) : [
+	const mat = (0, import_react.useMemo)(() => matiere$1(carte ?? (sol.motif && textures.get(sol.motif)) ?? null, sol.profondeur, crayon, bord, new Vector4(...sol.fin ? placeCarte(sol.tx * cote, sol.ty * cote, cote, sol.fin.n) : [
 		0,
 		0,
 		0,
@@ -176168,6 +178342,7 @@ function BankRepairButton({ r, onRepair }) {
 	});
 }
 // src/core/hints.ts
+var BORDURE = "Lisse, ou en pierres taillées de 14 à 21 mm de long, aux arêtes un peu usées, avec une pierre d’équerre à chaque coin. Les joints de 0,8 mm sont creusés à l’export.";
 var BANK_RACCORD = "Pente la plus raide des talus qui raccordent l’élément au terrain autour. Leur largeur reste entre 2 et 40 mm : au-delà, la pente ne change plus le raccord.";
 var HINTS = {
 	"*.angle": "Rotation de l’élément autour de son centre, en degrés.",
@@ -176303,11 +178478,14 @@ var HINTS = {
 	"imported.rgZ0": "Bas de la boîte de rognage, en mm du fichier du modèle : ce qui est en dessous est retiré, et le relief s’abaisse d’autant.",
 	"imported.rgZ1": "Haut de la boîte de rognage, en mm du fichier du modèle : ce qui dépasse est rasé.",
 	"imported.rgA": "Rotation de la boîte de rognage autour de la verticale, par rapport au modèle. Se tourne aussi par sa poignée.",
-	"square.border": "Largeur de la bordure de pierre autour de la place ; 0 = sans bordure.",
+	"square.border": "Largeur de la bordure autour de la place ; 0 = sans bordure. En pierre, au-delà de 7 mm : un rang de pierres de 5 mm, le reste lisse.",
+	"square.bordure": BORDURE,
+	"street.bordure": BORDURE,
 	"square.raise": "Hauteur de la place au-dessus du terrain (négatif : en contrebas).",
 	"street.straight": "Segments droits entre les points de passage, angles vifs aux carrefours ; décoché : courbe lissée qui passe par les points.",
-	"street.width": "Largeur de la chaussée, entre les trottoirs.",
-	"street.sidewalk": "Largeur de chaque trottoir ; 0 = sans trottoir.",
+	"street.width": "Largeur de la chaussée, entre les bordures.",
+	"street.sidewalk": "Largeur de la bordure, ou du trottoir, de chaque côté. En pierre, au-delà de 7 mm : un rang de pierres de 5 mm, le reste lisse.",
+	"street.garde": "La roche qui borde la route garde sa forme : les pavés vont jusqu’à son pied et la bordure s’y arrête. Le vide d’un rebord n’est plus comblé au-delà de la bordure. Décoché : la route taille ou remblaie jusqu’à 40 mm de chaque côté.",
 	"street.raccord": "Là où elle touche une autre route, le trottoir s’ouvre, les pavés se touchent et les hauteurs se rejoignent. Il suffit de cocher une des deux. Décoché : chaque route garde son trottoir tout autour d’elle.",
 	"street.grade": "Pente la plus forte permise le long de la route : le terrain est raboté ou remblayé pour la tenir.",
 	"terrace.levels": "Nombre de paliers plats.",
@@ -176827,11 +179005,15 @@ function fichierGeometry(bytes, v) {
 			const k = Math.min(g.ny - 1, Math.max(0, Math.round(cy / g.step))) * g.nx + i;
 			rgb = g.surface ? soilColor(cfg, g.surface[k], cz - plain) : ramp((cz - lo) / (hi - lo));
 		}
+		const l2 = (a, b) => (pos[p + a] - pos[p + b]) ** 2 + (pos[p + a + 1] - pos[p + b + 1]) ** 2;
+		const grande = terrain && Math.max(l2(0, 3), l2(3, 6), l2(6, 0)) > (2 * creuxSpan(g.step) * g.step) ** 2;
+		const milieu = grande ? cavite((pos[p] + pos[p + 3] + pos[p + 6]) / 3, (pos[p + 1] + pos[p + 4] + pos[p + 7]) / 3) : 0;
+		const borne = (h) => grande ? Math.min(Math.max(0, milieu), Math.max(Math.min(0, milieu), h)) : h;
 		for (let s = 0; s < 3; s++) {
 			col[p + 3 * s] = rgb[0];
 			col[p + 3 * s + 1] = rgb[1];
 			col[p + 3 * s + 2] = rgb[2];
-			cav[3 * t + s] = terrain ? cavite(pos[p + 3 * s], pos[p + 3 * s + 1]) : 0;
+			cav[3 * t + s] = terrain ? borne(cavite(pos[p + 3 * s], pos[p + 3 * s + 1])) : 0;
 		}
 	}
 	const geo = new BufferGeometry();
@@ -183550,7 +185732,14 @@ function StampTool(props) {
 }
 // src/ui/DalleVraie.tsx
 var noHit = () => null;
-var APPOINT = appoint("1.0 - vColor.a");
+var APPOINT = appoint("max(0.0, 1.0 - 2.0 * vColor.a)");
+var matiere = (carte, cote) => (s) => {
+	APPOINT(s);
+	s.uniforms.uSol = { value: carte };
+	s.uniforms.uSolCote = { value: new Vector2(cote, carte.image.width) };
+	s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vSol;\nuniform vec2 uSolCote;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvSol = (position.xy / uSolCote.x * (uSolCote.y - 1.0) + 0.5) / uSolCote.y;");
+	s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec2 vSol;\nuniform sampler2D uSol;").replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, diffuse * texture2D(uSol, vSol).rgb, clamp(2.0 * vColor.a - 1.0, 0.0, 1.0));");
+};
 var DalleVraie = (0, import_react.memo)(function DalleVraie({ dalle, argile, selected, hover }) {
 	const geometry = (0, import_react.useMemo)(() => {
 		const g = new BufferGeometry();
@@ -183560,7 +185749,20 @@ var DalleVraie = (0, import_react.memo)(function DalleVraie({ dalle, argile, sel
 		g.computeBoundingSphere();
 		return g;
 	}, [dalle]);
-	(0, import_react.useEffect)(() => () => geometry.dispose(), [geometry]);
+	const carte = (0, import_react.useMemo)(() => {
+		const n = Math.round(Math.sqrt(dalle.carte.length / 4)), t = new DataTexture(dalle.carte, n, n);
+		t.magFilter = LinearFilter;
+		t.minFilter = LinearMipmapLinearFilter;
+		t.generateMipmaps = true;
+		t.anisotropy = 4;
+		t.needsUpdate = true;
+		return t;
+	}, [dalle]);
+	const compile = (0, import_react.useMemo)(() => matiere(carte, dalle.cote), [carte, dalle]);
+	(0, import_react.useEffect)(() => () => {
+		geometry.dispose();
+		carte.dispose();
+	}, [geometry, carte]);
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("mesh", {
 		name: "dalle-stl",
 		geometry,
@@ -183579,10 +185781,10 @@ var DalleVraie = (0, import_react.memo)(function DalleVraie({ dalle, argile, sel
 			flatShading: true,
 			roughness: .95,
 			metalness: 0,
-			onBeforeCompile: APPOINT,
+			onBeforeCompile: compile,
 			emissive: selected ? "#2f6fb0" : "#ffffff",
 			emissiveIntensity: selected ? .25 : hover ? .04 : 0
-		})
+		}, carte.uuid)
 	}, argile ? "argile" : "standard");
 });
 var rang = null;
