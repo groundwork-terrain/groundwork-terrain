@@ -2090,7 +2090,7 @@
 	var BURY_MAX = WALL_MAX.height - 2;
 	var OUT = .8;
 	var SAMPLE$4 = 1;
-	var fr$8 = (v) => decimal(String(Math.round(v * 10) / 10));
+	var fr$9 = (v) => decimal(String(Math.round(v * 10) / 10));
 	var wallClosed = (e) => e.closed === true && e.ctrl.length >= 3;
 	function wallLoop(e) {
 		const c = e.ctrl, n = c.length, h = e.pointHeight && e.pointHeight.length === n ? e.pointHeight : void 0;
@@ -2473,7 +2473,7 @@
 				seed: nextSeed(e.seed)
 			})
 		}],
-		help: (e) => `Pierres sèches de ${fr$8(e.height)} mm de haut sur ${fr$8(e.thickness)} mm${e.coping ? ", avec couronnement" : ""}, soudées aux dalles à l'export.${buryNote(e)} ${MODE_HELP[wallMode(e)]} ${POINT_HELP} ${LINE_HELP}`,
+		help: (e) => `Pierres sèches de ${fr$9(e.height)} mm de haut sur ${fr$9(e.thickness)} mm${e.coping ? ", avec couronnement" : ""}, soudées aux dalles à l'export.${buryNote(e)} ${MODE_HELP[wallMode(e)]} ${POINT_HELP} ${LINE_HELP}`,
 		fix: (e) => typeof e.bench === "number" && Number.isFinite(e.bench) && (e.bench < 0 || e.bench > 60) ? {
 			...e,
 			bench: Math.min(60, Math.max(0, e.bench))
@@ -2659,7 +2659,7 @@
 		height: Math.min(WALL_MAX.height, Math.max(WALL_MIN.height, Number.isFinite(e.height) ? e.height : 12)),
 		thickness: Math.min(WALL_MAX.thickness, Math.max(WALL_MIN.thickness, Number.isFinite(e.thickness) ? e.thickness : 7))
 	});
-	var buryNote = (e) => typeof e.bury === "number" && e.bury > wallBury(e) + 1e-9 ? ` Enfoncement limité à ${fr$8(wallBury(e))} mm : la hauteur moins 2 mm.` : "";
+	var buryNote = (e) => typeof e.bury === "number" && e.bury > wallBury(e) + 1e-9 ? ` Enfoncement limité à ${fr$9(wallBury(e))} mm : la hauteur moins 2 mm.` : "";
 	var wallBury = (e) => optional(e.bury, 1, 0, Math.max(0, clampWall(e).height - 2));
 	// src/core/noise.ts
 	var Perlin = class {
@@ -3533,6 +3533,219 @@
 		for (const e of els ?? []) if (e.kind === "wall") out.push(e);
 		else if (e.kind === "walledTerrace") out.push(terraceWall(e));
 		return out;
+	}
+	// src/core/operators/clotureTrace.ts
+	var CLOTURE_STYLES = ["Palissade de pieux", "Clôture tressée"];
+	var TRUNK_BOUNDS = [4, 12];
+	var TRUNK_DEF = 6.5;
+	var HAUTEURS = [{
+		min: 15,
+		max: 80,
+		def: 40
+	}, {
+		min: 10,
+		max: 40,
+		def: 20
+	}];
+	var BOIS_MIN = 1.2;
+	var PIQUET = 2.2;
+	var POTEAU = 3.8;
+	var styleOf = (e) => Math.round(optional(e.style, 0, 0, 1)) === 1 ? 1 : 0;
+	var trunkOf = (e) => optional(e.trunk, TRUNK_DEF, TRUNK_BOUNDS[0], TRUNK_BOUNDS[1]);
+	var boisVariation = (e) => optional(e.variation, .5, 0, 1);
+	var borne$3 = (e, h) => {
+		const b = HAUTEURS[styleOf(e)];
+		return Math.min(b.max, Math.max(b.min, Number.isFinite(h) ? h : b.def));
+	};
+	var clotureHaut = (e) => borne$3(e, e.height);
+	var clotureHautAuPoint = (e, i) => borne$3(e, clotureHaut(e) + (e.pointHeight?.[i] ?? 0));
+	var clotureLarge = (e) => styleOf(e) ? 5.2 : trunkOf(e) * 1.1;
+	var commeMuret = (e) => ({
+		kind: "wall",
+		id: e.id,
+		seed: e.seed,
+		ctrl: e.ctrl,
+		height: clotureHaut(e),
+		thickness: clotureLarge(e),
+		coping: false,
+		straight: e.straight,
+		retain: false,
+		...e.closed ? { closed: true } : {},
+		...e.pointHeight ? { pointHeight: e.pointHeight } : {}
+	});
+	var clotureTrack = (e) => wallTrack(commeMuret(e));
+	function clotureTrackPose(e, T) {
+		const t = clotureTrack(e), w = styleOf(e) ? 3.4 : trunkOf(e) * .575 + (e.tie === false ? .3 : 1.1);
+		if (!(T > 0)) return t;
+		let pts = null;
+		for (const i of [0, 1]) {
+			const P = pts ?? t.pts, n = P.length, joint = (k) => Math.round(P[k][i] / T);
+			const longe = P.map((p, k) => {
+				const a = P[Math.max(0, k - 1)], b = P[Math.min(n - 1, k + 1)], m = joint(k);
+				return m > 0 && Math.abs(p[i] - m * T) < w && Math.abs(b[i] - a[i]) < .5 * Math.hypot(b[0] - a[0], b[1] - a[1]);
+			});
+			for (let k = 0; k < n; k++) {
+				if (!longe[k]) continue;
+				let f = k;
+				while (f + 1 < n && longe[f + 1] && joint(f + 1) === joint(k)) f++;
+				const m = joint(k) * T, d = (q) => P[q][i] - m, cote = (q) => d(q) < 0 ? -1 : 1;
+				let s0 = cote(k), s1 = cote(f);
+				if (k === 0 && f === n - 1) {
+					let s = 0;
+					for (let q = k; q <= f; q++) s += d(q);
+					if (Math.max(...P.map((_, q) => Math.abs(d(q)))) < w / 2 || t.loop) s0 = s1 = s < 0 ? -1 : 1;
+				}
+				let bascule = f + 1;
+				if (s0 !== s1) {
+					let c = 0, mieux = Infinity;
+					for (let q = k; q <= f; q++) c += Math.abs(s1 * w - d(q));
+					for (let q = k; q <= f; q++) {
+						c += Math.abs(s0 * w - d(q)) - Math.abs(s1 * w - d(q));
+						if (c < mieux) {
+							mieux = c;
+							bascule = q + 1;
+						}
+					}
+				}
+				pts ??= t.pts.map((p) => [p[0], p[1]]);
+				for (let q = k; q <= f; q++) pts[q][i] = m + (q < bascule ? s0 : s1) * w;
+				k = f;
+			}
+		}
+		if (!pts) return t;
+		const cum = [0], X = pts.map((p) => p[0]), Y = pts.map((p) => p[1]);
+		for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + Math.hypot(X[k] - X[k - 1], Y[k] - Y[k - 1]));
+		return {
+			pts,
+			cum,
+			len: cum[cum.length - 1],
+			box: [
+				Math.min(...X),
+				Math.max(...X),
+				Math.min(...Y),
+				Math.max(...Y)
+			],
+			...t.loop ? { loop: true } : {}
+		};
+	}
+	function clotureHautLe(e, t) {
+		const w = commeMuret(e), lp = wallClosed(w) ? wallLoop(w) : null, h = clotureHaut(e);
+		const off = offsetsAlong(lp ? lp.ctrl : e.ctrl, lp ? lp.heights : e.pointHeight, t.cum, 1);
+		return off ? (a) => borne$3(e, h + off(wrapA(t, a))) : () => h;
+	}
+	function cloturePied(hf, e, t) {
+		const m = commeMuret(e), lo = wallFoot(hf, m, t), hi = wallFoot(hf, m, t, true);
+		return {
+			bas: (a, w) => footMin(t, lo, a - w, a + w),
+			haut: (a, w) => footMax(t, hi, a - w, a + w)
+		};
+	}
+	function repere$1(t, a0) {
+		const a = wrapA(t, a0), c = t.cum, P = t.pts;
+		let lo = 0, hi = c.length - 1;
+		while (hi - lo > 1) {
+			const m = lo + hi >> 1;
+			if (c[m] <= a) lo = m;
+			else hi = m;
+		}
+		const l = c[hi] - c[lo] || 1, tx = (P[hi][0] - P[lo][0]) / l, ty = (P[hi][1] - P[lo][1]) / l;
+		return [
+			P[lo][0] + tx * (a - c[lo]),
+			P[lo][1] + ty * (a - c[lo]),
+			tx,
+			ty
+		];
+	}
+	var ANGLE = 28 * Math.PI / 180;
+	var FENETRE$1 = 3;
+	function arrets(e, t, T = 0) {
+		const out = [], L = t.len, D = 6;
+		if (!t.loop) out.push({
+			a: 0,
+			type: "bout"
+		}, {
+			a: L,
+			type: "bout"
+		});
+		const pose = (a, type, d) => {
+			if (out.some((o) => {
+				const g = Math.abs(o.a - a);
+				return (t.loop ? Math.min(g, L - g) : g) < d;
+			})) return;
+			out.push({
+				a,
+				type
+			});
+		};
+		const tourne = (a) => {
+			const [, , x0, y0] = repere$1(t, a - FENETRE$1), [, , x1, y1] = repere$1(t, a + FENETRE$1);
+			return Math.abs(Math.atan2(x0 * y1 - y0 * x1, x0 * x1 + y0 * y1));
+		};
+		const sommets = ctrlAbscissas(wallClosed(commeMuret(e)) ? wallLoop(commeMuret(e)).ctrl : e.ctrl, 1, t.cum).filter((a) => a > 1e-6 && a < L - 1e-6);
+		if (e.straight) {
+			for (const a of sommets) if (tourne(a) > ANGLE) pose(a, "coin", D / 2);
+		}
+		const serre = [];
+		for (let a = 0; a < L; a += 1) {
+			const g = tourne(a);
+			if (g > 2 * ANGLE) serre.push([a, g]);
+		}
+		serre.sort((p, q) => q[1] - p[1] || p[0] - q[0]);
+		for (const [a] of serre) pose(a, "coin", D);
+		if (T > 0) {
+			const P = t.pts;
+			for (let k = 0; k + 1 < P.length; k++) for (const i of [0, 1]) {
+				const p = P[k][i], q = P[k + 1][i], l = t.cum[k + 1] - t.cum[k];
+				for (let m = Math.ceil(Math.min(p, q) / T); m * T <= Math.max(p, q) && p !== q; m++) {
+					if (m <= 0 || Math.abs(q - p) < .5 * l) continue;
+					pose(t.cum[k] + l * (m * T - p) / (q - p), "joint", D);
+				}
+			}
+		}
+		out.sort((p, q) => p.a - q.a);
+		return styleOf(e) ? poteauxDeCote(out, t, T) : out;
+	}
+	function poteauxDeCote(stops, t, T) {
+		const L = t.len, fixes = stops.filter((s) => s.type !== "joint").map((s) => s.a), out = [...stops];
+		if (t.loop) fixes.push((fixes[0] ?? 0) + L);
+		if (fixes.length < 2) fixes.unshift(0);
+		const loin = (a) => out.every((o) => {
+			const g = Math.abs(o.a - a) % L;
+			return (t.loop ? Math.min(g, L - g) : g) >= 9;
+		}) && repere$1(t, a).slice(0, 2).every((c) => !(T > 0) || Math.round(c / T) <= 0 || Math.abs(c - Math.round(c / T) * T) > 2.5);
+		for (let i = 0; i + 1 < fixes.length; i++) {
+			const l = fixes[i + 1] - fixes[i], n = Math.round(l / 80);
+			for (let k = 1; k < n; k++) for (let d = 0; d <= 16; d++) {
+				const g = d * 1.5, a = [g, -g].map((s) => fixes[i] + l * k / n + s).map((v) => t.loop ? v % L : v).find(loin);
+				if (a !== void 0) {
+					out.push({
+						a,
+						type: "coin"
+					});
+					break;
+				}
+			}
+		}
+		return out.sort((p, q) => p.a - q.a);
+	}
+	var estCloture = (e) => e.kind === "fence";
+	var cloturesOf = (els) => (els ?? []).filter(estCloture).filter((e) => e.ctrl.length >= 2);
+	var emprisesOf = (els) => [...wallsOf(els), ...cloturesOf(els).map(commeMuret)];
+	function clotureSilhouette(hf, e) {
+		if (e.ctrl.length < 2) return null;
+		const t = clotureTrack(e), pied = cloturePied(hf, e, t), h = clotureHautLe(e, t), R = clotureLarge(e) / 2, [x0, x1, y0, y1] = t.box;
+		return {
+			bbox: [
+				x0 - R,
+				y0 - R,
+				x1 + R,
+				y1 + R
+			],
+			top: (x, y) => {
+				const f = frameOf$2(t, x, y);
+				return f.d > R || f.over > 0 ? -Infinity : pied.haut(f.a, 1) + h(f.a);
+			}
+		};
 	}
 	// src/core/models/rognage.ts
 	var BOITE_CLES = [
@@ -4672,7 +4885,7 @@
 			}
 		};
 		for (const e0 of elements) {
-			const e = e0.kind === "walledTerrace" ? terraceWall(e0) : e0;
+			const e = e0.kind === "walledTerrace" ? terraceWall(e0) : e0.kind === "fence" ? commeMuret(e0) : e0;
 			if (e.kind === "wall") {
 				if (e.ctrl.length < 2) continue;
 				const w = wallSdf(e), P = w.t.pts, R = w.reach + band + step;
@@ -6285,6 +6498,7 @@
 			case "wall":
 			case "border":
 			case "walledTerrace": return PROP.couvertBas;
+			case "fence": return Math.max(...e.ctrl.map((_, i) => clotureHautAuPoint(e, i))) >= 25 ? PROP.couvertHaut : PROP.couvertBas;
 			case "stones":
 			case "stream": return PROP.difficile;
 			case "lava": return PROP.dangereux;
@@ -6327,8 +6541,8 @@
 						D
 					]
 				});
-			} else if (hf && v.mode === "relief" && (e.kind === "wall" || e.kind === "walledTerrace")) {
-				const w = wallSilhouette(hf, e.kind === "wall" ? e : terraceWall(e));
+			} else if (hf && v.mode === "relief" && (e.kind === "wall" || e.kind === "walledTerrace" || e.kind === "fence")) {
+				const w = e.kind === "fence" ? clotureSilhouette(hf, e) : wallSilhouette(hf, e.kind === "wall" ? e : terraceWall(e));
 				if (w) out.push({
 					id: e.id,
 					height: 0,
@@ -9480,7 +9694,7 @@
 			};
 		};
 	}
-	var COUDE$1 = Math.sin(2 * Math.PI / 180);
+	var COUDE$2 = Math.sin(2 * Math.PI / 180);
 	function jointsPose(t, onglet, portee = Infinity) {
 		const B = [];
 		for (let q = 0; q + 3 < t.length; q += 2) {
@@ -9496,7 +9710,7 @@
 		const n = B.length, lignes = [];
 		const ligne = (p, q, toujours) => {
 			const a = B[p], b = B[q], sin = a.ex * b.ey - a.ey * b.ex, cos = a.ex * b.ex + a.ey * b.ey;
-			if (!toujours && Math.abs(sin) < COUDE$1 && cos > 0) return;
+			if (!toujours && Math.abs(sin) < COUDE$2 && cos > 0) return;
 			const sx = a.ex + b.ex, sy = a.ey + b.ey, S = Math.hypot(sx, sy);
 			if (S > 1e-6) lignes.push({
 				x: b.ax,
@@ -10257,7 +10471,7 @@
 	var SMOOTH = 50;
 	var SAMPLE$1 = 2;
 	var half5 = (v) => Math.round(v * 2) / 2;
-	var fr$7 = (v) => decimal(String(Math.round(v * 10) / 10));
+	var fr$8 = (v) => decimal(String(Math.round(v * 10) / 10));
 	var marginFor = (gauge) => Math.max(1, half5(gauge * MARGIN_RATIO));
 	var sectionFor = (gauge) => ({
 		gauge,
@@ -10345,11 +10559,11 @@
 	}
 	function railHelp(e0) {
 		const e = clampRail(e0), c = railCurves(e);
-		const out = [`Banquette de ballast de ${fr$7(topWidth(e))} mm de large (écartement ${fr$7(e.gauge)} + 2 marges de ${fr$7(e.margin)}), pente en long ≤ ${fr$7(e.grade * 100)} %, sans rails ni traverses.`];
+		const out = [`Banquette de ballast de ${fr$8(topWidth(e))} mm de large (écartement ${fr$8(e.gauge)} + 2 marges de ${fr$8(e.margin)}), pente en long ≤ ${fr$8(e.grade * 100)} %, sans rails ni traverses.`];
 		if (!c.count) out.push("Tracé droit, sans courbe.");
-		else if (!c.reduced.length) out.push(`Rayon mesuré de ${fr$7(c.min)} mm sur ${c.count} ${c.count > 1 ? "courbes" : "courbe"}.`);
-		else out.push(c.reduced.length > 1 ? `Rayon réduit aux sommets n° ${c.reduced.join(", ")} (${fr$7(c.min)} mm au plus serré), trop proches de leurs voisins pour ${fr$7(c.wanted)} mm.` : `Rayon réduit à ${fr$7(c.min)} mm au sommet n° ${c.reduced[0]}, trop proche de ses voisins pour ${fr$7(c.wanted)} mm.`);
-		if (c.count && c.min < 6.5 * e.gauge) out.push(`Courbe serrée, sous ${fr$7(RADIUS_TIGHT)} fois l'écartement.`);
+		else if (!c.reduced.length) out.push(`Rayon mesuré de ${fr$8(c.min)} mm sur ${c.count} ${c.count > 1 ? "courbes" : "courbe"}.`);
+		else out.push(c.reduced.length > 1 ? `Rayon réduit aux sommets n° ${c.reduced.join(", ")} (${fr$8(c.min)} mm au plus serré), trop proches de leurs voisins pour ${fr$8(c.wanted)} mm.` : `Rayon réduit à ${fr$8(c.min)} mm au sommet n° ${c.reduced[0]}, trop proche de ses voisins pour ${fr$8(c.wanted)} mm.`);
+		if (c.count && c.min < 6.5 * e.gauge) out.push(`Courbe serrée, sous ${fr$8(RADIUS_TIGHT)} fois l'écartement.`);
 		out.push(LINE_HELP);
 		return out.join(" ");
 	}
@@ -10381,7 +10595,7 @@
 				unit: "mm",
 				bounds: RAIL_BOUNDS.gauge,
 				presets: GAUGES.map((g) => ({
-					label: `${g.id} ${fr$7(g.gauge)} mm`,
+					label: `${g.id} ${fr$8(g.gauge)} mm`,
 					on: (e) => e.gauge === g.gauge,
 					apply: (e) => ({
 						...e,
@@ -12788,7 +13002,7 @@
 	}
 	function retraitsDe(t, step) {
 		const out = [], els = t.landscape?.elements ?? [];
-		for (const e0 of wallsOf(els)) {
+		for (const e0 of emprisesOf(els)) {
 			if (e0.ctrl.length < 2) continue;
 			const { w, R, boite } = piedMur(e0);
 			out.push({
@@ -12850,7 +13064,7 @@
 				}
 			}
 		};
-		for (const e0 of wallsOf(L.elements)) {
+		for (const e0 of emprisesOf(L.elements)) {
 			if (e0.ctrl.length < 2) continue;
 			const { w, R, boite: [x0, y0, x1, y1] } = piedMur(e0);
 			vide(x0, y0, x1, y1, (x, y) => {
@@ -17140,8 +17354,8 @@
 	}
 	var NB = String.raw`\d+(?:[  ]\d{3})*(?:,\d{3})*(?:[.,]\d+)?`;
 	var SIGNE = String.raw`[-−+±]?`;
-	var LIEN$1 = String.raw`(?:\s*[×x–;-]\s*|\s+(?:à|to|et|and|ou|or)\s+)`;
-	var RE_MESURE = new RegExp(String.raw`(${SIGNE}${NB}(?:${LIEN$1}${SIGNE}${NB})*)(\s?)(mm|cm|dm|m)([²³]?)(?![\p{L}\d/²³])`, "gu");
+	var LIEN$2 = String.raw`(?:\s*[×x–;-]\s*|\s+(?:à|to|et|and|ou|or)\s+)`;
+	var RE_MESURE = new RegExp(String.raw`(${SIGNE}${NB}(?:${LIEN$2}${SIGNE}${NB})*)(\s?)(mm|cm|dm|m)([²³]?)(?![\p{L}\d/²³])`, "gu");
 	var RE_NOMBRE = new RegExp(String.raw`(?:(?<=^|[\s×x(])(${SIGNE}))?(${NB})`, "g");
 	var RE_TAUX = new RegExp(String.raw`(${SIGNE}${NB})(\s?)(g|kg|€|\$)\/(dm²|m²)`, "g");
 	var FACTEURS = {
@@ -17508,7 +17722,7 @@
 		return Math.min(c.W / 2 - Math.abs(u * c.ci + v * c.si), c.H / 2 - Math.abs(-u * c.si + v * c.ci), c.H * .6 + 8 - Math.abs(w));
 	}
 	var HAUT_FACE = 4;
-	var TERRE$1 = /* @__PURE__ */ new Set([
+	var TERRE$2 = /* @__PURE__ */ new Set([
 		SURFACE.herbe,
 		SURFACE.chemin,
 		SURFACE.zone,
@@ -17530,7 +17744,7 @@
 			if (K[q]) return K[q] === 1;
 			let ok = false;
 			if (k === SURFACE.roche) ok = Math.hypot((data[q + 1] - data[q - 1]) / (2 * s), (data[q + nx] - data[q - nx]) / (2 * s)) >= tan;
-			else if ((TERRE$1.has(k) || k === SURFACE.caillou) && Math.hypot(pente(q, 1), pente(q, nx)) >= (k === SURFACE.caillou ? tanMin : tan)) {
+			else if ((TERRE$2.has(k) || k === SURFACE.caillou) && Math.hypot(pente(q, 1), pente(q, nx)) >= (k === SURFACE.caillou ? tanMin : tan)) {
 				let bas = data[q], haut = data[q];
 				for (let v = Math.max(0, j - R); v <= Math.min(ny - 1, j + R); v++) for (let u = Math.max(0, i - R); u <= Math.min(nx - 1, i + R); u++) {
 					const p = v * nx + u;
@@ -17615,7 +17829,7 @@
 		const paroi = (i, j) => {
 			const q = hf.idx(i, j), k = surface[q];
 			if (k === SURFACE.roche) return true;
-			const terre = TERRE$1.has(k);
+			const terre = TERRE$2.has(k);
 			if (!terre && k !== SURFACE.caillou) return false;
 			if (K[q]) return K[q] === 1;
 			const a = ci(i - 1), b = ci(i + 1), e = cj(j - 1), f = cj(j + 1);
@@ -17645,7 +17859,7 @@
 					if (paroi(u, v)) {
 						r++;
 						n++;
-					} else if (mouille || !TERRE$1.has(k)) n++;
+					} else if (mouille || !TERRE$2.has(k)) n++;
 				}
 				w *= !n ? 0 : mouille ? doux(r / n / .5) : doux((r / n - .4) / .6);
 			}
@@ -19719,9 +19933,9 @@
 	var SOUDE = 1e-4;
 	var PAS_RELIEF = .45;
 	var TOL_RELIEF = .025;
-	var CACHE$2 = /* @__PURE__ */ new WeakMap();
+	var CACHE$3 = /* @__PURE__ */ new WeakMap();
 	async function wallMesh(e, hf, zone) {
-		const amp = reliefMm(e), hit = CACHE$2.get(e), cle = amp > 0 && zone ? zone.join() : "";
+		const amp = reliefMm(e), hit = CACHE$3.get(e), cle = amp > 0 && zone ? zone.join() : "";
 		if (hit && hit.hf === hf && hit.cle === cle) return hit.mesh;
 		const { Manifold, Mesh } = await manifoldModule();
 		const parts = wallParts(e, hf), all = [];
@@ -19765,12 +19979,644 @@
 			indices: Uint32Array.from(g.triVerts)
 		};
 		u.delete();
-		CACHE$2.set(e, {
+		CACHE$3.set(e, {
 			hf,
 			cle,
 			mesh
 		});
 		return mesh;
+	}
+	// src/core/cloture.ts
+	var ENTERRE = 1.5;
+	function fut(R) {
+		const n = R[0].length, m = R.length, positions = new Float32Array((n * m + 2) * 3), indices = new Uint32Array(m * n * 6);
+		R.forEach((r, i) => r.forEach((p, j) => positions.set(p, 3 * (i * n + j))));
+		const milieu = (r) => {
+			const c = [
+				0,
+				0,
+				0
+			];
+			for (const p of r) for (let k = 0; k < 3; k++) c[k] += p[k] / n;
+			return c;
+		};
+		positions.set(milieu(R[0]), 3 * n * m);
+		positions.set(milieu(R[m - 1]), 3 * (n * m + 1));
+		let q = 0;
+		for (let i = 0; i + 1 < m; i++) for (let j = 0; j < n; j++) {
+			const a = i * n + j, b = i * n + (j + 1) % n, c = a + n, d = b + n;
+			indices.set([
+				a,
+				b,
+				d,
+				a,
+				d,
+				c
+			], q);
+			q += 6;
+		}
+		for (let j = 0; j < n; j++) {
+			const k = (j + 1) % n;
+			indices.set([
+				n * m,
+				k,
+				j,
+				n * m + 1,
+				(m - 1) * n + j,
+				(m - 1) * n + k
+			], q);
+			q += 6;
+		}
+		return {
+			positions,
+			indices
+		};
+	}
+	function onde(r, pas) {
+		const v = Array.from({ length: 64 }, () => 2 * r() - 1), p = r() * 64;
+		return (a) => {
+			const u = a / pas + p, i = Math.floor(u), f = u - i, s = f * f * (3 - 2 * f), k = (j) => v[(j % 64 + 64) % 64];
+			return k(i) + (k(i + 1) - k(i)) * s;
+		};
+	}
+	function tronc(T, rnd) {
+		const H = T.haut - T.bas, N = T.cotes, f2 = rnd() * 7, f3 = rnd() * 7, e2 = .05 * rnd(), e3 = .035 * rnd(), ventre = onde(rnd, 9), torse = (rnd() - .5) * .012;
+		const angles = Array.from({ length: N }, (_, j) => ({
+			th: 2 * Math.PI * j / N,
+			fente: -1
+		}));
+		const fentes = Array.from({ length: T.fentes }, () => ({
+			th: rnd() * 2 * Math.PI,
+			long: H * (.25 + .35 * rnd()),
+			bas: rnd() < .3,
+			prof: .55 + .25 * rnd()
+		}));
+		fentes.forEach((f, i) => {
+			const w = .34 / T.r;
+			for (let j = angles.length - 1; j >= 0; j--) if (Math.abs((angles[j].th - f.th + 9.42478) % 6.28319 - 3.14159) < w * 1.5) angles.splice(j, 1);
+			for (const s of [
+				-1,
+				0,
+				1
+			]) angles.push({
+				th: (f.th + s * w + 6.28319) % 6.28319,
+				fente: s === 0 ? i : -1
+			});
+		});
+		angles.sort((a, b) => a.th - b.th);
+		const veines = angles.map((_, j) => {
+			const o = onde(rnd, 11), k = j % 2 ? .45 + .75 * rnd() : .12 * rnd();
+			return (z) => T.veine * k * (.6 + .5 * o(z));
+		});
+		const base = (th, z) => T.r * (1 + e2 * Math.cos(2 * th - f2) + e3 * Math.cos(3 * th - f3) + .035 * ventre(z));
+		const np = 4 + Math.floor(rnd() * 2.4), p0 = rnd() * 7, plat = BOIS_MIN / 2 + .05, bx = (rnd() - .5) * .3 * T.r, by = (rnd() - .5) * .3 * T.r, serre = plat * .95;
+		const pans = Array.from({ length: np }, (_, i) => ({
+			th: p0 + (i + (rnd() - .5) * .5) * 2 * Math.PI / np,
+			l: T.pointe * (.72 + .5 * rnd())
+		}));
+		const taille = (th, z) => {
+			let m = Infinity;
+			if (T.pointe > 0) for (const p of pans) {
+				const c = Math.cos(th - p.th);
+				if (c < .05) continue;
+				const bout = plat + bx * Math.cos(p.th) + by * Math.sin(p.th), u = Math.min(1, Math.max(0, H - z) / p.l), d = serre + (bout - plat) * Math.min(1, u * 1.5) + (T.r * 1.02 - serre) * (Math.max(0, H - z) / p.l);
+				m = Math.min(m, d / c);
+			}
+			return m;
+		};
+		const rayon = (th, z) => Math.min(base(th, z), taille(th, z));
+		const arc = (z) => T.cx || T.cy ? Math.sin(Math.PI * .88 * Math.min(1, Math.max(0, z / H)) ** (T.ou ?? 1)) : 0;
+		const axe = (z) => {
+			const c = arc(z);
+			return [T.x + T.dx * z + (T.cx ?? 0) * c, T.y + T.dy * z + (T.cy ?? 0) * c];
+		};
+		const nc = Math.max(2, Math.round((H - T.pointe) / 3.2)), nt = T.pointe > 0 ? 4 : 0;
+		const epaule = angles.map(({ th }) => {
+			if (!nt) return H;
+			let a = Math.max(.5, H - 1.6 * T.pointe), b = H;
+			for (let i = 0; i < 18; i++) {
+				const m = (a + b) / 2;
+				if (taille(th, m) > base(th, m)) a = m;
+				else b = m;
+			}
+			return (a + b) / 2;
+		});
+		const zs = Array.from({ length: nc + nt + 1 }, (_, i) => i);
+		const zA = (i, j) => i <= nc ? epaule[j] * i / nc : epaule[j] + (H - epaule[j]) * (i - nc) / nt;
+		const bz = T.pointe > 0 ? 0 : .18, bth = rnd() * 7;
+		return {
+			mesh: fut(zs.map((iz) => angles.map(({ th, fente }, j) => {
+				const z = zA(iz, j);
+				let r = base(th, z);
+				if (fente >= 0) {
+					const f = fentes[fente], u = f.bas ? z : H - z;
+					r -= f.prof * Math.min(1, Math.max(0, (f.long - u) / 3));
+				} else r -= veines[j](z) * (iz === nc && nt ? .5 : 1);
+				if (iz > nc) r = Math.min(r, taille(th, z) - (fente >= 0 && iz < nc + nt ? fentes[fente].prof * (fentes[fente].bas ? 0 : .7) : 0));
+				const t2 = th + torse * z, haut = iz === zs.length - 1;
+				if (haut && T.pointe === 0) r -= .25;
+				const [ax, ay] = axe(z);
+				return [
+					ax + r * Math.cos(t2),
+					ay + r * Math.sin(t2),
+					T.bas + z + (haut ? bz * r * Math.cos(th - bth) : 0)
+				];
+			}))),
+			rayon,
+			axe
+		};
+	}
+	function clotureBois(e, hf, T = 0) {
+		if (e.ctrl.length < 2) return [];
+		const t = clotureTrackPose(e, T);
+		if (!(t.len > 1)) return [];
+		const pied = cloturePied(hf, e, t);
+		return styleOf(e) ? tressee(e, t, pied, T) : palissade(e, t, pied, hf, T);
+	}
+	var JOINT$5 = .21;
+	var sol$1 = (hf, x, y) => hf.data[Math.min(hf.ny - 1, Math.max(0, Math.round(y / hf.step))) * hf.nx + Math.min(hf.nx - 1, Math.max(0, Math.round(x / hf.step)))];
+	var SERRE = .93;
+	var presJoint = (c, r, T) => {
+		const m = Math.round(c / T) * T;
+		return T > 0 && m > 0 && Math.abs(c - m) < 1.16 * r ? {
+			m,
+			s: c < m ? -1 : 1
+		} : null;
+	};
+	var range = (p, t, T) => {
+		const c0 = p.xy ?? repere$1(t, p.a), pres = [c0[0], c0[1]].map((c) => presJoint(c, p.r, T)), [x, y] = pres.map((q, i) => q ? q.m + q.s * 1.1 * p.r : c0[i]);
+		return [
+			x,
+			y,
+			!!(pres[0] || pres[1])
+		];
+	};
+	function combler(places, t, T) {
+		if (!(T > 0)) return places;
+		const out = [];
+		places.forEach((p, i) => {
+			out.push(p);
+			const q = places[i + 1] ?? (t.loop ? places[0] : void 0);
+			if (!q || q === p) return;
+			const A = range(p, t, T), B = range(q, t, T);
+			if (!(A[2] || B[2]) || Math.hypot(A[0] - B[0], A[1] - B[1]) - p.r - q.r < 1) return;
+			const a = (p.a + q.a + (places[i + 1] ? 0 : t.len)) / 2, [x, y] = repere$1(t, a), loin = (c) => Math.hypot(c[0] - x, c[1] - y), c1 = [A[0], B[1]], c2 = [B[0], A[1]];
+			out.push({
+				a,
+				r: Math.min(p.r, q.r),
+				xy: loin(c1) <= loin(c2) ? c1 : c2
+			});
+		});
+		return out;
+	}
+	function palissade(e, t, pied, hf, T) {
+		const rnd = mulberry32(subSeed(e.seed, "pieux")), D = trunkOf(e), va = 2 * boisVariation(e), hAt = clotureHautLe(e, t), out = [];
+		const stops = arrets(e, t, T), tires = () => D / 2 * (1 + .13 * va * (2 * rnd() - 1));
+		if (!stops.length) stops.push({
+			a: 0,
+			type: "joint"
+		});
+		const places = [], n = t.loop ? stops.length : stops.length - 1;
+		for (let s = 0; s < n; s++) {
+			const p = stops[s], q = stops[(s + 1) % stops.length], a0 = p.a, L = q.a + (s + 1 >= stops.length ? t.len : 0) - a0;
+			const deb = p.type === "joint", fin = q.type === "joint", bout0 = p.type === "bout" ? D / 2 : 0, bout1 = q.type === "bout" ? D / 2 : 0;
+			const l = L - bout0 - bout1, rs = [];
+			const occupe = () => {
+				let d = 0;
+				for (let i = 0; i < rs.length; i++) d += rs[i] * SERRE * 2;
+				if (!deb) d -= rs[0] * SERRE;
+				if (!fin) d -= rs[rs.length - 1] * SERRE;
+				return d;
+			};
+			rs.push(tires());
+			while (rs.length < 4e3) {
+				const avant = occupe();
+				rs.push(tires());
+				if (occupe() > l && occupe() - l > l - avant) {
+					rs.pop();
+					break;
+				}
+			}
+			if (rs.length < 2 && !(deb && fin)) rs.push(tires());
+			const k = l / Math.max(.1, occupe());
+			let a = a0 + bout0;
+			rs.forEach((r, i) => {
+				if (i || deb) a += r * SERRE * k;
+				if (!(i === rs.length - 1 && !fin && q.type === "coin") || t.loop && stops.length === 1 && i !== rs.length - 1) places.push({
+					a,
+					r: r * Math.min(1.2, Math.max(.94, k))
+				});
+				a += r * SERRE * k;
+			});
+		}
+		const poses = combler(places, t, T), rc = mulberry32(subSeed(e.seed, "courbes"));
+		const ventre = .8 + .5 * rc();
+		const tors = poses.map(({ a }) => {
+			const oui = rc() < .42, s = () => (rc() < .5 ? -1 : 1) * (.6 + .4 * rc()), l = s(), n = .7 * s(), fl = oui ? Math.min(1.7, .036 * hAt(a)) * Math.min(1.3, va) : 0;
+			return {
+				l: l * fl,
+				n: n * fl,
+				libre: true
+			};
+		});
+		poses.forEach((p, i) => {
+			const [x, y, pres] = range(p, t, T);
+			if (pres || [x, y].some((c) => {
+				const m = Math.round(c / T) * T;
+				return T > 0 && m > 0 && Math.abs(c - m) <= p.r + 2.4;
+			})) tors[i] = {
+				l: 0,
+				n: 0,
+				libre: false
+			};
+		});
+		for (let tour = 0; tour < 60; tour++) for (let i = 0; i < (t.loop ? tors.length : tors.length - 1); i++) {
+			const A = tors[i], B = tors[(i + 1) % tors.length], trop = B.l - A.l - .4;
+			if (trop <= 0 || A === B) continue;
+			if (!A.libre) B.l -= trop;
+			else if (!B.libre) A.l += trop;
+			else {
+				A.l += trop / 2;
+				B.l -= trop / 2;
+			}
+		}
+		const troncs = poses.map((p0, i) => {
+			const { a, r } = p0, [xt, yt, tx, ty] = repere$1(t, a), [x0, y0] = p0.xy ?? [xt, yt], H = hAt(a), hi = pied.haut(a, r);
+			const pres = [presJoint(x0, r, T), presJoint(y0, r, T)], [x, y] = range(p0, t, T);
+			const lo = !pres[0] && !pres[1] ? pied.bas(a, r) : Math.min(pied.bas(a, r), ...Array.from({ length: 8 }, (_, k) => sol$1(hf, x + r * Math.cos(k * .7854), y + r * Math.sin(k * .7854))));
+			const { l: cl, n: cn, libre: aise } = tors[i], pen = aise ? .018 * va : 0, u = (2 * rnd() - 1) * pen, v = (2 * rnd() - 1) * pen, bas = lo - ENTERRE;
+			const haut = Math.max(hi + H * (1 + .055 * va * (2 * rnd() - 1)), lo + 2 * r + 2);
+			const pointe = Math.min(.45 * (haut - lo), 2 * r * (.85 + .5 * rnd()));
+			const z = haut - bas, dx = u * tx - v * ty, dy = u * ty + v * tx;
+			const b = tronc({
+				x: x - dx * z / 3,
+				y: y - dy * z / 3,
+				bas,
+				haut,
+				r,
+				dx,
+				dy,
+				cx: cl * tx - cn * ty,
+				cy: cl * ty + cn * tx,
+				ou: ventre,
+				pointe,
+				cotes: 32,
+				veine: .14 + .3 * Math.min(1.4, va),
+				fentes: (rnd() < .75 ? 1 : 0) + (rnd() < .35 ? 1 : 0)
+			}, rnd), P = b.mesh.positions, d = [0, 0];
+			pres.forEach((p, i) => {
+				if (!p) return;
+				let bord = -Infinity;
+				for (let k = i; k < P.length; k += 3) bord = Math.max(bord, -p.s * (P[k] - p.m));
+				d[i] = p.s * (bord + JOINT$5);
+				for (let k = i; k < P.length; k += 3) P[k] += d[i];
+			});
+			out.push({
+				nature: "pieu",
+				mesh: b.mesh,
+				a
+			});
+			return {
+				a,
+				r,
+				bas,
+				lo,
+				H: haut - lo,
+				tx,
+				ty,
+				...b,
+				axe: (z) => {
+					const q = b.axe(z);
+					return [q[0] + d[0], q[1] + d[1]];
+				}
+			};
+		});
+		if (e.tie !== false && troncs.length > 1) lien(troncs, !!t.loop, mulberry32(subSeed(e.seed, "lien")), out);
+		return out;
+	}
+	var LIEN$1 = .78;
+	function lien(P, boucle, rnd, out) {
+		const z0 = P.map((p) => p.lo + p.H * .34), pend = onde(rnd, 17);
+		const z1 = z0.map((_, i) => {
+			let s = 0, w = 0;
+			for (let d = -2; d <= 2; d++) {
+				const j = boucle ? (i + d + P.length) % P.length : i + d;
+				if (z0[j] !== void 0) {
+					s += z0[j];
+					w++;
+				}
+			}
+			return s / w + .7 * pend(P[i].a);
+		});
+		const surface = (i, th) => {
+			const p = P[i], z = z1[i], [x, y] = p.axe(z - p.bas), dir = Math.atan2(p.ty, p.tx) + th, r = p.rayon(dir, z - p.bas) - .12;
+			return [
+				x + r * Math.cos(dir),
+				y + r * Math.sin(dir),
+				z
+			];
+		};
+		for (const s of [1, -1]) {
+			const n = P.length;
+			for (let i = 0; i < (boucle ? n : n - 1); i++) {
+				const j = (i + 1) % n, o = Math.PI / 2;
+				const A = [
+					o + .12,
+					o,
+					o - .5,
+					o - .85
+				].map((th) => surface(i, s * th)), B = [
+					o + .85,
+					o + .5,
+					o,
+					o - .12
+				].map((th) => surface(j, s * th));
+				const l = Math.hypot(B[0][0] - A[3][0], B[0][1] - A[3][1]), ex = P[i].tx + P[j].tx, ey = P[i].ty + P[j].ty;
+				const croise = (B[0][0] - A[3][0]) * ex + (B[0][1] - A[3][1]) * ey <= .05 || l < .1;
+				out.push({
+					nature: "lien",
+					a: P[i].a,
+					mesh: cordon(croise ? [
+						A[0],
+						A[1],
+						B[2],
+						B[3]
+					] : [...A, ...B], LIEN$1 * (.94 + .12 * rnd()))
+				});
+			}
+		}
+		if (!boucle) for (const [i, sens] of [[0, 1], [P.length - 1, -1]]) {
+			const pts = [];
+			for (let k = 0; k <= 8; k++) pts.push(surface(i, sens * (Math.PI / 2 - .12 + (Math.PI + .24) * k / 8)));
+			out.push({
+				nature: "lien",
+				a: P[i].a,
+				mesh: cordon(pts, LIEN$1)
+			});
+		}
+	}
+	function cordon(P, r, n = 8) {
+		return fut(P.map((p, i) => {
+			const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / l, ny = (b[0] - a[0]) / l;
+			return Array.from({ length: n }, (_, j) => {
+				const th = 2 * Math.PI * j / n, c = r * Math.cos(th);
+				return [
+					p[0] + nx * c,
+					p[1] + ny * c,
+					p[2] + r * Math.sin(th)
+				];
+			});
+		}));
+	}
+	var PAS_RANG = 1.33;
+	var TASSE = .71;
+	var ARCHE = .4;
+	var RB = [.66, 1.17];
+	var RAIDE$1 = .8;
+	var TIRS = 6;
+	function tressee(e, t, pied, T) {
+		const rnd = mulberry32(subSeed(e.seed, "piquets")), va = 2 * boisVariation(e), hAt = clotureHautLe(e, t), out = [];
+		const stops = arrets(e, t, T), libre = !stops.some((s) => s.type !== "joint");
+		if (!stops.length) stops.push({
+			a: 0,
+			type: "joint"
+		});
+		const Q = [], n = t.loop ? stops.length : stops.length - 1, rp = POTEAU / 2;
+		const poteau = (s) => s.type === "bout" ? s.a === 0 ? rp : t.len - rp : s.a;
+		for (let s = 0; s < n; s++) {
+			const p = stops[s], q = stops[(s + 1) % stops.length], tour = s + 1 >= stops.length ? t.len : 0, c0 = p.type === "joint" ? .5 : 1, c1 = q.type === "joint" ? .5 : 1;
+			const a0 = poteau(p), a1 = poteau(q) + tour, L = a1 - a0;
+			if (p.type !== "joint") Q.push({
+				a: a0,
+				poteau: true
+			});
+			let k = Math.max(c0 + c1 > 1.5 ? 0 : 1, Math.round(L / 6 - c0 - c1) + 1);
+			if (libre && s === n - 1 && (Q.length + k) % 2) k += k > 1 && L / (c0 + c1 + k) < 5 ? -1 : 1;
+			const pas = L / (c0 + c1 + k - 1);
+			for (let i = 0; i < k; i++) Q.push({
+				a: a0 + pas * (c0 + i),
+				poteau: false
+			});
+			if (s === n - 1 && !t.loop) Q.push({
+				a: a1,
+				poteau: true
+			});
+		}
+		if (Q.length < 2) return out;
+		if (T > 0) Q.forEach((q, i) => {
+			const r = (q.poteau ? rp : PIQUET / 2) + .35, [x, y, tx, ty] = repere$1(t, q.a), avant = i ? Q[i - 1].a : t.loop ? Q[Q.length - 1].a - t.len : -Infinity, apres = i + 1 < Q.length ? Q[i + 1].a : t.loop ? Q[0].a + t.len : Infinity;
+			for (const [c, u] of [[x, tx], [y, ty]]) {
+				const m = Math.round(c / T) * T, d = c - m;
+				if (!(m > 0) || Math.abs(d) >= r || Math.abs(u) < .5) continue;
+				const g = ((d < 0 ? -r : r) - d) / u, a = q.a + g, b = q.a + ((d < 0 ? r : -r) - d) / u, bon = (v) => v - avant > 2.6 && apres - v > 2.6 && (t.loop || v >= 0 && v <= t.len);
+				if (bon(a)) q.a = a;
+				else if (bon(b)) q.a = b;
+				break;
+			}
+		});
+		const L = t.len, m = Q.length, N = t.loop ? m : m - 1, aQ = (i) => Q[(i % m + m) % m].a + L * Math.floor(i / m);
+		const pasS = 1, nS = Math.ceil(L / pasS) + 1, sous = new Float64Array(nS), sur = new Float64Array(nS);
+		for (let i = 0; i < nS; i++) {
+			const a = Math.min(L, i * pasS);
+			sous[i] = pied.bas(a, 1);
+			sur[i] = pied.haut(a, 1) + hAt(a);
+		}
+		for (let tour = 0; tour < (t.loop ? 2 : 1); tour++) {
+			if (tour) {
+				sous[0] = Math.min(sous[0], sous[nS - 1]);
+				sous[nS - 1] = sous[0];
+				sur[0] = Math.max(sur[0], sur[nS - 1]);
+				sur[nS - 1] = sur[0];
+			}
+			for (let i = 1; i < nS; i++) {
+				sous[i] = Math.min(sous[i], sous[i - 1] + RAIDE$1 * pasS);
+				sur[i] = Math.max(sur[i], sur[i - 1] - RAIDE$1 * pasS);
+			}
+			for (let i = nS - 2; i >= 0; i--) {
+				sous[i] = Math.min(sous[i], sous[i + 1] + RAIDE$1 * pasS);
+				sur[i] = Math.max(sur[i], sur[i + 1] - RAIDE$1 * pasS);
+			}
+		}
+		const lire = (v, a0) => {
+			const a = (t.loop ? (a0 % L + L) % L : Math.min(L, Math.max(0, a0))) / pasS, i = Math.min(nS - 2, Math.floor(a)), f = Math.min(1, a - i);
+			return v[i] + (v[i + 1] - v[i]) * f;
+		};
+		const maxi = Q.map(() => 0);
+		const rr = mulberry32(subSeed(e.seed, "branches")), houle = onde(rr, 23), vb = Math.min(1.3, va), W = (a) => t.loop ? Math.min(1, Math.min(a, L - a) / 8) : 1;
+		const gros = (i) => Q[(i % m + m) % m].poteau, iS = Array.from({ length: nS }, (_, i) => Math.min(L, i * pasS));
+		const memeDalle = (a, b) => {
+			const p = repere$1(t, a), q = repere$1(t, b);
+			return !(T > 0) || Math.floor(p[0] / T) === Math.floor(q[0] / T) && Math.floor(p[1] / T) === Math.floor(q[1] / T);
+		};
+		const arche = (a) => {
+			let i = -1;
+			while (i + 1 <= N && aQ(i + 1) <= a) i++;
+			if (t.loop ? false : i < 0 || i >= N) return 0;
+			const p = aQ(i), q = aQ(i + 1);
+			return ARCHE * Math.sin(Math.PI * (a - p) / (q - p)) ** 2;
+		};
+		let zP = null, rP = null;
+		for (let k = 0; k < 400; k++) {
+			const fins = [], calibre = [], oz = onde(rr, 5.3), or = onde(rr, 6.7);
+			for (let i = 0; i < N;) {
+				const but = i + 3 + Math.floor(rr() * 9);
+				let j = i + 1;
+				while (j < N && j < but && !gros(j)) j++;
+				if (N - j < 2 && !gros(j)) while (j < N && !gros(j)) j++;
+				const u = rr();
+				for (; i < j; i++) {
+					fins.push(j);
+					calibre.push(.935 + .235 * vb * (2 * u - 1));
+				}
+			}
+			const ici = (a) => {
+				let i = 0;
+				while (i + 1 < N && aQ(i + 1) <= a) i++;
+				return i;
+			};
+			const brut = (i, a) => Math.min(RB[1], Math.max(RB[0], calibre[i] * (1 + .06 * va * or(a))));
+			const vif = iS.map((a) => brut(ici(a), a)), doux = Float64Array.from(iS, (_, i) => {
+				let v = 0, c = 0;
+				for (let d = -3; d <= 3; d++) {
+					const x = t.loop ? (i + d + nS - 1) % (nS - 1) : i + d;
+					if (vif[x] !== void 0) {
+						v += vif[x];
+						c++;
+					}
+				}
+				return v / c;
+			});
+			const z0 = zP, r0 = rP, axe = Float64Array.from(iS, (a, i) => {
+				const o = W(a) * vb;
+				if (!z0 || !r0) return sous[i] + .55 + .1 * o * oz(a);
+				return z0[i] + (r0[i] + doux[i]) * Math.min(.86, Math.max(.6, TASSE + .11 * o * oz(a))) + o * houle(a) * (k <= 4 ? .14 : 0);
+			});
+			zP = axe;
+			rP = doux;
+			if (axe.every((z, i) => z > sur[i] + 1.5)) break;
+			const zAt = (a) => lire(axe, a) + arche(a);
+			const passe = (i) => {
+				const a = aQ(i), b = aQ(i + 1), c = (a + b) / 2, z = zAt(c), r = calibre[i];
+				return z + r <= lire(sur, c) + .55 * PAS_RANG + .25 * va * houle(c + 400) && z + 2 * r > Math.min(pied.bas(a, 0), pied.bas(c, 0), pied.bas(b, 0));
+			};
+			for (let i = 0; i < N;) {
+				if (!passe(i)) {
+					i++;
+					continue;
+				}
+				let j = i + 1;
+				while (j < fins[i] && passe(j)) j++;
+				const bout = (q, s) => {
+					const long = 2.6 + 1.6 * rr(), oui = rr() < .4 * vb, a = aQ(q);
+					return oui && k > 1 && !gros(q) && (t.loop || a > 9 && a < L - 9) && memeDalle(a, a + s * (long + 1)) && passe(((s > 0 ? q : q - 1) + N) % N) ? long : 0;
+				};
+				const i0 = i;
+				branche(t, i, j, k, zAt, (a) => brut(i0, a), aQ, gros, va, bout(i, -1), bout(j, 1), rr, out);
+				for (let q = i; q <= j; q++) {
+					const x = q % m;
+					maxi[x] = Math.max(maxi[x], zAt(aQ(q)) + calibre[i]);
+				}
+				i = j;
+			}
+		}
+		const poses = Q.map((q, i) => ({
+			...q,
+			i
+		}));
+		if (T > 0) for (let mx = Math.max(1, Math.floor(t.box[0] / T)); mx * T < t.box[1] + 3; mx++) for (let my = Math.max(1, Math.floor(t.box[2] / T)); my * T < t.box[3] + 3; my++) for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+			const xy = [mx * T + sx * (PIQUET / 2 + .35), my * T + sy * (PIQUET / 2 + .35)];
+			let a = 0, d = Infinity;
+			for (let v = 0; v <= L; v += .5) {
+				const p = repere$1(t, v), g = Math.hypot(p[0] - xy[0], p[1] - xy[1]);
+				if (g < d) {
+					d = g;
+					a = v;
+				}
+			}
+			if (d > 2.4 || Q.some((q) => {
+				const p = repere$1(t, q.a);
+				return Math.abs(q.a - a) < 14 && (p[0] - mx * T) * sx > .5 && (p[1] - my * T) * sy > .5;
+			})) continue;
+			let i = 0;
+			Q.forEach((q, j) => {
+				if (Math.abs(q.a - a) < Math.abs(Q[i].a - a)) i = j;
+			});
+			poses.push({
+				a,
+				poteau: false,
+				xy,
+				i
+			});
+		}
+		poses.forEach(({ a, poteau: gros, xy, i }) => {
+			const [xt, yt, tx, ty] = repere$1(t, a), [x, y] = xy ?? [xt, yt], r = gros ? rp * (.96 + .08 * rnd()) : PIQUET / 2 * (.96 + .1 * va * rnd());
+			const bas = pied.bas(a, 1.5) - ENTERRE, haut = Math.max(maxi[i], pied.haut(a, 1) + 2) + (gros ? 3.6 + 1.2 * rnd() : 2 + 2 * rnd());
+			const pen = xy ? 0 : gros ? .01 : .02 * va, u = (2 * rnd() - 1) * pen, v = (2 * rnd() - 1) * pen * .6, dx = u * tx - v * ty, dy = u * ty + v * tx, z = (haut - bas) / 2;
+			const b = tronc({
+				x: x - dx * z,
+				y: y - dy * z,
+				bas,
+				haut,
+				r,
+				dx,
+				dy,
+				pointe: 0,
+				cotes: gros ? 16 : 10,
+				veine: gros ? .2 : .04,
+				fentes: gros ? 1 : 0
+			}, rnd);
+			out.push({
+				nature: gros ? "poteau" : "piquet",
+				mesh: b.mesh,
+				a
+			});
+		});
+		return out;
+	}
+	var PRISE = .62;
+	function branche(t, i, j, k, zAt, rayon, aQ, poteau, va, bout0, bout1, rnd, out) {
+		const sg = (q) => (q + k) % 2 ? 1 : -1, R = [], NB = 12, bal = onde(rnd, 6), deborde = 1.3;
+		const ecart = (a) => PIQUET / 2 + rayon(a) - PRISE;
+		const section = (a, v, leve = 0) => {
+			const [x, y, tx, ty] = repere$1(t, a), r = rayon(a), z = zAt(a) + leve, A = ecart(a);
+			R.push(Array.from({ length: NB }, (_, q) => {
+				const th = 2 * Math.PI * (q + .5) / NB, c = Math.cos(th), s = Math.sin(th);
+				const f = Math.min(1, Math.abs(v) / (A - .15)), dehors = c * v > 0;
+				const gc = s < -.9 ? (dehors ? .32 : -.5) * (v < 0 ? -1 : 1) : c, gs = s < -.9 ? dehors ? -1.08 : -1.62 : s < -.6 && !dehors ? -1.3 : s;
+				const w = v + r * (c + (gc - c) * f);
+				return [
+					x - ty * w,
+					y + tx * w,
+					z + r * (s + (gs - s) * f)
+				];
+			}));
+		};
+		const amp = (q) => poteau(q) ? 0 : (ecart(aQ(q)) + .13 * Math.min(1.3, va) * bal(aQ(q))) * sg(q);
+		const depasse = (q, s, l) => {
+			const loin = Math.max(.2, Math.min(.65, 3.15 - Math.abs(amp(q)) - rayon(aQ(q))));
+			return [
+				.35,
+				.7,
+				1
+			].map((u) => [
+				aQ(q) + s * l * u,
+				amp(q) + sg(q) * loin * u,
+				Math.max(0, zAt(aQ(q)) - zAt(aQ(q) + s * l * u)) + .32 * l * u
+			]);
+		};
+		if (bout0) for (const p of depasse(i, -1, bout0).reverse()) section(...p);
+		else if (!poteau(i)) section(aQ(i) - deborde, amp(i) * .93);
+		for (let q = i; q < j; q++) for (let s = q === i ? 0 : 1; s <= TIRS; s++) {
+			const u = s / TIRS, p = poteau(q + 1) ? Math.min(1, u * 1.8) : poteau(q) ? Math.max(0, 1 - (1 - u) * 1.8) : u, c = (1 - Math.cos(Math.PI * p)) / 2;
+			section(aQ(q) + u * (aQ(q + 1) - aQ(q)), amp(q) + (amp(q + 1) - amp(q)) * c);
+		}
+		if (bout1) for (const p of depasse(j, 1, bout1)) section(...p);
+		else if (!poteau(j)) section(aQ(j) + deborde * (.7 + .6 * rnd()), amp(j) * .93);
+		out.push({
+			nature: "branche",
+			a: (aQ(i) + aQ(j)) / 2,
+			mesh: fut(R)
+		});
 	}
 	// src/core/meshCheck.ts
 	var cleanSolid = (r) => r.closed && r.degenerate === 0;
@@ -19903,6 +20749,167 @@
 			overusedEdges: over,
 			collapsed
 		};
+	}
+	// src/core/clotureSoude.ts
+	var CACHE$2 = /* @__PURE__ */ new WeakMap();
+	function boisDe(e, hf, cfg) {
+		const T = !cfg || cfg.piece ? 0 : cfg.tileSize, c = CACHE$2.get(e);
+		if (c && c.hf === hf && c.T === T) return c.bois;
+		const bois = clotureBois(e, hf, T);
+		CACHE$2.set(e, {
+			hf,
+			T,
+			bois
+		});
+		return bois;
+	}
+	var FACETTE = .004;
+	function clotureDalle(m, e, hf, cfg, x0, y0, c) {
+		const T = cfg.tileSize, lo = [x0 + c, y0 + c], hi = [x0 + T - c, y0 + T - c], pris = [], coupe = [];
+		for (const { mesh } of boisDe(e, hf, cfg)) {
+			const P = mesh.positions, a = [Infinity, Infinity], b = [-Infinity, -Infinity];
+			for (let k = 0; k < P.length; k += 3) for (const d of [0, 1]) {
+				if (P[k + d] < a[d]) a[d] = P[k + d];
+				if (P[k + d] > b[d]) b[d] = P[k + d];
+			}
+			if (b[0] <= lo[0] || a[0] >= hi[0] || b[1] <= lo[1] || a[1] >= hi[1]) continue;
+			if ([0, 1].some((d) => a[d] < lo[d] && b[d] - lo[d] < 1.2 || b[d] > hi[d] && hi[d] - a[d] < 1.2)) continue;
+			const s = new m.Manifold(new m.Mesh({
+				numProp: 3,
+				vertProperties: P,
+				triVerts: mesh.indices
+			}));
+			(a[0] < lo[0] || b[0] > hi[0] || a[1] < lo[1] || b[1] > hi[1] ? coupe : pris).push(s);
+		}
+		const all = [...pris, ...coupe];
+		if (!all.length) return null;
+		let u = m.Manifold.union(all);
+		for (const s of all) s.delete();
+		if (coupe.length) {
+			const box = m.Manifold.cube([
+				hi[0] - lo[0],
+				hi[1] - lo[1],
+				2e3
+			]).translate([
+				lo[0],
+				lo[1],
+				.01
+			]), next = u.intersect(box);
+			u.delete();
+			box.delete();
+			u = next;
+		}
+		const ps = u.decompose(), pleins = ps.filter((p) => p.volume() > 0);
+		if (pleins.length && pleins.length < ps.length) {
+			const next = m.Manifold.compose(pleins);
+			u.delete();
+			u = next;
+		}
+		for (const p of ps) p.delete();
+		const net = u.simplify(FACETTE), out = net.translate([
+			-x0,
+			-y0,
+			0
+		]);
+		u.delete();
+		net.delete();
+		if (out.isEmpty()) {
+			out.delete();
+			return null;
+		}
+		return out;
+	}
+	function finirBois(mesh, lo, hi) {
+		let n = 0;
+		for (let pas = 0; pas < 6; pas++) {
+			const net = weldMesh(mesh, 1e-5);
+			if (cleanSolid(checkMesh(net))) {
+				mesh.positions = net.positions;
+				mesh.indices = net.indices;
+				return n;
+			}
+			const P = mesh.positions, I = mesh.indices;
+			for (let t = 0; t < I.length; t += 3) {
+				const v = [
+					I[t],
+					I[t + 1],
+					I[t + 2]
+				], p = v.map((q) => [
+					P[3 * q],
+					P[3 * q + 1],
+					P[3 * q + 2]
+				]);
+				const u = [
+					0,
+					1,
+					2
+				].map((k) => p[1][k] - p[0][k]), w = [
+					0,
+					1,
+					2
+				].map((k) => p[2][k] - p[0][k]);
+				if (Math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]) > 1e-8) continue;
+				const cote = [
+					0,
+					1,
+					2
+				].map((k) => Math.hypot(...[
+					0,
+					1,
+					2
+				].map((d) => p[(k + 1) % 3][d] - p[(k + 2) % 3][d]))), k = cote.indexOf(Math.max(...cote));
+				if (p[k][0] <= lo || p[k][0] >= hi || p[k][1] <= lo || p[k][1] >= hi) continue;
+				const e = [
+					0,
+					1,
+					2
+				].map((d) => Math.abs(p[(k + 1) % 3][d] - p[(k + 2) % 3][d])), d = e.indexOf(Math.min(...e));
+				P[3 * v[k] + d] += .002 * (pas % 2 ? -1 : 1);
+				n++;
+			}
+		}
+		return n;
+	}
+	function nettoyerBois(mesh) {
+		const I = mesh.indices, P = mesh.positions, nT = I.length / 3, nV = P.length / 3, chef = Uint32Array.from({ length: nT }, (_, t) => t), cote = /* @__PURE__ */ new Map();
+		const de = (v) => {
+			while (chef[v] !== v) v = chef[v] = chef[chef[v]];
+			return v;
+		};
+		for (let t = 0; t < nT; t++) for (let k = 0; k < 3; k++) cote.set(I[3 * t + k] * nV + I[3 * t + (k + 1) % 3], t);
+		for (let t = 0; t < nT; t++) for (let k = 0; k < 3; k++) {
+			const o = cote.get(I[3 * t + (k + 1) % 3] * nV + I[3 * t + k]);
+			if (o !== void 0) chef[de(o)] = de(t);
+		}
+		const vol = /* @__PURE__ */ new Map();
+		for (let t = 0; t < I.length; t += 3) {
+			const [a, b, c] = [
+				3 * I[t],
+				3 * I[t + 1],
+				3 * I[t + 2]
+			], v = P[a] * (P[b + 1] * P[c + 2] - P[b + 2] * P[c + 1]) - P[a + 1] * (P[b] * P[c + 2] - P[b + 2] * P[c]) + P[a + 2] * (P[b] * P[c + 1] - P[b + 1] * P[c]);
+			vol.set(de(t / 3), (vol.get(de(t / 3)) ?? 0) + v / 6);
+		}
+		if ([...vol.values()].some((v) => v < .5)) mesh.indices = I.filter((_, k) => vol.get(de(Math.floor(k / 3))) >= .5);
+		if (vol.size > 1) {
+			const net = weldMesh(mesh, 1e-5);
+			if (checkMesh(net).closed) {
+				mesh.positions = net.positions;
+				mesh.indices = net.indices;
+			}
+		}
+		for (const tol of [
+			3e-5,
+			1e-4,
+			17e-5
+		]) {
+			if (cleanSolid(checkMesh(mesh))) return;
+			const net = weldMesh(mesh, tol);
+			if (cleanSolid(checkMesh(net))) {
+				mesh.positions = net.positions;
+				mesh.indices = net.indices;
+			}
+		}
 	}
 	// src/core/brand.ts
 	var APP_NAME = "Groundwork";
@@ -20571,10 +21578,14 @@
 		};
 	}
 	// src/core/manufacture.ts
-	var tableWalls = (els) => wallsOf(els);
-	function weldedTop(hf, els, accessoires) {
+	var tableWalls = (els) => [...wallsOf(els), ...cloturesOf(els)];
+	function weldedTop(hf, els, accessoires, cfg) {
 		let top = hf.max();
 		for (const w of tableWalls(els)) {
+			if (estCloture(w)) {
+				for (const { mesh: { positions: P } } of boisDe(w, hf, cfg)) for (let k = 2; k < P.length; k += 3) if (P[k] > top) top = P[k];
+				continue;
+			}
 			const p = wallParts(w, hf);
 			for (const hull of [...p.stones, ...p.core]) for (const q of hull) if (q[2] > top) top = q[2];
 		}
@@ -20585,7 +21596,8 @@
 		return top;
 	}
 	var WALL_CUT_INSET = .05;
-	function wallTouches(w, x0, y0, T) {
+	function wallTouches(w0, x0, y0, T) {
+		const w = estCloture(w0) ? commeMuret(w0) : w0;
 		const t = wallTrack(w), [a0, a1, b0, b1] = t.box, r = w.thickness / 2 + 2 + crumbleReach(w, t.len);
 		return a1 + r >= x0 && a0 - r <= x0 + T && b1 + r >= y0 && b0 - r <= y0 + T;
 	}
@@ -20805,7 +21817,8 @@
 			chamfer = pr.chamfer;
 			volumeBefore = solid.volume();
 		}
-		const ecroule = walls.some((w) => crumbleReach(w, wallTrack(w).len) > 0);
+		const murets = walls.filter((w) => !estCloture(w)), clotures = walls.filter(estCloture);
+		const ecroule = clotures.length > 0 || murets.some((w) => crumbleReach(w, wallTrack(w).len) > 0);
 		const sansFlottant = () => {
 			const parts = solid.decompose(), pied = solid.boundingBox().min[2] + .01, garde = parts.filter((p) => p.boundingBox().min[2] <= pied);
 			if (garde.length < parts.length) {
@@ -20816,7 +21829,7 @@
 			for (const p of parts) p.delete();
 		};
 		const rim = piece && walls.length ? pieceWallCutter(m, cfg, WALL_CUT_INSET) : null;
-		for (const w of walls) {
+		for (const w of murets) {
 			const whole = toManifold(await wallMesh(w, hf, [
 				x0 - 1,
 				x0 + T + 1,
@@ -20851,6 +21864,19 @@
 				part,
 				solid
 			]) o.delete();
+			solid = next;
+		}
+		for (const w of clotures) {
+			let part = clotureDalle(m, w, hf, cfg, x0, y0, cfg.clearance + WALL_CUT_INSET);
+			if (part && rim) {
+				const cut = part.intersect(rim);
+				part.delete();
+				part = cut;
+			}
+			if (!part) continue;
+			const next = solid.add(part);
+			part.delete();
+			solid.delete();
 			solid = next;
 		}
 		rim?.delete();
@@ -21046,8 +22072,9 @@
 		}
 		const status = solid.status();
 		if (status !== "NoError") throw new Error(`perçage des logements : ${status}`);
-		if (walls.some((w) => reliefMm(w) > 0)) {
-			const ps = solid.decompose(), rien = (p) => Math.abs(p.volume()) < .5;
+		const creux = clotures.length > 0 || murets.some((w) => reliefMm(w) > 0);
+		if (creux) {
+			const ps = solid.decompose(), rien = (p) => Math.abs(p.volume()) < .5 || clotures.length > 0 && p.volume() < 0;
 			if (ps.some(rien)) {
 				const next = m.Manifold.compose(ps.filter((p) => !rien(p)));
 				solid.delete();
@@ -21079,7 +22106,7 @@
 			if (cleanSolid(checkMesh(welded))) {
 				mesh.positions = welded.positions;
 				mesh.indices = welded.indices;
-			} else if (walls.some((w) => reliefMm(w) > 0)) {
+			} else if (creux) {
 				for (let pas = 0; pas < 4; pas++) if (!ecarter(mesh, inside) || checkMesh(weldMesh(mesh, 1e-5)).closed) break;
 			}
 		}
@@ -21090,7 +22117,9 @@
 				mesh.indices = welded.indices;
 			}
 		}
-		const repaired = fixNullTriangles(mesh);
+		if (clotures.length) nettoyerBois(mesh);
+		let repaired = fixNullTriangles(mesh);
+		if (clotures.length) repaired += finirBois(mesh, cfg.clearance + .001, T - cfg.clearance - .001);
 		const pinches = closeBottomPinches(mesh);
 		const volume = solid.volume();
 		solid.delete();
@@ -22397,11 +23426,11 @@
 	function avecTaillePlan(e, k, mm) {
 		const [xa, ya, xb, yb] = boxOf$1(e), o = k === "etX" ? xb - xa : yb - ya;
 		if (!(mm > 0) || !(o > 0)) return e;
-		if (e.libre) return ranger({
+		if (e.libre) return ranger$1({
 			...e,
 			[k]: borneEt(mm / (o * e.scale))
 		});
-		return ranger({
+		return ranger$1({
 			...e,
 			scale: mm / (o * (e[k] ?? 1))
 		});
@@ -22414,7 +23443,7 @@
 		get: (e) => taillePlan(e, k),
 		set: (e, v) => avecTaillePlan(e, k, Number(v))
 	});
-	var ranger = (e) => boiteRangee(etirementRange({
+	var ranger$1 = (e) => boiteRangee(etirementRange({
 		...e,
 		scale: Math.min(SCALE_MAX, Math.max(SCALE_MIN, e.scale)),
 		height: Math.max(.4, e.height)
@@ -22664,7 +23693,7 @@
 				height: Math.max(.4, Math.round(e.height * (scale / e.scale) * 10) / 10)
 			};
 		},
-		fix: ranger,
+		fix: ranger$1,
 		outline: (e) => {
 			const [xa, ya, xb, yb] = boxOf$1(e);
 			return {
@@ -24014,6 +25043,25 @@
 		"Cliquer pour poser une place pavée (sa bordure s’ouvre aux routes)": "Click to place a paved square (its kerb opens where roads enter)",
 		"Cliquer pour poser des paliers à murs de soutènement": "Click to place terraces with retaining walls",
 		"Muret de pierres": "Stone wall",
+		"Style": "Style",
+		"Soudée aux dalles à l’export, sans support ; elle suit le sol.": "Welded to the tiles on export, no support needed; it follows the ground.",
+		"Palissade de pieux : troncs serrés, taillés en pointe. Clôture tressée : branches passées devant puis derrière des piquets. Changer de style remet une hauteur de ce style.": "Stake palisade: tightly packed logs, sharpened to a point. Woven fence: branches passing in front of then behind stakes. Changing style sets a height suited to it.",
+		"Segments droits entre les points de passage, angles vifs ; décoché : courbe lissée qui passe par les points. Une clôture tressée pose un poteau à chaque angle.": "Straight segments between waypoints, sharp corners; unticked: a smooth curve through the points. A woven fence puts a post at each corner.",
+		"La clôture revient au premier point et forme un enclos. Trois points au moins.": "The fence returns to the first point and forms an enclosure. At least three points.",
+		"Hauteur au-dessus du sol, comptée du côté haut sur une pente : de 15 à 80 mm pour une palissade (jusqu’aux pointes), de 10 à 40 mm pour une clôture tressée (haut des branches ; les piquets dépassent de 2 à 4 mm).": "Height above the ground, measured from the high side on a slope: 15 to 80 mm for a palisade (up to the points), 10 to 40 mm for a woven fence (top of the branches; the stakes stick out 2 to 4 mm).",
+		"Diamètre moyen des pieux ; chacun a le sien, un peu plus ou un peu moins. Plus fins, ils sont plus nombreux.": "Average diameter of the stakes; each has its own, slightly more or less. Thinner ones are more numerous.",
+		"Un lien passe de pieu en pieu, sur les deux faces, au tiers de la hauteur.": "A binding runs from stake to stake, on both faces, at a third of the height.",
+		"Irrégularité du bois : 0 % range des bois presque pareils, 100 % les fait très inégaux, en épaisseur, en hauteur et en inclinaison.": "Irregularity of the wood: 0% lines up nearly identical pieces, 100% makes them very uneven in thickness, height and lean.",
+		"Hauteur de la clôture à ce point de passage ; elle se fond avec celle des points voisins. De 15 à 80 mm pour une palissade, de 10 à 40 mm pour une clôture tressée.": "Height of the fence at this waypoint; it blends with that of the neighbouring points. 15 to 80 mm for a palisade, 10 to 40 mm for a woven fence.",
+		"Clôture en bois": "Wooden fence",
+		"Palissade de pieux": "Stake palisade",
+		"Clôture tressée": "Woven fence",
+		"Diamètre des pieux": "Stake diameter",
+		"Lien entre les pieux": "Binding between stakes",
+		"Irrégularité du bois": "Wood irregularity",
+		"Autre agencement du bois": "Another wood layout",
+		"pieux ou tressage, imprimés": "stakes or weave, printed",
+		"Cliquer les points de la clôture ; double-clic ou Entrée pour finir, Maj pour un angle droit (palissade de pieux ou clôture tressée, soudée aux dalles à l’export)": "Click the points of the fence; double-click or Enter to finish, Shift for a right angle (stake palisade or woven fence, welded to the tiles on export)",
 		"Cliquer les points du muret ; double-clic ou Entrée pour finir (pierres soudées aux dalles à l’export)": "Click the points of the wall; double-click or Enter to finish (stones welded to the tiles on export)",
 		"Cliquer les points du muret ; double-clic ou Entrée pour finir, Maj pour un angle droit (pierres soudées aux dalles à l’export)": "Click the points of the wall; double-click or Enter to finish, Shift for a right angle (stones welded to the tiles on export)",
 		"Voie ferrée": "Railway track",
@@ -25885,7 +26933,7 @@
 			const m = /^(\d+) (.+)$/.exec(x);
 			if (!m) return x;
 			const w = m[2];
-			return /^modèles? importés?$/.test(w) ? pluralEn(m[1], "imported model", "imported models") : /^ponts?$/.test(w) ? pluralEn(m[1], "bridge", "bridges") : /^décors? rapportés?$/.test(w) ? pluralEn(m[1], "add-on decor piece", "add-on decor pieces") : /^murets? de pierres$/.test(w) ? pluralEn(m[1], "stone wall", "stone walls") : /^voies? ferrées?$/.test(w) ? pluralEn(m[1], "railway", "railways") : x;
+			return /^modèles? importés?$/.test(w) ? pluralEn(m[1], "imported model", "imported models") : /^ponts?$/.test(w) ? pluralEn(m[1], "bridge", "bridges") : /^décors? rapportés?$/.test(w) ? pluralEn(m[1], "add-on decor piece", "add-on decor pieces") : /^clôtures? en bois$/.test(w) ? pluralEn(m[1], "wooden fence", "wooden fences") : /^murets? de pierres$/.test(w) ? pluralEn(m[1], "stone wall", "stone walls") : /^voies? ferrées?$/.test(w) ? pluralEn(m[1], "railway", "railways") : x;
 		}).join(", ");
 	}
 	var AUTO_FAM = {
@@ -26212,7 +27260,7 @@
 		[/^Le flanc ramène le relief sur ([\d,]+) mm du bord pour la plaine \(à ([\d,]+) mm\), et jusqu'à ([\d,]+) mm là où le relief est plus haut\.$/, (m) => `The flank brings the relief down over ${n(m[1])} mm of the edge for the plain (at ${n(m[2])} mm), and up to ${n(m[3])} mm where the relief is higher.`],
 		[/^Le bord n'entame pas la plaine \(à ([\d,]+) mm\), mais rabat le relief plus haut jusqu'à ([\d,]+) mm du bord\.$/, (m) => `The edge does not cut into the plain (at ${n(m[1])} mm), but brings higher relief down up to ${n(m[2])} mm from the edge.`],
 		[/^Entamé par le bord de ([\d,]+) mm : trop grand pour la pièce à cet endroit\.$/, (m) => `Cut into by the edge by ${n(m[1])} mm: too large for the piece at this spot.`],
-		[/^Parement (?:à ([\d,]+) mm du contour de la pièce|sorti de la pièce de ([\d,]+) mm) en (-?[\d,]+) ; (-?[\d,]+) mm \(à ([\d,]+) mm du début du tracé\), et à moins de ([\d,]+) mm sur ([\d,]+) mm : le bord n’a plus la place d’y descendre en pente, et les pierres qui dépassent du contour sont coupées\. Écarter le muret du bord, ou agrandir la pièce\.$/, (m) => `${m[1] !== void 0 ? `Face ${n(m[1])} mm from the piece outline` : `Face sticks out of the piece by ${n(m[2])} mm`} at ${n(m[3])}, ${n(m[4])} mm (${n(m[5])} mm from the start of its line), and under ${n(m[6])} mm over ${n(m[7])} mm: the edge has no room left to slope down there, and the stones that stick out of the outline are cut off. Move the wall away from the edge, or enlarge the piece.`],
+		[/^Parement (?:à ([\d,]+) mm du contour de la pièce|sorti de la pièce de ([\d,]+) mm) en (-?[\d,]+) ; (-?[\d,]+) mm \(à ([\d,]+) mm du début du tracé\), et à moins de ([\d,]+) mm sur ([\d,]+) mm : le bord n’a plus la place d’y descendre en pente, et les (pierres|bois) qui dépassent du contour sont coupée?s\. Écarter (?:le muret|la clôture) du bord, ou agrandir la pièce\.$/, (m) => `${m[1] !== void 0 ? `Face ${n(m[1])} mm from the piece outline` : `Face sticks out of the piece by ${n(m[2])} mm`} at ${n(m[3])}, ${n(m[4])} mm (${n(m[5])} mm from the start of its line), and under ${n(m[6])} mm over ${n(m[7])} mm: the edge has no room left to slope down there, and the ${m[8] === "bois" ? "wood pieces" : "stones"} that stick out of the outline are cut off. Move the ${m[8] === "bois" ? "fence" : "wall"} away from the edge, or enlarge the piece.`],
 		[/^Ajusté (à la pièce|au plus petit) : taille à (\d+) %(?:, hauteur ([\d,]+) → ([\d,]+) mm)?(?:, déplacé de ([\d,]+) mm vers le cœur de la pièce)?\.( Le bord l'entame encore\.)?$/, (m) => `${m[1] === "à la pièce" ? "Fitted to the piece" : "Fitted to the smallest size"}: size at ${m[2]}%${m[3] ? `, height ${n(m[3])} → ${n(m[4])} mm` : ""}${m[5] ? `, moved ${n(m[5])} mm towards the heart of the piece` : ""}.${m[6] ? " The edge still cuts into it." : ""}`],
 		[/^Ajusté sans baisser(, au plus petit)? : plan à (\d+) %, hauteur gardée \(([\d,]+) mm\), rebord à (\d+)°(?:, déplacé de ([\d,]+) mm vers le cœur de la pièce)?\.( Le bord l'entame encore\.)?$/, (m) => `Fitted without lowering${m[1] ? ", smallest size" : ""}: plan at ${m[2]}%, height kept (${n(m[3])} mm), rim at ${m[4]}°${m[5] ? `, moved ${n(m[5])} mm towards the heart of the piece` : ""}.${m[6] ? " The edge still cuts into it." : ""}`],
 		[/^Sans baisser, le rebord passerait à (\d+)° \(plus de (\d+)°\) : « Ajuster à la pièce » baisse aussi la hauteur\.$/, (m) => `Without lowering, the rim would reach ${m[1]}° (more than ${m[2]}°): “Fit to the piece” lowers the height too.`],
@@ -26659,6 +27707,8 @@
 		[/^Parapet limité à ([\d,]+) mm : le mur entier fait au plus 60 mm\.$/, (m) => `Parapet limited to ${n(m[1])} mm: the whole wall is at most 60 mm.`],
 		[/^L’accès sort (de la pièce|de la table) : il lui faut environ (\d+) mm devant le mur, il en reste (\d+) \(estimation sur la hauteur de la terrasse\)\.$/, (m) => `The access runs out of the ${m[1] === "de la pièce" ? "piece" : "table"}: it needs about ${m[2]} mm in front of the wall, ${m[3]} are left (estimate from the terrace height).`],
 		[/^Le mur dépasse le remblai de ([\d,]+) mm \(parapet\)\.$/, (m) => `The wall rises ${n(m[1])} mm above the fill (parapet).`],
+		[/^Clôture tressée de ([\d,]+) mm de haut, branches de 2 mm entre des piquets\.$/, (m) => `Woven fence ${n(m[1])} mm high, 2 mm branches between stakes.`],
+		[/^Palissade de ([\d,]+) mm de haut, pieux de ([\d,]+) mm\.$/, (m) => `Palisade ${n(m[1])} mm high, ${n(m[2])} mm stakes.`],
 		[/^Pierres sèches de ([\d,]+) mm de haut sur ([\d,]+) mm(, avec couronnement)?, soudées aux dalles à l'export\.$/, (m) => `Dry stones ${n(m[1])} mm high by ${n(m[2])} mm${m[3] ? ", with coping" : ""}, welded to the tiles on export.`],
 		[/^(O|S|HO|TT|N) ([\d,]+) mm$/, (m) => `${m[1]} ${n(m[2])} mm`],
 		[/^Banquette de ballast de ([\d,]+) mm de large \(écartement ([\d,]+) \+ 2 marges de ([\d,]+)\), pente en long ≤ ([\d,]+) %, sans rails ni traverses\.$/, (m) => `Ballast bed ${n(m[1])} mm wide (gauge ${n(m[2])} + 2 margins of ${n(m[3])}), lengthwise slope ≤ ${n(m[4])}%, without rails or sleepers.`],
@@ -27122,7 +28172,7 @@
 		});
 		return lvl;
 	}
-	var fr$6 = (v, d = 0) => decimal(v.toFixed(d));
+	var fr$7 = (v, d = 0) => decimal(v.toFixed(d));
 	var up = (v) => (Math.max(1, Math.ceil(v * 10 - .05)) / 10).toFixed(1);
 	var both = (a, mot) => a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} ${mot} ${a[a.length - 1]}`;
 	function describeWater(r, lang = "fr", piece = false) {
@@ -27139,13 +28189,13 @@
 			if (r.raised > 0) e += `; banks raised over ${n(r.raised / 100, 0)} cm² to keep the freeboard`;
 			return e + ".";
 		}
-		let s = `${r.name} : ${fr$6(cm3, 1)} cm³ de résine (≈ ${fr$6(cm3 * RESIN_DENSITY, 0)} g)`;
+		let s = `${r.name} : ${fr$7(cm3, 1)} cm³ de résine (≈ ${fr$7(cm3 * RESIN_DENSITY, 0)} g)`;
 		if (r.with?.length) s += `, avec ${both(r.with, "et")} (un seul plan d'eau)`;
-		if (r.leak && r.into) s += ` — FUITE vers (${fr$6(r.leak[0])} ; ${fr$6(r.leak[1])}) mm : l'eau passe dans ${r.into} (deux lits en résine qui se rejoignent, non pris en charge) : écarter les deux lits ou passer l'un des deux hors résine`;
-		else if (r.leak) s += ` — FUITE vers (${fr$6(r.leak[0])} ; ${fr$6(r.leak[1])}) mm : relever la berge${r.raise === void 0 ? "" : ` de ${decimal(up(r.raise))} mm (elle y est ${decimal(up(r.low ?? r.raise))} mm sous l'eau) ; volume compté dans le lit seulement`}`;
+		if (r.leak && r.into) s += ` — FUITE vers (${fr$7(r.leak[0])} ; ${fr$7(r.leak[1])}) mm : l'eau passe dans ${r.into} (deux lits en résine qui se rejoignent, non pris en charge) : écarter les deux lits ou passer l'un des deux hors résine`;
+		else if (r.leak) s += ` — FUITE vers (${fr$7(r.leak[0])} ; ${fr$7(r.leak[1])}) mm : relever la berge${r.raise === void 0 ? "" : ` de ${decimal(up(r.raise))} mm (elle y est ${decimal(up(r.low ?? r.raise))} mm sous l'eau) ; volume compté dans le lit seulement`}`;
 		else if (r.open) s += ` — débouche au ${piece ? "contour de la pièce" : "bord de la table"} : barrage amovible (ruban adhésif) à la coulée`;
-		if ((r.beside ?? 0) >= 500) s += `, dont environ ${fr$6(r.beside / 1e3, 1)} cm³ dans un creux à côté du lit, qui retient l'eau`;
-		if (r.raised > 0) s += ` ; berges relevées sur ${fr$6(r.raised / 100, 0)} cm² pour tenir la garde`;
+		if ((r.beside ?? 0) >= 500) s += `, dont environ ${fr$7(r.beside / 1e3, 1)} cm³ dans un creux à côté du lit, qui retient l'eau`;
+		if (r.raised > 0) s += ` ; berges relevées sur ${fr$7(r.raised / 100, 0)} cm² pour tenir la garde`;
 		return s + ".";
 	}
 	function tileResin(hf, cfg, c, bodies) {
@@ -28726,6 +29776,146 @@
 			dx
 		];
 	}
+	// src/core/operators/cloture.ts
+	var fr$6 = (v) => decimal(String(Math.round(v * 10) / 10));
+	var ferme = (e) => e.closed === true && e.ctrl.length >= 3;
+	var BAS$1 = Math.min(...HAUTEURS.map((h) => h.min));
+	var HAUT = Math.max(...HAUTEURS.map((h) => h.max));
+	function ranger(e) {
+		const h = clotureHaut(e), b = HAUTEURS[styleOf(e)], p = e.pointHeight?.map((o) => Math.min(b.max, Math.max(b.min, h + o)) - h);
+		const change = p?.some((o, i) => o !== e.pointHeight[i]);
+		return h === e.height && !change ? e : {
+			...e,
+			height: h,
+			...p ? { pointHeight: p } : {}
+		};
+	}
+	var cloture = {
+		kind: "fence",
+		label: "Clôture en bois",
+		version: 1,
+		line: true,
+		pointLift: {
+			key: "pointHeight",
+			base: "height",
+			min: BAS$1,
+			max: HAUT,
+			label: "Hauteur"
+		},
+		create: (id, seed, x, y, cfg) => {
+			const k = Math.max(.35, (cfg.scale?.figure ?? 28) / 28), b = HAUTEURS[0];
+			return {
+				kind: "fence",
+				id,
+				seed,
+				ctrl: [[x, y]],
+				style: 0,
+				height: Math.min(b.max, Math.max(b.min, Math.round(b.def * k))),
+				straight: false
+			};
+		},
+		fields: [
+			{
+				key: "style",
+				label: "Style",
+				type: "choice",
+				choices: [...CLOTURE_STYLES],
+				set: (e, v) => styleOf(e) === Number(v) ? e : {
+					...e,
+					style: Number(v),
+					height: Math.max(HAUTEURS[Number(v) ? 1 : 0].min, Math.round(clotureHaut(e) * HAUTEURS[Number(v) ? 1 : 0].def / HAUTEURS[styleOf(e)].def))
+				}
+			},
+			{
+				key: "straight",
+				label: "Tracé droit (angles vifs)",
+				type: "bool"
+			},
+			{
+				key: "closed",
+				expert: true,
+				label: "Fermer le tracé",
+				type: "bool",
+				when: (e) => e.ctrl.length >= 3
+			},
+			{
+				key: "height",
+				label: "Hauteur",
+				unit: "mm",
+				bounds: [BAS$1, HAUT]
+			},
+			{
+				key: "trunk",
+				expert: true,
+				label: "Diamètre des pieux",
+				unit: "mm",
+				bounds: TRUNK_BOUNDS,
+				def: TRUNK_DEF,
+				when: (e) => styleOf(e) === 0
+			},
+			{
+				key: "tie",
+				expert: true,
+				label: "Lien entre les pieux",
+				type: "bool",
+				def: true,
+				when: (e) => styleOf(e) === 0
+			},
+			{
+				key: "variation",
+				expert: true,
+				label: "Irrégularité du bois",
+				type: "percent",
+				def: .5
+			}
+		],
+		actions: [{
+			label: "Autre agencement du bois",
+			field: "seed",
+			apply: (e) => ({
+				...e,
+				seed: nextSeed(e.seed)
+			})
+		}],
+		help: (e) => `${styleOf(e) ? `Clôture tressée de ${fr$6(clotureHaut(e))} mm de haut, branches de 2 mm entre des piquets.` : `Palissade de ${fr$6(clotureHaut(e))} mm de haut, pieux de ${fr$6(trunkOf(e))} mm.`} Soudée aux dalles à l’export, sans support ; elle suit le sol. ${POINT_HELP} ${LINE_HELP}`,
+		fix: ranger,
+		read: (raw, out) => {
+			delete out.style;
+			readOptional(raw, out, "style", 0, 1);
+			out.style = Math.round(out.style ?? 0);
+			readOptional(raw, out, "trunk", TRUNK_BOUNDS[0], TRUNK_BOUNDS[1]);
+			readOptional(raw, out, "variation", 0, 1);
+			if (raw.tie === false) out.tie = false;
+			if (raw.closed === true) out.closed = true;
+			if (typeof out.height === "number") {
+				const b = HAUTEURS[out.style];
+				out.height = Math.min(b.max, Math.max(b.min, out.height));
+			}
+			return readCtrl(raw, out);
+		},
+		hit: (e, x, y) => {
+			const r = clotureLarge(e) / 2 + 1;
+			if (!ferme(e)) return lineHit(e, r, x, y);
+			const t = clotureTrack(e);
+			return distToPolyline(t.pts, x, y) < r ? r * 2 * t.len : null;
+		},
+		move: lineMove,
+		handles: lineHandles,
+		drag: lineDrag,
+		outline: (e) => ferme(e) ? {
+			closed: false,
+			points: clotureTrack(e).pts
+		} : lineOutline(e),
+		prepare: {
+			rank: 2,
+			run: (ctx, e) => {
+				if (e.ctrl.length < 2) return;
+				const t = clotureTrack(e), R = clotureLarge(e) / 2 + 3, [x0, x1, y0, y1] = t.box;
+				ctx.reserved.push((x, y) => x >= x0 - R && x <= x1 + R && y >= y0 - R && y <= y1 + R && frameOf$2(t, x, y).d < R);
+			}
+		},
+		stages: []
+	};
 	// src/core/operators/crater.ts
 	var FOND_MAX = .7;
 	var fondOf = (e) => Math.min(FOND_MAX, Math.max(0, e.flatFloor ?? 0));
@@ -32914,7 +34104,8 @@
 		walledTerrace,
 		rocheReelle,
 		traces$1,
-		solLibre
+		solLibre,
+		cloture
 	];
 	var BY_KIND = new Map(OPERATORS.map((op) => [op.kind, op]));
 	function operatorOf(e) {
@@ -34564,7 +35755,7 @@
 				v[j * nx + i] = 255;
 			}
 		};
-		for (const e0 of wallsOf(els)) {
+		for (const e0 of emprisesOf(els)) {
 			if (e0.ctrl.length < 2) continue;
 			const e = clampWall(e0), w = wallTrack(e), p = pillarsOn(e, w.len), R = Math.max(e.thickness, p.start || p.end ? pillarWidth(e) : 0) / 2 + MARGE$2;
 			const [x0, x1, y0, y1] = w.box;
@@ -34680,7 +35871,7 @@
 		.58
 	];
 	var PART$1 = .25;
-	var COUDE = Math.sin(2 * Math.PI / 180);
+	var COUDE$1 = Math.sin(2 * Math.PI / 180);
 	var connues = /* @__PURE__ */ new Map();
 	function pierresDe(nom, { px, n }) {
 		const deja = connues.get(nom);
@@ -34822,7 +36013,7 @@
 		const n = B.length, C = [];
 		const voir = (p, q, toujours) => {
 			const a = B[p], b = B[q], sin = a.ex * b.ey - a.ey * b.ex, cos = a.ex * b.ex + a.ey * b.ey, sx = a.ex + b.ex, sy = a.ey + b.ey, S = Math.hypot(sx, sy);
-			if (!toujours && Math.abs(sin) < COUDE && cos > 0 || S < 1e-6) return;
+			if (!toujours && Math.abs(sin) < COUDE$1 && cos > 0 || S < 1e-6) return;
 			C.push({
 				x: b.ax,
 				y: b.ay,
@@ -39977,7 +41168,7 @@
 			}
 		};
 		for (const e0 of elements) {
-			const e = e0.kind === "walledTerrace" ? terraceWall(e0) : e0;
+			const e = e0.kind === "walledTerrace" ? terraceWall(e0) : e0.kind === "fence" ? commeMuret(e0) : e0;
 			if (e.kind === "wall") {
 				if (e.ctrl.length < 2) continue;
 				const w = clampWall(e), t = wallTrack(w), pil = pillarsOn(w, t.len), pw = pillarWidth(w), P = t.pts;
@@ -40796,22 +41987,29 @@
 			under
 		};
 	}
+	var deboutEdge = (piece, e) => {
+		if (!estCloture(e)) return e.kind === "wall" ? wallEdge(piece, e) : null;
+		const w = wallEdge(piece, commeMuret(e));
+		return w && {
+			...w,
+			bois: true
+		};
+	};
 	var fr1$1 = (v, d = 1) => decimal(v.toFixed(d));
 	var en1 = (v, d = 1) => v.toFixed(d);
 	function wallEdgeText(w) {
 		const v = Math.abs(w.min) < .05 ? 0 : w.min, out = v < 0;
 		const [x, y] = w.at;
 		return {
-			fr: (out ? `parement sorti de la pièce de ${fr1$1(-v)} mm` : `parement à ${fr1$1(v)} mm du contour de la pièce`) + ` en ${fr1$1(x, 0)} ; ${fr1$1(y, 0)} mm (à ${fr1$1(w.a, 0)} mm du début du tracé), et à moins de ${fr1$1(1, 0)} mm sur ${fr1$1(Math.max(1, w.under), 0)} mm : le bord n’a plus la place d’y descendre en pente, et les pierres qui dépassent du contour sont coupées. Écarter le muret du bord, ou agrandir la pièce.`,
-			en: (out ? `face sticks out of the piece by ${en1(-v)} mm` : `face ${en1(v)} mm from the piece outline`) + ` at ${en1(x, 0)}, ${en1(y, 0)} mm (${en1(w.a, 0)} mm from the start of its line), and under ${en1(1, 0)} mm over ${en1(Math.max(1, w.under), 0)} mm: the edge has no room left to slope down there, and the stones that stick out of the outline are cut off. Move the wall away from the edge, or enlarge the piece.`
+			fr: (out ? `parement sorti de la pièce de ${fr1$1(-v)} mm` : `parement à ${fr1$1(v)} mm du contour de la pièce`) + ` en ${fr1$1(x, 0)} ; ${fr1$1(y, 0)} mm (à ${fr1$1(w.a, 0)} mm du début du tracé), et à moins de ${fr1$1(1, 0)} mm sur ${fr1$1(Math.max(1, w.under), 0)} mm : le bord n’a plus la place d’y descendre en pente, et les ` + (w.bois ? "bois qui dépassent du contour sont coupés. Écarter la clôture" : "pierres qui dépassent du contour sont coupées. Écarter le muret") + " du bord, ou agrandir la pièce.",
+			en: (out ? `face sticks out of the piece by ${en1(-v)} mm` : `face ${en1(v)} mm from the piece outline`) + ` at ${en1(x, 0)}, ${en1(y, 0)} mm (${en1(w.a, 0)} mm from the start of its line), and under ${en1(1, 0)} mm over ${en1(Math.max(1, w.under), 0)} mm: the edge has no room left to slope down there, and the ` + (w.bois ? "wood pieces that stick out of the outline are cut off. Move the fence" : "stones that stick out of the outline are cut off. Move the wall") + " away from the edge, or enlarge the piece."
 		};
 	}
 	function wallEdgeWarnings(piece, elements) {
 		if (!piece) return [];
 		const out = [];
 		for (const e of elements) {
-			if (e.kind !== "wall") continue;
-			const w = wallEdge(piece, e);
+			const w = deboutEdge(piece, e);
 			if (w && w.min < 1) out.push(w);
 		}
 		return out;
@@ -41435,7 +42633,7 @@
 		}
 		for (const w of wallEdgeWarnings(cfg.piece, p.elements)) {
 			const x = wallEdgeText(w);
-			add("avertissement", `muret n° ${w.id}`, x.fr, x.en, ofEl(w.id, "muret-bord", {
+			add("avertissement", `${w.bois ? "clôture" : "muret"} n° ${w.id}`, x.fr, x.en, ofEl(w.id, "muret-bord", {
 				lieu: {
 					x: w.at[0],
 					y: w.at[1],
@@ -41759,7 +42957,7 @@
 				angle: d.angle
 			});
 		}
-		for (const w of wallsOf(elements)) out.push({
+		for (const w of emprisesOf(elements)) out.push({
 			kind: "trace",
 			pts: w.ctrl,
 			r: w.thickness / 2
@@ -44736,6 +45934,7 @@
 		wall: "zone",
 		walledTerrace: "zone",
 		solLibre: "zone",
+		fence: "zone",
 		decor: "decor"
 	};
 	var familyOf = (e) => KIND_FAMILY[e.kind];
@@ -45632,10 +46831,47 @@
 		const b = amp > 0 ? Math.max(-.12, Math.min(BORNE, RELIEF * e / amp)) : 0;
 		return p.teinte * joint * (1 + b * (1 - r));
 	}
+	// src/view/teinteBois.ts
+	var BOIS = {
+		pieu: [
+			.43,
+			.33,
+			.225
+		],
+		lien: [
+			.6,
+			.5,
+			.33
+		],
+		piquet: [
+			.35,
+			.26,
+			.175
+		],
+		poteau: [
+			.38,
+			.29,
+			.195
+		],
+		branche: [
+			.5,
+			.38,
+			.245
+		]
+	};
+	var teinteBois = (n, rang) => {
+		const k = 1 + 1.3 * (teinteDe(rang * 7 + 3) - 1), c = BOIS[n];
+		return [
+			c[0] * k,
+			c[1] * k,
+			c[2] * k
+		];
+	};
 	var CASE = 4;
 	async function clartePierres(s, tx, ty) {
 		const T = s.cfg.tileSize, cases = /* @__PURE__ */ new Map(), hf = new Heightfield(s.nx, s.ny, s.step, s.data);
 		for (const e of s.walls) {
+			if (estCloture(e)) continue;
 			const X = e.ctrl.map((p) => p[0]), Y = e.ctrl.map((p) => p[1]), m = e.thickness + 5 + (e.crumble ? crumbleReach(e, wallTrack(e).len) : 0);
 			if (e.ctrl.length < 2 || Math.max(...X) < tx * T - m || Math.min(...X) > (tx + 1) * T + m || Math.max(...Y) < ty * T - m || Math.min(...Y) > (ty + 1) * T + m) continue;
 			const { Manifold } = await manifoldModule(), { stones, bouts } = wallParts(e, hf), F = stoneFaces(e, stones, bouts), amp = reliefMm(e);
@@ -45683,20 +46919,23 @@
 			const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
 			return z < -.75 * Math.hypot(x, y, z);
 		};
-		const murs = s.dalle.walls.filter((w) => w.ctrl.length > 1).map((w0) => {
+		const murets = s.dalle.walls.filter((w) => !estCloture(w));
+		const bandes = (l) => l.filter((w) => w.ctrl.length > 1).map((w0) => {
 			const e = clampWall(w0), w = wallTrack(e), p = pillarsOn(e, w.len);
 			return {
 				w,
 				R: Math.max(e.thickness, p.start || p.end ? pillarWidth(e) : 0) / 2 + 1
 			};
 		});
-		const muret = (x, y) => murs.some(({ w, R }) => {
+		const murs = bandes(murets), bois = bandes(s.dalle.walls.filter(estCloture).map(commeMuret));
+		const sur = (l, x, y) => l.some(({ w, R }) => {
 			const [x0, x1, y0, y1] = w.box;
 			if (x < x0 - R || x > x1 + R || y < y0 - R || y > y1 + R) return false;
 			const q = frameOf$2(w, x, y);
 			return q.d <= R && (w.loop || q.over <= 1);
 		});
-		const eboulis = s.dalle.walls.flatMap((w0) => {
+		const muret = (x, y) => sur(murs, x, y);
+		const eboulis = murets.flatMap((w0) => {
 			const e = clampWall(w0);
 			return e.crumble && crumbleZone(e, wallTrack(e)) || [];
 		});
@@ -45730,6 +46969,11 @@
 			}
 			const z = P[3 * v + 2], a = Math.min(nx - 1, Math.max(0, Math.round((P[3 * v] + tx * T) / step))), b = Math.min(ny - 1, Math.max(0, Math.round((P[3 * v + 1] + ty * T) / step)));
 			const x = P[3 * v] + tx * T, y = P[3 * v + 1] + ty * T, mur = murs.length > 0 && muret(x, y);
+			if (bois.length > 0 && z > H[b * nx + a] + .35 && sur(bois, x, y)) {
+				teinte(v, BOIS.pieu);
+				couleurs[4 * v + 3] = 0;
+				continue;
+			}
 			const k = pierre && (mur || eboulis.some((f) => f(x, y))) ? pierre(x, y, z) : NaN;
 			if (k === k) {
 				teinte(v, PIERRE.map((c) => c * k));
@@ -47086,6 +48330,7 @@
 			bridges: decor.filter((d) => d.type === "pont").length,
 			decor: decor.filter((d) => d.type !== "modele" && d.type !== "pont").length,
 			walls: els.filter((e) => e.kind === "wall").length,
+			fences: els.filter((e) => e.kind === "fence").length,
 			rails: els.filter((e) => e.kind === "rail").length
 		};
 	}
@@ -47561,7 +48806,8 @@
 			const ops = Object.entries(operatorVersions()).filter(([o]) => ![
 				"rocheReelle",
 				"traces",
-				"solLibre"
+				"solLibre",
+				"fence"
 			].includes(o) || m.recipe.elements.some((e) => e.kind === o)).sort(([a], [b]) => a < b ? -1 : 1).map(([o, v]) => `${o}${v}`).join(",");
 			k = `${moduleEmpreinte(m)}-${hashText(`${m.code}|${m.revision}|g2|${ops}`)}`;
 			keys.set(m, k);
@@ -48972,7 +50218,7 @@
 		.32,
 		.29
 	];
-	var SOL$2 = [
+	var SOL$3 = [
 		.45,
 		.6,
 		.3
@@ -49072,7 +50318,7 @@
 						return null;
 					}
 				}
-				return top - z <= SKIN$1 / k ? SOL$2 : CORPS$1;
+				return top - z <= SKIN$1 / k ? SOL$3 : CORPS$1;
 			}
 		};
 	}
@@ -49096,7 +50342,7 @@
 					return Math.hypot(du, z - g.centerZ) <= cfg.magnets.diameter / 2 ? AIMANT : CREUX;
 				}
 				if (z < cfg.chamfer) return BISEAU;
-				return top - z <= SKIN$1 / k ? SOL$2 : CORPS$1;
+				return top - z <= SKIN$1 / k ? SOL$3 : CORPS$1;
 			}
 		};
 	}
@@ -49168,7 +50414,7 @@
 				if (!dansDalle$1(cfg, x, z, top)) return null;
 				for (const t of ici) if (Math.abs(x - t.x) <= g.radius && z <= g.depth) return Math.abs(x - t.x) <= cfg.magnets.diameter / 2 && z >= g.depth - cfg.magnets.thickness ? AIMANT : null;
 				for (const b of grav) if (x >= b.x && x <= b.x + b.w && z <= b.depth) return null;
-				return top - z <= SKIN$1 / k ? SOL$2 : CORPS$1;
+				return top - z <= SKIN$1 / k ? SOL$3 : CORPS$1;
 			}
 		};
 	}
@@ -49218,12 +50464,12 @@
 			shade: (k) => (x, z) => {
 				const top = haut$1(hf, x, y);
 				if (!dansDalle$1(cfg, x, z, top)) return null;
-				return top - z <= SKIN$1 / k ? x > 40 ? ROCHE : SOL$2 : CORPS$1;
+				return top - z <= SKIN$1 / k ? x > 40 ? ROCHE : SOL$3 : CORPS$1;
 			}
 		};
 	}
 	var N$3 = 10;
-	var lin$5 = (lo, hi) => Array.from({ length: N$3 }, (_, k) => lo + (hi - lo) * k / 9);
+	var lin$6 = (lo, hi) => Array.from({ length: N$3 }, (_, k) => lo + (hi - lo) * k / 9);
 	var BOOL6$4 = [
 		false,
 		true,
@@ -49281,14 +50527,14 @@
 			dessin: num((n) => flancJointure(jointure(table2(40, { magnets: { perEdge: n } })), FLANC40))
 		},
 		diameter: {
-			values: lin$5(2, 9),
+			values: lin$6(2, 9),
 			dessin: num((d) => flancJointure(jointure(table2(40, { magnets: {
 				perEdge: 1,
 				diameter: d
 			} })), FLANC1(9)))
 		},
 		thickness: {
-			values: lin$5(1, 5),
+			values: lin$6(1, 5),
 			dessin: num((t) => coupeJointure(jointure(table2(40, { magnets: {
 				perEdge: 1,
 				thickness: t
@@ -49305,7 +50551,7 @@
 			}), butte), FLANC40)
 		},
 		materialAbove: {
-			values: lin$5(.4, 4),
+			values: lin$6(.4, 4),
 			dessin: num((m) => flancJointure(jointure(table2(40, {
 				magnets: {
 					perEdge: 1,
@@ -49315,14 +50561,14 @@
 			})), FLANC1(7)))
 		},
 		clearance: {
-			values: lin$5(0, 1),
+			values: lin$6(0, 1),
 			dessin: num((c) => coupeJointure(jointure(table2(40, {
 				clearance: c,
 				magnets: { enabled: false }
 			})), JOINT$2(4, 5.3)))
 		},
 		chamfer: {
-			values: lin$5(0, 2),
+			values: lin$6(0, 2),
 			dessin: num((c) => coupeJointure(jointure(table2(40, {
 				chamfer: c,
 				magnets: { enabled: false }
@@ -49347,7 +50593,7 @@
 			})), FLANC40))
 		},
 		pinDiameter: {
-			values: lin$5(1.5, 6),
+			values: lin$6(1.5, 6),
 			dessin: num((d) => flancJointure(jointure(table2(40, {
 				assembly: {
 					...PIONS,
@@ -49357,7 +50603,7 @@
 			})), FLANC1(6)))
 		},
 		pinLength: {
-			values: lin$5(4, 18),
+			values: lin$6(4, 18),
 			dessin: num((l) => coupeJointure(jointure(table2(40, {
 				assembly: {
 					...PIONS,
@@ -49367,7 +50613,7 @@
 			})), JOINT$2(11, 14.7)))
 		},
 		pinClearance: {
-			values: lin$5(0, 1.2),
+			values: lin$6(0, 1.2),
 			dessin: num((c) => flancJointure(jointure(table2(40, {
 				assembly: {
 					...PIONS,
@@ -49377,7 +50623,7 @@
 			})), FLANC1(3.5)))
 		},
 		underThickness: {
-			values: lin$5(1, 5),
+			values: lin$6(1, 5),
 			dessin: num((t) => {
 				const d = dessousDe(dalle1({
 					magnets: { thickness: t },
@@ -49392,7 +50638,7 @@
 			})
 		},
 		base: {
-			values: lin$5(.5, 7),
+			values: lin$6(.5, 7),
 			dessin: num((b) => coupeVallee(b))
 		},
 		flushFlats: {
@@ -49400,11 +50646,11 @@
 			dessin: (v) => finition({ flushFlats: v }, BORD_APLAT)
 		},
 		finishThickness: {
-			values: lin$5(0, 3),
+			values: lin$6(0, 3),
 			dessin: num((t) => finition({ thickness: { flocage: t } }, BORD_APLAT))
 		},
 		seamChamfer: {
-			values: lin$5(0, 1),
+			values: lin$6(0, 1),
 			dessin: num((c) => finition({
 				chamfer: c,
 				thickness: { flocage: 0 }
@@ -49432,7 +50678,7 @@
 				y0: 0,
 				y1: 40
 			},
-			shade: (k) => (x, z) => dansDalle$1(cfg, x, z, haut$1(hf, x, 30)) ? haut$1(hf, x, 30) - z <= SKIN$1 / k ? SOL$2 : CORPS$1 : null
+			shade: (k) => (x, z) => dansDalle$1(cfg, x, z, haut$1(hf, x, 30)) ? haut$1(hf, x, 30) - z <= SKIN$1 / k ? SOL$3 : CORPS$1 : null
 		};
 	}
 	function pieceDessous(o) {
@@ -49480,7 +50726,7 @@
 	}
 	var DESSOUS_SCENES = {
 		diameter: {
-			values: lin$5(3, 14),
+			values: lin$6(3, 14),
 			dessin: num((d) => vueDessous(dessousDe(dalle1({ magnets: { diameter: d } })), DESSOUS60))
 		},
 		cols: {
@@ -49526,7 +50772,7 @@
 			})), DESSOUS60))
 		},
 		margin: {
-			values: lin$5(6, 26),
+			values: lin$6(6, 26),
 			dessin: num((m) => vueDessous(dessousDe(dalle1({
 				magnets: { diameter: 6 },
 				assembly: { underMargin: m }
@@ -49547,7 +50793,7 @@
 			})), DESSOUS60)
 		},
 		labelDepth: {
-			values: lin$5(.2, 1.8),
+			values: lin$6(.2, 1.8),
 			dessin: num((p) => {
 				const d = dessousDe(dalle1({
 					labelDepth: p,
@@ -49566,7 +50812,7 @@
 			dessin: (v) => pieceDessous({ under: v })
 		},
 		pieceDiameter: {
-			values: lin$5(3, 14),
+			values: lin$6(3, 14),
 			dessin: num((d) => pieceDessous({ diameter: d }))
 		},
 		pieceCols: {
@@ -49600,7 +50846,7 @@
 			dessin: num((n) => pieceDessous({ rows: n }))
 		},
 		pieceMargin: {
-			values: lin$5(14, 32),
+			values: lin$6(14, 32),
 			dessin: num((m) => pieceDessous({ margin: m }))
 		}
 	};
@@ -50546,7 +51792,7 @@
 		.12
 	];
 	var N$2 = 10;
-	var lin$4 = (lo, hi) => Array.from({ length: N$2 }, (_, k) => lo + (hi - lo) * k / 9);
+	var lin$5 = (lo, hi) => Array.from({ length: N$2 }, (_, k) => lo + (hi - lo) * k / 9);
 	var BOOL6$3 = [
 		false,
 		true,
@@ -50728,7 +51974,7 @@
 		frame: (v, w, h) => rocheImage(set(v), w, h)
 	});
 	var ROCHE_SCENES = {
-		"": roche(lin$4(1, 4.5), (v) => ({ profondeur: v })),
+		"": roche(lin$5(1, 4.5), (v) => ({ profondeur: v })),
 		couvrir: {
 			values: [
 				0,
@@ -50778,13 +52024,13 @@
 			4,
 			5
 		], (v) => ({ motif: v })),
-		largeur: roche(lin$4(35, 110), (v) => ({ largeur: v })),
-		profondeur: roche(lin$4(1, 5), (v) => ({ profondeur: v })),
-		z: roche(lin$4(5, 25), (v) => ({
+		largeur: roche(lin$5(35, 110), (v) => ({ largeur: v })),
+		profondeur: roche(lin$5(1, 5), (v) => ({ profondeur: v })),
+		z: roche(lin$5(5, 25), (v) => ({
 			z: v,
 			largeur: 50
 		})),
-		inclinaison: roche(lin$4(-Math.PI / 12, Math.PI / 12), (v) => ({
+		inclinaison: roche(lin$5(-Math.PI / 12, Math.PI / 12), (v) => ({
 			inclinaison: v,
 			motif: 1
 		})),
@@ -50879,9 +52125,9 @@
 				3,
 				4
 			], (v) => v ? { motif: MOTIFS_SOL[v - 1] } : { nu: true }),
-			texTaille: sc(lin$4(.75, 2.5), (v) => ({ echelle: v })),
-			texProf: sc(lin$4(.4, 1.5), (v) => ({ profondeur: v })),
-			texAngle: sc(lin$4(0, Math.PI / 2), (v) => ({
+			texTaille: sc(lin$5(.75, 2.5), (v) => ({ echelle: v })),
+			texProf: sc(lin$5(.4, 1.5), (v) => ({ profondeur: v })),
+			texAngle: sc(lin$5(0, Math.PI / 2), (v) => ({
 				angle: v,
 				motif: "planches"
 			}))
@@ -50922,7 +52168,7 @@
 		frame: (v, w, h) => solLibreImage(set(v), w, h)
 	});
 	var SOL_LIBRE_SCENES = {
-		"": solLibreScene(lin$4(.3, 1), (v) => ({ part: v })),
+		"": solLibreScene(lin$5(.3, 1), (v) => ({ part: v })),
 		pave: solLibreScene([
 			0,
 			1,
@@ -50934,9 +52180,9 @@
 			3
 		], (v) => ({ motif: MOTIFS_SOL[v] })),
 		sharp: solLibreScene(BOOL6$3, (v) => ({ sharp: v })),
-		texTaille: solLibreScene(lin$4(.75, 2.5), (v) => ({ echelle: v })),
-		texProf: solLibreScene(lin$4(.4, 1.5), (v) => ({ profondeur: v })),
-		texAngle: solLibreScene(lin$4(0, Math.PI / 2), (v) => ({
+		texTaille: solLibreScene(lin$5(.75, 2.5), (v) => ({ echelle: v })),
+		texProf: solLibreScene(lin$5(.4, 1.5), (v) => ({ profondeur: v })),
+		texAngle: solLibreScene(lin$5(0, Math.PI / 2), (v) => ({
 			angle: v,
 			motif: "planches"
 		}))
@@ -50976,7 +52222,7 @@
 		frame: (v, w, h) => traceImage(set(v), w, h)
 	});
 	var TRACE_SCENES = {
-		"": trace(lin$4(.15, 1), (v) => ({ part: v })),
+		"": trace(lin$5(.15, 1), (v) => ({ part: v })),
 		genre: trace([
 			0,
 			1,
@@ -50985,10 +52231,10 @@
 			1,
 			2
 		], (v) => ({ type: TYPES_TRACE[v] })),
-		voie: trace(lin$4(12, 44), (v) => ({ voie: v })),
-		largeur: trace(lin$4(2, 12), (v) => ({ largeur: v })),
-		profondeur: trace(lin$4(.4, 1.5), (v) => ({ profondeur: v })),
-		rayon: trace(lin$4(10, 60), (v) => ({
+		voie: trace(lin$5(12, 44), (v) => ({ voie: v })),
+		largeur: trace(lin$5(2, 12), (v) => ({ largeur: v })),
+		profondeur: trace(lin$5(.4, 1.5), (v) => ({ profondeur: v })),
+		rayon: trace(lin$5(10, 60), (v) => ({
 			type: "charrette",
 			ligne: ligneRayon([
 				[24, -10],
@@ -50996,7 +52242,7 @@
 				[100, 58]
 			], v, 1.5).flat()
 		})),
-		usure: trace(lin$4(0, .9), (v) => ({ usure: v }))
+		usure: trace(lin$5(0, .9), (v) => ({ usure: v }))
 	};
 	function gabarit(e, parDalle, w, h) {
 		const T = 100, s = 2, GAP = 10, nx = 101, ny = 51, data = /* @__PURE__ */ new Float32Array(5151);
@@ -51064,7 +52310,7 @@
 	};
 	var DECOUPE_SCENES = {
 		tileSize: {
-			values: lin$4(100, 300),
+			values: lin$5(100, 300),
 			frame: (v, w, h) => peindre(w, h, decoupe(3, 2, v, TABLE))
 		},
 		tilesX: {
@@ -51098,11 +52344,11 @@
 			frame: (v, w, h) => peindre(w, h, decoupe(3, v, 150, TABLE))
 		},
 		wantW: {
-			values: lin$4(300, 900),
+			values: lin$5(300, 900),
 			frame: (v, w, h) => peindre(w, h, proposee(v, 500, TABLE))
 		},
 		wantD: {
-			values: lin$4(200, 600),
+			values: lin$5(200, 600),
 			frame: (v, w, h) => peindre(w, h, proposee(750, v, TABLE))
 		},
 		cols: {
@@ -51138,14 +52384,14 @@
 	};
 	var EXPORT_SCENES = {
 		step: {
-			values: lin$4(.5, 2),
+			values: lin$5(.5, 2),
 			frame: (v, w, h) => {
 				const d = dalle(40, 40 / Math.round(40 / v), colline);
 				return rendre(buildTileMesh(d.hf, d.cfg, 0, 0), w, h, MAILLE, PLAN, true);
 			}
 		},
 		tolerance: {
-			values: lin$4(0, .6),
+			values: lin$5(0, .6),
 			frame: (v, w, h) => {
 				const d = dalle(40, .5, colline);
 				return rendre(buildTileMeshAdaptive(d.hf, d.cfg, 0, 0, v), w, h, {
@@ -51201,7 +52447,7 @@
 	};
 	var GABARIT_SCENES = {
 		thickness: {
-			values: lin$4(3, 15),
+			values: lin$5(3, 15),
 			frame: (v, w, h) => gabarit(v, false, w, h)
 		},
 		perTile: {
@@ -51216,8 +52462,8 @@
 	}
 	// src/view/planOptions.ts
 	var N$1 = 10;
-	var lin$3 = (lo, hi) => Array.from({ length: N$1 }, (_, k) => lo + (hi - lo) * k / 9);
-	var ent = (lo, hi) => lin$3(lo, hi).map(Math.round);
+	var lin$4 = (lo, hi) => Array.from({ length: N$1 }, (_, k) => lo + (hi - lo) * k / 9);
+	var ent = (lo, hi) => lin$4(lo, hi).map(Math.round);
 	var BOOL6$2 = [
 		false,
 		true,
@@ -51283,19 +52529,19 @@
 	}
 	var PLATEAU_SCENES = {
 		bedX: {
-			values: lin$3(150, 350),
+			values: lin$4(150, 350),
 			dessin: (v) => plateau(v, 256, 5)
 		},
 		bedY: {
-			values: lin$3(150, 280),
+			values: lin$4(150, 280),
 			dessin: (v) => plateau(256, v, 5)
 		},
 		bedZ: {
-			values: lin$3(20, 120),
+			values: lin$4(20, 120),
 			dessin: (v) => hauteurZ(v)
 		},
 		margin: {
-			values: lin$3(0, 30),
+			values: lin$4(0, 30),
 			dessin: (v) => plateau(240, 240, v)
 		}
 	};
@@ -51386,14 +52632,14 @@
 			})
 		},
 		lineWidth: {
-			values: lin$3(.3, .8),
+			values: lin$4(.3, .8),
 			dessin: (v) => trancheDessin({
 				...STANDARD,
 				lw: v
 			})
 		},
 		layer: {
-			values: lin$3(.08, .32),
+			values: lin$4(.08, .32),
 			dessin: (v) => trancheDessin({
 				...STANDARD,
 				layer: v
@@ -51414,14 +52660,14 @@
 			})
 		},
 		infill: {
-			values: lin$3(.05, .5),
+			values: lin$4(.05, .5),
 			dessin: (v) => trancheDessin({
 				...STANDARD,
 				infill: v
 			})
 		},
 		lightningAbove: {
-			values: lin$3(0, 30),
+			values: lin$4(0, 30),
 			dessin: (v) => eclairDes(v)
 		},
 		"leger.walls": {
@@ -51446,7 +52692,7 @@
 			})
 		},
 		"leger.infill": {
-			values: lin$3(.03, .3),
+			values: lin$4(.03, .3),
 			dessin: (v) => trancheDessin({
 				...LEGER,
 				infill: v
@@ -51557,7 +52803,7 @@
 		15
 	]]);
 	var deg$1 = (d) => d * Math.PI / 180;
-	var lin$2 = (lo, hi, n = 10) => Array.from({ length: n }, (_, k) => lo + (hi - lo) * k / (n - 1));
+	var lin$3 = (lo, hi, n = 10) => Array.from({ length: n }, (_, k) => lo + (hi - lo) * k / (n - 1));
 	var BOOL6$1 = [
 		false,
 		true,
@@ -51599,19 +52845,19 @@
 		},
 		scale: {
 			vue: "maison",
-			values: lin$2(.5, 1.6)
+			values: lin$3(.5, 1.6)
 		},
 		etX: {
 			vue: "maison",
-			values: lin$2(.5, 1.6)
+			values: lin$3(.5, 1.6)
 		},
 		etY: {
 			vue: "maison",
-			values: lin$2(.5, 1.6)
+			values: lin$3(.5, 1.6)
 		},
 		etZ: {
 			vue: "coupe",
-			values: lin$2(.5, 1.6)
+			values: lin$3(.5, 1.6)
 		},
 		libre: {
 			vue: "maison",
@@ -51624,60 +52870,60 @@
 		},
 		sink: {
 			vue: "coupe",
-			values: lin$2(0, 6)
+			values: lin$3(0, 6)
 		},
 		fit: {
 			vue: "coupe",
 			set: SINK3,
-			values: lin$2(0, 1),
+			values: lin$3(0, 1),
 			fen: fenBord
 		},
 		collar: {
 			vue: "coupe",
 			set: SINK3,
-			values: lin$2(0, 15),
+			values: lin$3(0, 15),
 			fen: fenCol
 		},
 		lift: {
 			vue: "coupe",
-			values: lin$2(-6, 6)
+			values: lin$3(-6, 6)
 		},
 		skirt: {
 			vue: "coupe",
 			set: { lift: 4 },
-			values: lin$2(deg$1(10), deg$1(70))
+			values: lin$3(deg$1(10), deg$1(70))
 		},
 		angle: {
 			vue: "maison",
-			values: lin$2(0, Math.PI)
+			values: lin$3(0, Math.PI)
 		},
 		rgZ0: {
 			vue: "coupe",
-			values: lin$2(-.1, 14)
+			values: lin$3(-.1, 14)
 		},
 		rgZ1: {
 			vue: "coupe",
-			values: lin$2(32.1, 10)
+			values: lin$3(32.1, 10)
 		},
 		rgX0: {
 			vue: "maison",
-			values: lin$2(-20.1, 6)
+			values: lin$3(-20.1, 6)
 		},
 		rgX1: {
 			vue: "maison",
-			values: lin$2(20.1, -6)
+			values: lin$3(20.1, -6)
 		},
 		rgY0: {
 			vue: "maison",
-			values: lin$2(-15.1, 5)
+			values: lin$3(-15.1, 5)
 		},
 		rgY1: {
 			vue: "maison",
-			values: lin$2(15.1, -5)
+			values: lin$3(15.1, -5)
 		},
 		rgA: {
 			vue: "maison",
-			values: lin$2(0, deg$1(90))
+			values: lin$3(0, deg$1(90))
 		}
 	};
 	var DECOR_SCENES = {
@@ -51693,13 +52939,13 @@
 		"pose.pin": {
 			vue: "coupe",
 			set: { tenon: true },
-			values: lin$2(2, 9),
+			values: lin$3(2, 9),
 			fen: fenTenon
 		},
 		"pose.pinDepth": {
 			vue: "coupe",
 			set: { tenon: true },
-			values: lin$2(1, 8),
+			values: lin$3(1, 8),
 			fen: fenTenon
 		},
 		"pose.round": {
@@ -51708,24 +52954,24 @@
 		},
 		"pose.w": {
 			vue: "dessus",
-			values: lin$2(16, 60)
+			values: lin$3(16, 60)
 		},
 		"pose.d": {
 			vue: "dessus",
-			values: lin$2(12, 50)
+			values: lin$3(12, 50)
 		},
 		"pose.lift": {
 			vue: "coupe",
-			values: lin$2(-6, 6)
+			values: lin$3(-6, 6)
 		},
 		"pose.skirt": {
 			vue: "coupe",
 			set: { lift: 4 },
-			values: lin$2(deg$1(10), deg$1(70))
+			values: lin$3(deg$1(10), deg$1(70))
 		},
 		"pose.angle": {
 			vue: "dessus",
-			values: lin$2(0, Math.PI)
+			values: lin$3(0, Math.PI)
 		},
 		"pont.flat": {
 			vue: "dessus",
@@ -51733,19 +52979,19 @@
 		},
 		"pont.w": {
 			vue: "dessus",
-			values: lin$2(40, 110)
+			values: lin$3(40, 110)
 		},
 		"pont.d": {
 			vue: "dessus",
-			values: lin$2(10, 40)
+			values: lin$3(10, 40)
 		},
 		"pont.abut": {
 			vue: "dessus",
-			values: lin$2(4, 28)
+			values: lin$3(4, 28)
 		},
 		"pont.angle": {
 			vue: "dessus",
-			values: lin$2(0, deg$1(60))
+			values: lin$3(0, deg$1(60))
 		},
 		...Object.fromEntries(Object.entries(SCENES_MODELE).map(([k, v]) => [`modele.${k}`, v])),
 		"accessoire.droit": {
@@ -51754,7 +53000,7 @@
 		},
 		"accessoire.enfonce": {
 			vue: "coupe",
-			values: lin$2(0, 5)
+			values: lin$3(0, 5)
 		},
 		...Object.fromEntries([
 			"scale",
@@ -51904,7 +53150,7 @@
 		.4,
 		.36
 	];
-	var SOL$1 = [
+	var SOL$2 = [
 		.45,
 		.6,
 		.3
@@ -51994,7 +53240,7 @@
 				if (z > top) return null;
 				if (socket && Math.abs(x - e.x) <= e.w / 2 + socket.fit && z > socket.floor) return null;
 				if (hole && Math.abs(x - hole.x) <= hole.r && z > hole.top - hole.depth) return null;
-				return top - z <= SKIN / kpx ? SOL$1 : CORPS;
+				return top - z <= SKIN / kpx ? SOL$2 : CORPS;
 			}
 		}));
 	}
@@ -52007,7 +53253,7 @@
 	function volumeFrames(field, o) {
 		if (field !== "height") return null;
 		const e = decorDepart("pose"), under = sousDecor("pose"), ref = grid(under), s = ref.step, g0 = grid([...under, e]);
-		return render(lin$2(5, 60).map((h) => {
+		return render(lin$3(5, 60).map((h) => {
 			const heights = Float32Array.from(g0.heights), calque = new Uint8Array(g0.nx * g0.ny * 4);
 			for (let j = 0; j < g0.ny; j++) for (let i = 0; i < g0.nx; i++) {
 				if (footSdf(e, i * s, j * s) >= 0) continue;
@@ -52116,9 +53362,9 @@
 	}
 	// src/view/illusPierres.ts
 	var N = 10;
-	var lin$1 = (lo, hi) => Array.from({ length: N }, (_, k) => lo + (hi - lo) * k / 9);
+	var lin$2 = (lo, hi) => Array.from({ length: N }, (_, k) => lo + (hi - lo) * k / 9);
 	var PIERRES_SCENES = {
-		"wall.stone": lin$1(STONE_BOUNDS[0] + 1, 14),
+		"wall.stone": lin$2(STONE_BOUNDS[0] + 1, 14),
 		"wall.laying": [
 			0,
 			1,
@@ -52145,8 +53391,8 @@
 			2,
 			3
 		],
-		"wall.variation": lin$1(0, 1),
-		"wall.bury": lin$1(0, Math.min(8, BURY_MAX)),
+		"wall.variation": lin$2(0, 1),
+		"wall.bury": lin$2(0, Math.min(8, BURY_MAX)),
 		"walledTerrace.laying": [
 			0,
 			1,
@@ -52163,8 +53409,8 @@
 			.8,
 			1
 		],
-		"walledTerrace.stone": lin$1(STONE_BOUNDS[0] + 1, 14),
-		"walledTerrace.variation": lin$1(0, 1),
+		"walledTerrace.stone": lin$2(STONE_BOUNDS[0] + 1, 14),
+		"walledTerrace.variation": lin$2(0, 1),
 		"walledTerrace.copingStyle": [
 			0,
 			1,
@@ -52181,10 +53427,10 @@
 			false,
 			true
 		],
-		"walledTerrace.pillarRise": lin$1(PILLAR_RISE_BOUNDS[0], 12),
-		"walledTerrace.pillarOut": lin$1(PILLAR_OUT_BOUNDS[0], PILLAR_OUT_BOUNDS[1]),
-		"wall.batter": lin$1(BATTER_BOUNDS[0], BATTER_BOUNDS[1]),
-		"walledTerrace.batter": lin$1(BATTER_BOUNDS[0], BATTER_BOUNDS[1])
+		"walledTerrace.pillarRise": lin$2(PILLAR_RISE_BOUNDS[0], 12),
+		"walledTerrace.pillarOut": lin$2(PILLAR_OUT_BOUNDS[0], PILLAR_OUT_BOUNDS[1]),
+		"wall.batter": lin$2(BATTER_BOUNDS[0], BATTER_BOUNDS[1]),
+		"walledTerrace.batter": lin$2(BATTER_BOUNDS[0], BATTER_BOUNDS[1])
 	};
 	var COUPE = /* @__PURE__ */ new Set(["batter"]);
 	var PILIERS = /* @__PURE__ */ new Set([
@@ -52196,12 +53442,12 @@
 		access: 1,
 		pillars: true
 	} : {};
-	var SOL = [
+	var SOL$1 = [
 		.45,
 		.6,
 		.3
 	];
-	var TERRE = [
+	var TERRE$1 = [
 		.42,
 		.4,
 		.36
@@ -52284,7 +53530,7 @@
 			fen,
 			shade: (k) => (x, z) => {
 				const s = v.sol(x);
-				if (z < s) return s - z < 1.6 / k ? SOL : TERRE;
+				if (z < s) return s - z < 1.6 / k ? SOL$1 : TERRE$1;
 				for (let i = v.polys.length - 1; i >= 0; i--) {
 					const d = dedans(v.polys[i], x, z);
 					if (d >= 0) return v.polys[i].rgb === NOYAU ? NOYAU : d < .9 / k ? JOINT : v.polys[i].rgb;
@@ -52370,7 +53616,7 @@
 			return peindre(240, 160, {
 				fen,
 				shade: (k) => (x, z) => {
-					if (z < z0) return z0 - z < 1.6 / k ? SOL : TERRE;
+					if (z < z0) return z0 - z < 1.6 / k ? SOL$1 : TERRE$1;
 					const i = Math.round((x - fen.x0) / D), j = Math.round((z - fen.y0) / D), o = j * nu + i;
 					if (i < 0 || j < 0 || i >= nu || j >= nv) return null;
 					if (pres[o] === Infinity) return z < z0 + e0.height * .8 ? NOYAU : null;
@@ -52454,6 +53700,175 @@
 		if (COUPE.has(field)) return coupeFrames(kind, field, PIERRES_SCENES[id]);
 		if (field === "relief") return reliefFrames(PIERRES_SCENES[id]);
 		return kind === "wall" ? muretFrames(field, PIERRES_SCENES[id]) : terrasseFrames(field, PIERRES_SCENES[id]);
+	}
+	// src/view/illusCloture.ts
+	var lin$1 = (lo, hi, n = 10) => Array.from({ length: n }, (_, k) => lo + (hi - lo) * k / (n - 1));
+	var SOL = 10;
+	var HERBE = [
+		.45,
+		.6,
+		.3
+	];
+	var TERRE = [
+		.42,
+		.4,
+		.36
+	];
+	var DROIT = [[62, 100], [138, 100]];
+	var COUDE = [
+		[66, 80],
+		[98, 122],
+		[134, 82]
+	];
+	var alterne = (a, b) => [
+		a,
+		b,
+		a,
+		b,
+		a,
+		b
+	];
+	var CLOTURE_SCENES = {
+		"fence": {
+			haut: 46,
+			frames: [...lin$1(15, 40, 5).map((height) => ({
+				style: 0,
+				height
+			})), ...lin$1(10, 30, 5).map((height) => ({
+				style: 1,
+				height
+			}))]
+		},
+		"fence.style": {
+			haut: 46,
+			frames: alterne({
+				style: 0,
+				height: 40
+			}, {
+				style: 1,
+				height: 20
+			})
+		},
+		"fence.height": {
+			haut: 64,
+			frames: lin$1(15, 60).map((height) => ({ height }))
+		},
+		"fence.trunk": {
+			haut: 46,
+			frames: lin$1(4, 12).map((trunk) => ({ trunk }))
+		},
+		"fence.variation": {
+			haut: 46,
+			frames: lin$1(0, 1).map((variation) => ({ variation }))
+		},
+		"fence.tie": {
+			haut: 20,
+			frames: alterne({
+				height: 18,
+				tie: false
+			}, { height: 18 })
+		},
+		"fence.straight": {
+			dessus: true,
+			haut: 0,
+			frames: alterne({
+				ctrl: COUDE,
+				straight: false
+			}, {
+				ctrl: COUDE,
+				straight: true
+			})
+		},
+		"fence.closed": {
+			dessus: true,
+			haut: 0,
+			frames: alterne({
+				ctrl: COUDE,
+				straight: true
+			}, {
+				ctrl: COUDE,
+				straight: true,
+				closed: true
+			})
+		},
+		"fence.point.pointHeight": {
+			haut: 64,
+			frames: lin$1(-20, 20).map((h) => ({
+				ctrl: [
+					DROIT[0],
+					[100, 100],
+					DROIT[1]
+				],
+				pointHeight: [
+					0,
+					h,
+					0
+				]
+			}))
+		}
+	};
+	function clotureFrames(field) {
+		const id = field ? `fence.${field}` : "fence", sc = Object.hasOwn(CLOTURE_SCENES, id) ? CLOTURE_SCENES[id] : null;
+		if (!sc) return null;
+		const hf = new Heightfield(201, 201, 1, (/* @__PURE__ */ new Float32Array(40401)).fill(SOL)), D = .2;
+		const ys = sc.dessus ? 62 : sc.haut + 6, xs = ys * 240 / 160, x0 = 100 - xs / 2, y0 = sc.dessus ? 100 - ys / 2 : 6;
+		const fen = {
+			x0,
+			x1: x0 + xs,
+			y0,
+			y1: y0 + ys
+		}, nu = Math.ceil(xs / D), nv = Math.ceil(ys / D), haut = sc.dessus ? 1 : 2;
+		return sc.frames.map((f) => {
+			const e = {
+				kind: "fence",
+				id: 1,
+				seed: 5,
+				ctrl: DROIT,
+				style: 0,
+				height: 40,
+				straight: true,
+				...f
+			};
+			const pres = new Float32Array(nu * nv).fill(Infinity), rgb = new Float32Array(3 * nu * nv);
+			clotureBois(e, hf).forEach(({ nature, mesh: { positions: P, indices: I } }, rang) => {
+				const c = teinteBois(nature, rang).map((v) => Math.sqrt(v));
+				for (let t = 0; t < I.length; t += 3) {
+					const [a, b, d] = [
+						I[t] * 3,
+						I[t + 1] * 3,
+						I[t + 2] * 3
+					];
+					const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], wx = P[d] - P[a], wy = P[d + 1] - P[a + 1], wz = P[d + 2] - P[a + 2];
+					const X = uy * wz - uz * wy, N = uz * wx - ux * wz, Z = ux * wy - uy * wx, l = Math.hypot(X, N, Z);
+					if (!l || (sc.dessus ? Z <= 1e-9 : N >= -1e-9)) continue;
+					const lum = .35 + .85 * Math.max(0, (-.55 * X - .62 * N + .56 * Z) / l);
+					const A1 = P[a + haut], u1 = haut === 1 ? uy : uz, w1 = haut === 1 ? wy : wz, det = ux * w1 - u1 * wx;
+					if (Math.abs(det) < 1e-12) continue;
+					const lo = (k, o) => Math.max(0, Math.ceil((Math.min(P[a + k], P[b + k], P[d + k]) - o) / D)), hi = (k, o, n) => Math.min(n - 1, Math.floor((Math.max(P[a + k], P[b + k], P[d + k]) - o) / D));
+					for (let j = lo(haut, y0); j <= hi(haut, y0, nv); j++) for (let i = lo(0, x0); i <= hi(0, x0, nu); i++) {
+						const x = x0 + i * D - P[a], z = y0 + j * D - A1, r = (x * w1 - z * wx) / det, s = (ux * z - u1 * x) / det;
+						if (r < -1e-6 || s < -1e-6 || r + s > 1 + 1e-6) continue;
+						const p = sc.dessus ? -(P[a + 2] + r * uz + s * wz) : P[a + 1] + r * uy + s * wy, o = j * nu + i;
+						if (p < pres[o]) {
+							pres[o] = p;
+							for (let k = 0; k < 3; k++) rgb[3 * o + k] = c[k] * lum;
+						}
+					}
+				}
+			});
+			return peindre(240, 160, {
+				fen,
+				shade: (k) => (x, z) => {
+					if (!sc.dessus && z < SOL) return SOL - z < 1.6 / k ? HERBE : TERRE;
+					const o = Math.min(nv - 1, Math.max(0, Math.round((z - y0) / D))) * nu + Math.min(nu - 1, Math.max(0, Math.round((x - x0) / D)));
+					return pres[o] < Infinity ? [
+						rgb[3 * o],
+						rgb[3 * o + 1],
+						rgb[3 * o + 2]
+					] : sc.dessus ? HERBE : null;
+				}
+			});
+		});
 	}
 	// src/view/illusKey.ts
 	var illusId = (k) => k.field ? `${k.kind}.${k.field}` : k.kind;
@@ -54284,6 +55699,10 @@
 		if ((key.kind === "wall" || key.kind === "walledTerrace") && key.field) {
 			const fr = pierresFrames(key.kind, key.field, o);
 			if (fr) return shown(t0, fr);
+		}
+		if (key.kind === "fence") {
+			const fr = clotureFrames(key.field);
+			return fr ? shown(t0, fr) : null;
 		}
 		if (key.kind === "rocheReelle" || key.kind === "traces" || key.kind === "solLibre") {
 			const fr = planFrames(key.kind, key.field ?? "", 240, 160);
@@ -56452,7 +57871,7 @@ ${tete}${m.feuilles.map((f) => `<div class="p">${f.svg}</div>`).join("\n")}
 					sites: full.sites,
 					dropped: full.dropped,
 					underDropped: full.under.dropped,
-					maxHeight: req.comp ? full.height.max() : weldedTop(full.height, full.landscape?.elements, full.accessoires),
+					maxHeight: req.comp ? full.height.max() : weldedTop(full.height, full.landscape?.elements, full.accessoires, full.cfg),
 					playable: pente ? pente.playable : playableShare(full.height),
 					steep: pente ? pente.steep : steepShare(full.height),
 					fingerprint: full.height.fingerprint(),
@@ -68443,8 +69862,8 @@ function lireNombreTexte(t, lang) {
 }
 var NB = String.raw`\d+(?:[  ]\d{3})*(?:,\d{3})*(?:[.,]\d+)?`;
 var SIGNE = String.raw`[-−+±]?`;
-var LIEN$1 = String.raw`(?:\s*[×x–;-]\s*|\s+(?:à|to|et|and|ou|or)\s+)`;
-var RE_MESURE = new RegExp(String.raw`(${SIGNE}${NB}(?:${LIEN$1}${SIGNE}${NB})*)(\s?)(mm|cm|dm|m)([²³]?)(?![\p{L}\d/²³])`, "gu");
+var LIEN$2 = String.raw`(?:\s*[×x–;-]\s*|\s+(?:à|to|et|and|ou|or)\s+)`;
+var RE_MESURE = new RegExp(String.raw`(${SIGNE}${NB}(?:${LIEN$2}${SIGNE}${NB})*)(\s?)(mm|cm|dm|m)([²³]?)(?![\p{L}\d/²³])`, "gu");
 var RE_NOMBRE = new RegExp(String.raw`(?:(?<=^|[\s×x(])(${SIGNE}))?(${NB})`, "g");
 var RE_TAUX = new RegExp(String.raw`(${SIGNE}${NB})(\s?)(g|kg|€|\$)\/(dm²|m²)`, "g");
 var FACTEURS = {
@@ -69637,6 +71056,25 @@ var EN$1 = {
 	"Cliquer pour poser une place pavée (sa bordure s’ouvre aux routes)": "Click to place a paved square (its kerb opens where roads enter)",
 	"Cliquer pour poser des paliers à murs de soutènement": "Click to place terraces with retaining walls",
 	"Muret de pierres": "Stone wall",
+	"Style": "Style",
+	"Soudée aux dalles à l’export, sans support ; elle suit le sol.": "Welded to the tiles on export, no support needed; it follows the ground.",
+	"Palissade de pieux : troncs serrés, taillés en pointe. Clôture tressée : branches passées devant puis derrière des piquets. Changer de style remet une hauteur de ce style.": "Stake palisade: tightly packed logs, sharpened to a point. Woven fence: branches passing in front of then behind stakes. Changing style sets a height suited to it.",
+	"Segments droits entre les points de passage, angles vifs ; décoché : courbe lissée qui passe par les points. Une clôture tressée pose un poteau à chaque angle.": "Straight segments between waypoints, sharp corners; unticked: a smooth curve through the points. A woven fence puts a post at each corner.",
+	"La clôture revient au premier point et forme un enclos. Trois points au moins.": "The fence returns to the first point and forms an enclosure. At least three points.",
+	"Hauteur au-dessus du sol, comptée du côté haut sur une pente : de 15 à 80 mm pour une palissade (jusqu’aux pointes), de 10 à 40 mm pour une clôture tressée (haut des branches ; les piquets dépassent de 2 à 4 mm).": "Height above the ground, measured from the high side on a slope: 15 to 80 mm for a palisade (up to the points), 10 to 40 mm for a woven fence (top of the branches; the stakes stick out 2 to 4 mm).",
+	"Diamètre moyen des pieux ; chacun a le sien, un peu plus ou un peu moins. Plus fins, ils sont plus nombreux.": "Average diameter of the stakes; each has its own, slightly more or less. Thinner ones are more numerous.",
+	"Un lien passe de pieu en pieu, sur les deux faces, au tiers de la hauteur.": "A binding runs from stake to stake, on both faces, at a third of the height.",
+	"Irrégularité du bois : 0 % range des bois presque pareils, 100 % les fait très inégaux, en épaisseur, en hauteur et en inclinaison.": "Irregularity of the wood: 0% lines up nearly identical pieces, 100% makes them very uneven in thickness, height and lean.",
+	"Hauteur de la clôture à ce point de passage ; elle se fond avec celle des points voisins. De 15 à 80 mm pour une palissade, de 10 à 40 mm pour une clôture tressée.": "Height of the fence at this waypoint; it blends with that of the neighbouring points. 15 to 80 mm for a palisade, 10 to 40 mm for a woven fence.",
+	"Clôture en bois": "Wooden fence",
+	"Palissade de pieux": "Stake palisade",
+	"Clôture tressée": "Woven fence",
+	"Diamètre des pieux": "Stake diameter",
+	"Lien entre les pieux": "Binding between stakes",
+	"Irrégularité du bois": "Wood irregularity",
+	"Autre agencement du bois": "Another wood layout",
+	"pieux ou tressage, imprimés": "stakes or weave, printed",
+	"Cliquer les points de la clôture ; double-clic ou Entrée pour finir, Maj pour un angle droit (palissade de pieux ou clôture tressée, soudée aux dalles à l’export)": "Click the points of the fence; double-click or Enter to finish, Shift for a right angle (stake palisade or woven fence, welded to the tiles on export)",
 	"Cliquer les points du muret ; double-clic ou Entrée pour finir (pierres soudées aux dalles à l’export)": "Click the points of the wall; double-click or Enter to finish (stones welded to the tiles on export)",
 	"Cliquer les points du muret ; double-clic ou Entrée pour finir, Maj pour un angle droit (pierres soudées aux dalles à l’export)": "Click the points of the wall; double-click or Enter to finish, Shift for a right angle (stones welded to the tiles on export)",
 	"Voie ferrée": "Railway track",
@@ -71508,7 +72946,7 @@ function convertLossesEn(list) {
 		const m = /^(\d+) (.+)$/.exec(x);
 		if (!m) return x;
 		const w = m[2];
-		return /^modèles? importés?$/.test(w) ? pluralEn(m[1], "imported model", "imported models") : /^ponts?$/.test(w) ? pluralEn(m[1], "bridge", "bridges") : /^décors? rapportés?$/.test(w) ? pluralEn(m[1], "add-on decor piece", "add-on decor pieces") : /^murets? de pierres$/.test(w) ? pluralEn(m[1], "stone wall", "stone walls") : /^voies? ferrées?$/.test(w) ? pluralEn(m[1], "railway", "railways") : x;
+		return /^modèles? importés?$/.test(w) ? pluralEn(m[1], "imported model", "imported models") : /^ponts?$/.test(w) ? pluralEn(m[1], "bridge", "bridges") : /^décors? rapportés?$/.test(w) ? pluralEn(m[1], "add-on decor piece", "add-on decor pieces") : /^clôtures? en bois$/.test(w) ? pluralEn(m[1], "wooden fence", "wooden fences") : /^murets? de pierres$/.test(w) ? pluralEn(m[1], "stone wall", "stone walls") : /^voies? ferrées?$/.test(w) ? pluralEn(m[1], "railway", "railways") : x;
 	}).join(", ");
 }
 var AUTO_FAM = {
@@ -71835,7 +73273,7 @@ var EN_PATTERNS = [
 	[/^Le flanc ramène le relief sur ([\d,]+) mm du bord pour la plaine \(à ([\d,]+) mm\), et jusqu'à ([\d,]+) mm là où le relief est plus haut\.$/, (m) => `The flank brings the relief down over ${n(m[1])} mm of the edge for the plain (at ${n(m[2])} mm), and up to ${n(m[3])} mm where the relief is higher.`],
 	[/^Le bord n'entame pas la plaine \(à ([\d,]+) mm\), mais rabat le relief plus haut jusqu'à ([\d,]+) mm du bord\.$/, (m) => `The edge does not cut into the plain (at ${n(m[1])} mm), but brings higher relief down up to ${n(m[2])} mm from the edge.`],
 	[/^Entamé par le bord de ([\d,]+) mm : trop grand pour la pièce à cet endroit\.$/, (m) => `Cut into by the edge by ${n(m[1])} mm: too large for the piece at this spot.`],
-	[/^Parement (?:à ([\d,]+) mm du contour de la pièce|sorti de la pièce de ([\d,]+) mm) en (-?[\d,]+) ; (-?[\d,]+) mm \(à ([\d,]+) mm du début du tracé\), et à moins de ([\d,]+) mm sur ([\d,]+) mm : le bord n’a plus la place d’y descendre en pente, et les pierres qui dépassent du contour sont coupées\. Écarter le muret du bord, ou agrandir la pièce\.$/, (m) => `${m[1] !== void 0 ? `Face ${n(m[1])} mm from the piece outline` : `Face sticks out of the piece by ${n(m[2])} mm`} at ${n(m[3])}, ${n(m[4])} mm (${n(m[5])} mm from the start of its line), and under ${n(m[6])} mm over ${n(m[7])} mm: the edge has no room left to slope down there, and the stones that stick out of the outline are cut off. Move the wall away from the edge, or enlarge the piece.`],
+	[/^Parement (?:à ([\d,]+) mm du contour de la pièce|sorti de la pièce de ([\d,]+) mm) en (-?[\d,]+) ; (-?[\d,]+) mm \(à ([\d,]+) mm du début du tracé\), et à moins de ([\d,]+) mm sur ([\d,]+) mm : le bord n’a plus la place d’y descendre en pente, et les (pierres|bois) qui dépassent du contour sont coupée?s\. Écarter (?:le muret|la clôture) du bord, ou agrandir la pièce\.$/, (m) => `${m[1] !== void 0 ? `Face ${n(m[1])} mm from the piece outline` : `Face sticks out of the piece by ${n(m[2])} mm`} at ${n(m[3])}, ${n(m[4])} mm (${n(m[5])} mm from the start of its line), and under ${n(m[6])} mm over ${n(m[7])} mm: the edge has no room left to slope down there, and the ${m[8] === "bois" ? "wood pieces" : "stones"} that stick out of the outline are cut off. Move the ${m[8] === "bois" ? "fence" : "wall"} away from the edge, or enlarge the piece.`],
 	[/^Ajusté (à la pièce|au plus petit) : taille à (\d+) %(?:, hauteur ([\d,]+) → ([\d,]+) mm)?(?:, déplacé de ([\d,]+) mm vers le cœur de la pièce)?\.( Le bord l'entame encore\.)?$/, (m) => `${m[1] === "à la pièce" ? "Fitted to the piece" : "Fitted to the smallest size"}: size at ${m[2]}%${m[3] ? `, height ${n(m[3])} → ${n(m[4])} mm` : ""}${m[5] ? `, moved ${n(m[5])} mm towards the heart of the piece` : ""}.${m[6] ? " The edge still cuts into it." : ""}`],
 	[/^Ajusté sans baisser(, au plus petit)? : plan à (\d+) %, hauteur gardée \(([\d,]+) mm\), rebord à (\d+)°(?:, déplacé de ([\d,]+) mm vers le cœur de la pièce)?\.( Le bord l'entame encore\.)?$/, (m) => `Fitted without lowering${m[1] ? ", smallest size" : ""}: plan at ${m[2]}%, height kept (${n(m[3])} mm), rim at ${m[4]}°${m[5] ? `, moved ${n(m[5])} mm towards the heart of the piece` : ""}.${m[6] ? " The edge still cuts into it." : ""}`],
 	[/^Sans baisser, le rebord passerait à (\d+)° \(plus de (\d+)°\) : « Ajuster à la pièce » baisse aussi la hauteur\.$/, (m) => `Without lowering, the rim would reach ${m[1]}° (more than ${m[2]}°): “Fit to the piece” lowers the height too.`],
@@ -72282,6 +73720,8 @@ var EN_PATTERNS = [
 	[/^Parapet limité à ([\d,]+) mm : le mur entier fait au plus 60 mm\.$/, (m) => `Parapet limited to ${n(m[1])} mm: the whole wall is at most 60 mm.`],
 	[/^L’accès sort (de la pièce|de la table) : il lui faut environ (\d+) mm devant le mur, il en reste (\d+) \(estimation sur la hauteur de la terrasse\)\.$/, (m) => `The access runs out of the ${m[1] === "de la pièce" ? "piece" : "table"}: it needs about ${m[2]} mm in front of the wall, ${m[3]} are left (estimate from the terrace height).`],
 	[/^Le mur dépasse le remblai de ([\d,]+) mm \(parapet\)\.$/, (m) => `The wall rises ${n(m[1])} mm above the fill (parapet).`],
+	[/^Clôture tressée de ([\d,]+) mm de haut, branches de 2 mm entre des piquets\.$/, (m) => `Woven fence ${n(m[1])} mm high, 2 mm branches between stakes.`],
+	[/^Palissade de ([\d,]+) mm de haut, pieux de ([\d,]+) mm\.$/, (m) => `Palisade ${n(m[1])} mm high, ${n(m[2])} mm stakes.`],
 	[/^Pierres sèches de ([\d,]+) mm de haut sur ([\d,]+) mm(, avec couronnement)?, soudées aux dalles à l'export\.$/, (m) => `Dry stones ${n(m[1])} mm high by ${n(m[2])} mm${m[3] ? ", with coping" : ""}, welded to the tiles on export.`],
 	[/^(O|S|HO|TT|N) ([\d,]+) mm$/, (m) => `${m[1]} ${n(m[2])} mm`],
 	[/^Banquette de ballast de ([\d,]+) mm de large \(écartement ([\d,]+) \+ 2 marges de ([\d,]+)\), pente en long ≤ ([\d,]+) %, sans rails ni traverses\.$/, (m) => `Ballast bed ${n(m[1])} mm wide (gauge ${n(m[2])} + 2 margins of ${n(m[3])}), lengthwise slope ≤ ${n(m[4])}%, without rails or sleepers.`],
@@ -74936,7 +76376,7 @@ var WALL_MAX = {
 var BURY_MAX = WALL_MAX.height - 2;
 var OUT = .8;
 var SAMPLE$3 = 1;
-var fr$8 = (v) => decimal(String(Math.round(v * 10) / 10));
+var fr$9 = (v) => decimal(String(Math.round(v * 10) / 10));
 var wallClosed = (e) => e.closed === true && e.ctrl.length >= 3;
 function wallLoop(e) {
 	const c = e.ctrl, n = c.length, h = e.pointHeight && e.pointHeight.length === n ? e.pointHeight : void 0;
@@ -75319,7 +76759,7 @@ var wall = {
 			seed: nextSeed(e.seed)
 		})
 	}],
-	help: (e) => `Pierres sèches de ${fr$8(e.height)} mm de haut sur ${fr$8(e.thickness)} mm${e.coping ? ", avec couronnement" : ""}, soudées aux dalles à l'export.${buryNote(e)} ${MODE_HELP[wallMode(e)]} ${POINT_HELP} ${LINE_HELP}`,
+	help: (e) => `Pierres sèches de ${fr$9(e.height)} mm de haut sur ${fr$9(e.thickness)} mm${e.coping ? ", avec couronnement" : ""}, soudées aux dalles à l'export.${buryNote(e)} ${MODE_HELP[wallMode(e)]} ${POINT_HELP} ${LINE_HELP}`,
 	fix: (e) => typeof e.bench === "number" && Number.isFinite(e.bench) && (e.bench < 0 || e.bench > 60) ? {
 		...e,
 		bench: Math.min(60, Math.max(0, e.bench))
@@ -75491,7 +76931,7 @@ var clampWall = (e) => ({
 	height: Math.min(WALL_MAX.height, Math.max(WALL_MIN.height, Number.isFinite(e.height) ? e.height : 12)),
 	thickness: Math.min(WALL_MAX.thickness, Math.max(WALL_MIN.thickness, Number.isFinite(e.thickness) ? e.thickness : 7))
 });
-var buryNote = (e) => typeof e.bury === "number" && e.bury > wallBury(e) + 1e-9 ? ` Enfoncement limité à ${fr$8(wallBury(e))} mm : la hauteur moins 2 mm.` : "";
+var buryNote = (e) => typeof e.bury === "number" && e.bury > wallBury(e) + 1e-9 ? ` Enfoncement limité à ${fr$9(wallBury(e))} mm : la hauteur moins 2 mm.` : "";
 var wallBury = (e) => optional(e.bury, 1, 0, Math.max(0, clampWall(e).height - 2));
 function muretDePierresDepuis(d, cfg) {
 	const base = wall.create(d.id, d.seed, d.x, d.y, cfg);
@@ -76050,6 +77490,203 @@ function wallsOf(els) {
 	else if (e.kind === "walledTerrace") out.push(terraceWall(e));
 	return out;
 }
+// src/core/operators/clotureTrace.ts
+var CLOTURE_STYLES = ["Palissade de pieux", "Clôture tressée"];
+var TRUNK_BOUNDS = [4, 12];
+var TRUNK_DEF = 6.5;
+var HAUTEURS = [{
+	min: 15,
+	max: 80,
+	def: 40
+}, {
+	min: 10,
+	max: 40,
+	def: 20
+}];
+var BOIS_MIN = 1.2;
+var PIQUET = 2.2;
+var POTEAU = 3.8;
+var styleOf = (e) => Math.round(optional(e.style, 0, 0, 1)) === 1 ? 1 : 0;
+var trunkOf = (e) => optional(e.trunk, TRUNK_DEF, TRUNK_BOUNDS[0], TRUNK_BOUNDS[1]);
+var boisVariation = (e) => optional(e.variation, .5, 0, 1);
+var borne$5 = (e, h) => {
+	const b = HAUTEURS[styleOf(e)];
+	return Math.min(b.max, Math.max(b.min, Number.isFinite(h) ? h : b.def));
+};
+var clotureHaut = (e) => borne$5(e, e.height);
+var clotureHautAuPoint = (e, i) => borne$5(e, clotureHaut(e) + (e.pointHeight?.[i] ?? 0));
+var clotureLarge = (e) => styleOf(e) ? 5.2 : trunkOf(e) * 1.1;
+var commeMuret = (e) => ({
+	kind: "wall",
+	id: e.id,
+	seed: e.seed,
+	ctrl: e.ctrl,
+	height: clotureHaut(e),
+	thickness: clotureLarge(e),
+	coping: false,
+	straight: e.straight,
+	retain: false,
+	...e.closed ? { closed: true } : {},
+	...e.pointHeight ? { pointHeight: e.pointHeight } : {}
+});
+var clotureTrack = (e) => wallTrack(commeMuret(e));
+function clotureTrackPose(e, T) {
+	const t = clotureTrack(e), w = styleOf(e) ? 3.4 : trunkOf(e) * .575 + (e.tie === false ? .3 : 1.1);
+	if (!(T > 0)) return t;
+	let pts = null;
+	for (const i of [0, 1]) {
+		const P = pts ?? t.pts, n = P.length, joint = (k) => Math.round(P[k][i] / T);
+		const longe = P.map((p, k) => {
+			const a = P[Math.max(0, k - 1)], b = P[Math.min(n - 1, k + 1)], m = joint(k);
+			return m > 0 && Math.abs(p[i] - m * T) < w && Math.abs(b[i] - a[i]) < .5 * Math.hypot(b[0] - a[0], b[1] - a[1]);
+		});
+		for (let k = 0; k < n; k++) {
+			if (!longe[k]) continue;
+			let f = k;
+			while (f + 1 < n && longe[f + 1] && joint(f + 1) === joint(k)) f++;
+			const m = joint(k) * T, d = (q) => P[q][i] - m, cote = (q) => d(q) < 0 ? -1 : 1;
+			let s0 = cote(k), s1 = cote(f);
+			if (k === 0 && f === n - 1) {
+				let s = 0;
+				for (let q = k; q <= f; q++) s += d(q);
+				if (Math.max(...P.map((_, q) => Math.abs(d(q)))) < w / 2 || t.loop) s0 = s1 = s < 0 ? -1 : 1;
+			}
+			let bascule = f + 1;
+			if (s0 !== s1) {
+				let c = 0, mieux = Infinity;
+				for (let q = k; q <= f; q++) c += Math.abs(s1 * w - d(q));
+				for (let q = k; q <= f; q++) {
+					c += Math.abs(s0 * w - d(q)) - Math.abs(s1 * w - d(q));
+					if (c < mieux) {
+						mieux = c;
+						bascule = q + 1;
+					}
+				}
+			}
+			pts ??= t.pts.map((p) => [p[0], p[1]]);
+			for (let q = k; q <= f; q++) pts[q][i] = m + (q < bascule ? s0 : s1) * w;
+			k = f;
+		}
+	}
+	if (!pts) return t;
+	const cum = [0], X = pts.map((p) => p[0]), Y = pts.map((p) => p[1]);
+	for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + Math.hypot(X[k] - X[k - 1], Y[k] - Y[k - 1]));
+	return {
+		pts,
+		cum,
+		len: cum[cum.length - 1],
+		box: [
+			Math.min(...X),
+			Math.max(...X),
+			Math.min(...Y),
+			Math.max(...Y)
+		],
+		...t.loop ? { loop: true } : {}
+	};
+}
+function clotureHautLe(e, t) {
+	const w = commeMuret(e), lp = wallClosed(w) ? wallLoop(w) : null, h = clotureHaut(e);
+	const off = offsetsAlong(lp ? lp.ctrl : e.ctrl, lp ? lp.heights : e.pointHeight, t.cum, 1);
+	return off ? (a) => borne$5(e, h + off(wrapA(t, a))) : () => h;
+}
+function cloturePied(hf, e, t) {
+	const m = commeMuret(e), lo = wallFoot(hf, m, t), hi = wallFoot(hf, m, t, true);
+	return {
+		bas: (a, w) => footMin(t, lo, a - w, a + w),
+		haut: (a, w) => footMax(t, hi, a - w, a + w)
+	};
+}
+function repere$1(t, a0) {
+	const a = wrapA(t, a0), c = t.cum, P = t.pts;
+	let lo = 0, hi = c.length - 1;
+	while (hi - lo > 1) {
+		const m = lo + hi >> 1;
+		if (c[m] <= a) lo = m;
+		else hi = m;
+	}
+	const l = c[hi] - c[lo] || 1, tx = (P[hi][0] - P[lo][0]) / l, ty = (P[hi][1] - P[lo][1]) / l;
+	return [
+		P[lo][0] + tx * (a - c[lo]),
+		P[lo][1] + ty * (a - c[lo]),
+		tx,
+		ty
+	];
+}
+var ANGLE = 28 * Math.PI / 180;
+var FENETRE$1 = 3;
+function arrets(e, t, T = 0) {
+	const out = [], L = t.len, D = 6;
+	if (!t.loop) out.push({
+		a: 0,
+		type: "bout"
+	}, {
+		a: L,
+		type: "bout"
+	});
+	const pose = (a, type, d) => {
+		if (out.some((o) => {
+			const g = Math.abs(o.a - a);
+			return (t.loop ? Math.min(g, L - g) : g) < d;
+		})) return;
+		out.push({
+			a,
+			type
+		});
+	};
+	const tourne = (a) => {
+		const [, , x0, y0] = repere$1(t, a - FENETRE$1), [, , x1, y1] = repere$1(t, a + FENETRE$1);
+		return Math.abs(Math.atan2(x0 * y1 - y0 * x1, x0 * x1 + y0 * y1));
+	};
+	const sommets = ctrlAbscissas(wallClosed(commeMuret(e)) ? wallLoop(commeMuret(e)).ctrl : e.ctrl, 1, t.cum).filter((a) => a > 1e-6 && a < L - 1e-6);
+	if (e.straight) {
+		for (const a of sommets) if (tourne(a) > ANGLE) pose(a, "coin", D / 2);
+	}
+	const serre = [];
+	for (let a = 0; a < L; a += 1) {
+		const g = tourne(a);
+		if (g > 2 * ANGLE) serre.push([a, g]);
+	}
+	serre.sort((p, q) => q[1] - p[1] || p[0] - q[0]);
+	for (const [a] of serre) pose(a, "coin", D);
+	if (T > 0) {
+		const P = t.pts;
+		for (let k = 0; k + 1 < P.length; k++) for (const i of [0, 1]) {
+			const p = P[k][i], q = P[k + 1][i], l = t.cum[k + 1] - t.cum[k];
+			for (let m = Math.ceil(Math.min(p, q) / T); m * T <= Math.max(p, q) && p !== q; m++) {
+				if (m <= 0 || Math.abs(q - p) < .5 * l) continue;
+				pose(t.cum[k] + l * (m * T - p) / (q - p), "joint", D);
+			}
+		}
+	}
+	out.sort((p, q) => p.a - q.a);
+	return styleOf(e) ? poteauxDeCote(out, t, T) : out;
+}
+function poteauxDeCote(stops, t, T) {
+	const L = t.len, fixes = stops.filter((s) => s.type !== "joint").map((s) => s.a), out = [...stops];
+	if (t.loop) fixes.push((fixes[0] ?? 0) + L);
+	if (fixes.length < 2) fixes.unshift(0);
+	const loin = (a) => out.every((o) => {
+		const g = Math.abs(o.a - a) % L;
+		return (t.loop ? Math.min(g, L - g) : g) >= 9;
+	}) && repere$1(t, a).slice(0, 2).every((c) => !(T > 0) || Math.round(c / T) <= 0 || Math.abs(c - Math.round(c / T) * T) > 2.5);
+	for (let i = 0; i + 1 < fixes.length; i++) {
+		const l = fixes[i + 1] - fixes[i], n = Math.round(l / 80);
+		for (let k = 1; k < n; k++) for (let d = 0; d <= 16; d++) {
+			const g = d * 1.5, a = [g, -g].map((s) => fixes[i] + l * k / n + s).map((v) => t.loop ? v % L : v).find(loin);
+			if (a !== void 0) {
+				out.push({
+					a,
+					type: "coin"
+				});
+				break;
+			}
+		}
+	}
+	return out.sort((p, q) => p.a - q.a);
+}
+var estCloture = (e) => e.kind === "fence";
+var cloturesOf = (els) => (els ?? []).filter(estCloture).filter((e) => e.ctrl.length >= 2);
+var emprisesOf = (els) => [...wallsOf(els), ...cloturesOf(els).map(commeMuret)];
 // src/core/models/rognage.ts
 var BOITE_CLES = [
 	"rgX0",
@@ -77382,7 +79019,7 @@ function wallSdf(e) {
 	};
 }
 function blockingElements(elements, crossable = () => false) {
-	return elements.filter((e) => (e.kind === "wall" ? e.ctrl.length >= 2 : e.kind === "decor" || e.kind === "walledTerrace") && !crossable(e));
+	return elements.filter((e) => (e.kind === "wall" || e.kind === "fence" ? e.ctrl.length >= 2 : e.kind === "decor" || e.kind === "walledTerrace") && !crossable(e));
 }
 function blockerField(elements, nx, ny, step) {
 	if (!elements || !elements.length) return null;
@@ -77404,7 +79041,7 @@ function blockerField(elements, nx, ny, step) {
 		}
 	};
 	for (const e0 of elements) {
-		const e = e0.kind === "walledTerrace" ? terraceWall(e0) : e0;
+		const e = e0.kind === "walledTerrace" ? terraceWall(e0) : e0.kind === "fence" ? commeMuret(e0) : e0;
 		if (e.kind === "wall") {
 			if (e.ctrl.length < 2) continue;
 			const w = wallSdf(e), P = w.t.pts, R = w.reach + band + step;
@@ -78490,6 +80127,7 @@ function defaultProps(e) {
 		case "wall":
 		case "border":
 		case "walledTerrace": return PROP.couvertBas;
+		case "fence": return Math.max(...e.ctrl.map((_, i) => clotureHautAuPoint(e, i))) >= 25 ? PROP.couvertHaut : PROP.couvertBas;
 		case "stones":
 		case "stream": return PROP.difficile;
 		case "lava": return PROP.dangereux;
@@ -80689,6 +82327,146 @@ function pointAt$1(t, a) {
 		dx
 	];
 }
+// src/core/operators/cloture.ts
+var fr$8 = (v) => decimal(String(Math.round(v * 10) / 10));
+var ferme = (e) => e.closed === true && e.ctrl.length >= 3;
+var BAS$1 = Math.min(...HAUTEURS.map((h) => h.min));
+var HAUT = Math.max(...HAUTEURS.map((h) => h.max));
+function ranger$1(e) {
+	const h = clotureHaut(e), b = HAUTEURS[styleOf(e)], p = e.pointHeight?.map((o) => Math.min(b.max, Math.max(b.min, h + o)) - h);
+	const change = p?.some((o, i) => o !== e.pointHeight[i]);
+	return h === e.height && !change ? e : {
+		...e,
+		height: h,
+		...p ? { pointHeight: p } : {}
+	};
+}
+var cloture = {
+	kind: "fence",
+	label: "Clôture en bois",
+	version: 1,
+	line: true,
+	pointLift: {
+		key: "pointHeight",
+		base: "height",
+		min: BAS$1,
+		max: HAUT,
+		label: "Hauteur"
+	},
+	create: (id, seed, x, y, cfg) => {
+		const k = Math.max(.35, (cfg.scale?.figure ?? 28) / 28), b = HAUTEURS[0];
+		return {
+			kind: "fence",
+			id,
+			seed,
+			ctrl: [[x, y]],
+			style: 0,
+			height: Math.min(b.max, Math.max(b.min, Math.round(b.def * k))),
+			straight: false
+		};
+	},
+	fields: [
+		{
+			key: "style",
+			label: "Style",
+			type: "choice",
+			choices: [...CLOTURE_STYLES],
+			set: (e, v) => styleOf(e) === Number(v) ? e : {
+				...e,
+				style: Number(v),
+				height: Math.max(HAUTEURS[Number(v) ? 1 : 0].min, Math.round(clotureHaut(e) * HAUTEURS[Number(v) ? 1 : 0].def / HAUTEURS[styleOf(e)].def))
+			}
+		},
+		{
+			key: "straight",
+			label: "Tracé droit (angles vifs)",
+			type: "bool"
+		},
+		{
+			key: "closed",
+			expert: true,
+			label: "Fermer le tracé",
+			type: "bool",
+			when: (e) => e.ctrl.length >= 3
+		},
+		{
+			key: "height",
+			label: "Hauteur",
+			unit: "mm",
+			bounds: [BAS$1, HAUT]
+		},
+		{
+			key: "trunk",
+			expert: true,
+			label: "Diamètre des pieux",
+			unit: "mm",
+			bounds: TRUNK_BOUNDS,
+			def: TRUNK_DEF,
+			when: (e) => styleOf(e) === 0
+		},
+		{
+			key: "tie",
+			expert: true,
+			label: "Lien entre les pieux",
+			type: "bool",
+			def: true,
+			when: (e) => styleOf(e) === 0
+		},
+		{
+			key: "variation",
+			expert: true,
+			label: "Irrégularité du bois",
+			type: "percent",
+			def: .5
+		}
+	],
+	actions: [{
+		label: "Autre agencement du bois",
+		field: "seed",
+		apply: (e) => ({
+			...e,
+			seed: nextSeed(e.seed)
+		})
+	}],
+	help: (e) => `${styleOf(e) ? `Clôture tressée de ${fr$8(clotureHaut(e))} mm de haut, branches de 2 mm entre des piquets.` : `Palissade de ${fr$8(clotureHaut(e))} mm de haut, pieux de ${fr$8(trunkOf(e))} mm.`} Soudée aux dalles à l’export, sans support ; elle suit le sol. ${POINT_HELP} ${LINE_HELP}`,
+	fix: ranger$1,
+	read: (raw, out) => {
+		delete out.style;
+		readOptional(raw, out, "style", 0, 1);
+		out.style = Math.round(out.style ?? 0);
+		readOptional(raw, out, "trunk", TRUNK_BOUNDS[0], TRUNK_BOUNDS[1]);
+		readOptional(raw, out, "variation", 0, 1);
+		if (raw.tie === false) out.tie = false;
+		if (raw.closed === true) out.closed = true;
+		if (typeof out.height === "number") {
+			const b = HAUTEURS[out.style];
+			out.height = Math.min(b.max, Math.max(b.min, out.height));
+		}
+		return readCtrl(raw, out);
+	},
+	hit: (e, x, y) => {
+		const r = clotureLarge(e) / 2 + 1;
+		if (!ferme(e)) return lineHit(e, r, x, y);
+		const t = clotureTrack(e);
+		return distToPolyline(t.pts, x, y) < r ? r * 2 * t.len : null;
+	},
+	move: lineMove,
+	handles: lineHandles,
+	drag: lineDrag,
+	outline: (e) => ferme(e) ? {
+		closed: false,
+		points: clotureTrack(e).pts
+	} : lineOutline(e),
+	prepare: {
+		rank: 2,
+		run: (ctx, e) => {
+			if (e.ctrl.length < 2) return;
+			const t = clotureTrack(e), R = clotureLarge(e) / 2 + 3, [x0, x1, y0, y1] = t.box;
+			ctx.reserved.push((x, y) => x >= x0 - R && x <= x1 + R && y >= y0 - R && y <= y1 + R && frameOf$2(t, x, y).d < R);
+		}
+	},
+	stages: []
+};
 // src/core/operators/crater.ts
 var FOND_MAX = .7;
 var fondOf = (e) => Math.min(FOND_MAX, Math.max(0, e.flatFloor ?? 0));
@@ -81483,7 +83261,7 @@ function encoderCarte(c) {
 		h: base64(new Uint8Array(q.buffer))
 	};
 }
-var CACHE$1 = /* @__PURE__ */ new Map();
+var CACHE$2 = /* @__PURE__ */ new Map();
 var CACHE_MAX = 16;
 function decoderCarte(raw) {
 	if (!raw || typeof raw !== "object") return null;
@@ -81491,7 +83269,7 @@ function decoderCarte(raw) {
 	if (typeof pas !== "number" || !(pas > 0) || pas > 2 || !Number.isInteger(nx) || !Number.isInteger(ny)) return null;
 	if (nx < 2 || ny < 2 || nx * ny > 4e6) return null;
 	if (typeof x0 !== "number" || typeof y0 !== "number" || !Number.isFinite(x0) || !Number.isFinite(y0) || typeof h !== "string") return null;
-	const hit = CACHE$1.get(h);
+	const hit = CACHE$2.get(h);
 	if (hit && hit.pas === pas && hit.nx === nx && hit.ny === ny && hit.x0 === x0 && hit.y0 === y0) return hit;
 	let b;
 	try {
@@ -81512,8 +83290,8 @@ function decoderCarte(raw) {
 		y0,
 		h: out
 	});
-	if (CACHE$1.size >= CACHE_MAX) CACHE$1.delete(CACHE$1.keys().next().value);
-	CACHE$1.set(h, c);
+	if (CACHE$2.size >= CACHE_MAX) CACHE$2.delete(CACHE$2.keys().next().value);
+	CACHE$2.set(h, c);
 	return c;
 }
 function lireCarte(c, x, y) {
@@ -86831,7 +88609,7 @@ var NOMS$1 = [
 	"Sol en planches",
 	"Sol en terre craquelée"
 ];
-var RAIDE$1 = 1;
+var RAIDE$2 = 1;
 var GARDE = /* @__PURE__ */ new Set([
 	SURFACE.eau,
 	SURFACE.lave,
@@ -86927,7 +88705,7 @@ function applique(ctx, e) {
 	forBox(hf, s.box.x0, s.box.x1, s.box.y0, s.box.y1, (q, x, y) => {
 		if (GARDE.has(surf[q]) || contourSd(s, x, y, 1) >= 0) return;
 		const i = q % nx, j = (q - i) / nx, a = i > 0 ? 1 : 0, b = i < nx - 1 ? 1 : 0, c = j > 0 ? 1 : 0, d = j < ny - 1 ? 1 : 0;
-		if (Math.hypot((data[q + b] - data[q - a]) / ((a + b) * step), (data[q + d * nx] - data[q - c * nx]) / ((c + d) * step)) > RAIDE$1) return;
+		if (Math.hypot((data[q + b] - data[q - a]) / ((a + b) * step), (data[q + d * nx] - data[q - c * nx]) / ((c + d) * step)) > RAIDE$2) return;
 		if (surf[q] !== SURFACE.chemin) surf[q] = SURFACE.pave;
 		note?.(q);
 	});
@@ -88827,13 +90605,13 @@ function shapeFalls(s, g, falls, len) {
 	g.level = level;
 }
 var WAVE = 160;
-var memo$8 = /* @__PURE__ */ new WeakMap();
+var memo$9 = /* @__PURE__ */ new WeakMap();
 function streamCourse(s) {
 	const key = `${s.meander}|${s.width}|${s.seed}|${JSON.stringify(s.ctrl)}${s.pointWidth ? JSON.stringify(s.pointWidth) : ""}`;
-	const hit = memo$8.get(s);
+	const hit = memo$9.get(s);
 	if (hit && hit.key === key) return hit.course;
 	const course = computeCourse(s);
-	memo$8.set(s, {
+	memo$9.set(s, {
 		key,
 		course
 	});
@@ -90851,7 +92629,8 @@ var OPERATORS = [
 	walledTerrace,
 	rocheReelle,
 	traces,
-	solLibre
+	solLibre,
+	cloture
 ];
 var BY_KIND = new Map(OPERATORS.map((op) => [op.kind, op]));
 function operatorOf(e) {
@@ -95009,7 +96788,7 @@ function calcule(t) {
 			}
 		}
 	};
-	for (const e0 of wallsOf(L.elements)) {
+	for (const e0 of emprisesOf(L.elements)) {
 		if (e0.ctrl.length < 2) continue;
 		const { w, R, boite: [x0, y0, x1, y1] } = piedMur(e0);
 		vide(x0, y0, x1, y1, (x, y) => {
@@ -97019,6 +98798,7 @@ var KIND_FAMILY = {
 	wall: "zone",
 	walledTerrace: "zone",
 	solLibre: "zone",
+	fence: "zone",
 	decor: "decor"
 };
 var familyOfKind = (k) => KIND_FAMILY[k];
@@ -98750,7 +100530,7 @@ function footprintWeights(elements, nx, ny, gap, step = 2) {
 		}
 	};
 	for (const e0 of elements) {
-		const e = e0.kind === "walledTerrace" ? terraceWall(e0) : e0;
+		const e = e0.kind === "walledTerrace" ? terraceWall(e0) : e0.kind === "fence" ? commeMuret(e0) : e0;
 		if (e.kind === "wall") {
 			if (e.ctrl.length < 2) continue;
 			const w = clampWall(e), t = wallTrack(w), pil = pillarsOn(w, t.len), pw = pillarWidth(w), P = t.pts;
@@ -102929,6 +104709,651 @@ function stoneFaces(e0, stones, bouts) {
 		};
 	});
 }
+// src/core/cloture.ts
+var ENTERRE = 1.5;
+function fut(R) {
+	const n = R[0].length, m = R.length, positions = new Float32Array((n * m + 2) * 3), indices = new Uint32Array(m * n * 6);
+	R.forEach((r, i) => r.forEach((p, j) => positions.set(p, 3 * (i * n + j))));
+	const milieu = (r) => {
+		const c = [
+			0,
+			0,
+			0
+		];
+		for (const p of r) for (let k = 0; k < 3; k++) c[k] += p[k] / n;
+		return c;
+	};
+	positions.set(milieu(R[0]), 3 * n * m);
+	positions.set(milieu(R[m - 1]), 3 * (n * m + 1));
+	let q = 0;
+	for (let i = 0; i + 1 < m; i++) for (let j = 0; j < n; j++) {
+		const a = i * n + j, b = i * n + (j + 1) % n, c = a + n, d = b + n;
+		indices.set([
+			a,
+			b,
+			d,
+			a,
+			d,
+			c
+		], q);
+		q += 6;
+	}
+	for (let j = 0; j < n; j++) {
+		const k = (j + 1) % n;
+		indices.set([
+			n * m,
+			k,
+			j,
+			n * m + 1,
+			(m - 1) * n + j,
+			(m - 1) * n + k
+		], q);
+		q += 6;
+	}
+	return {
+		positions,
+		indices
+	};
+}
+function onde(r, pas) {
+	const v = Array.from({ length: 64 }, () => 2 * r() - 1), p = r() * 64;
+	return (a) => {
+		const u = a / pas + p, i = Math.floor(u), f = u - i, s = f * f * (3 - 2 * f), k = (j) => v[(j % 64 + 64) % 64];
+		return k(i) + (k(i + 1) - k(i)) * s;
+	};
+}
+function tronc(T, rnd) {
+	const H = T.haut - T.bas, N = T.cotes, f2 = rnd() * 7, f3 = rnd() * 7, e2 = .05 * rnd(), e3 = .035 * rnd(), ventre = onde(rnd, 9), torse = (rnd() - .5) * .012;
+	const angles = Array.from({ length: N }, (_, j) => ({
+		th: 2 * Math.PI * j / N,
+		fente: -1
+	}));
+	const fentes = Array.from({ length: T.fentes }, () => ({
+		th: rnd() * 2 * Math.PI,
+		long: H * (.25 + .35 * rnd()),
+		bas: rnd() < .3,
+		prof: .55 + .25 * rnd()
+	}));
+	fentes.forEach((f, i) => {
+		const w = .34 / T.r;
+		for (let j = angles.length - 1; j >= 0; j--) if (Math.abs((angles[j].th - f.th + 9.42478) % 6.28319 - 3.14159) < w * 1.5) angles.splice(j, 1);
+		for (const s of [
+			-1,
+			0,
+			1
+		]) angles.push({
+			th: (f.th + s * w + 6.28319) % 6.28319,
+			fente: s === 0 ? i : -1
+		});
+	});
+	angles.sort((a, b) => a.th - b.th);
+	const veines = angles.map((_, j) => {
+		const o = onde(rnd, 11), k = j % 2 ? .45 + .75 * rnd() : .12 * rnd();
+		return (z) => T.veine * k * (.6 + .5 * o(z));
+	});
+	const base = (th, z) => T.r * (1 + e2 * Math.cos(2 * th - f2) + e3 * Math.cos(3 * th - f3) + .035 * ventre(z));
+	const np = 4 + Math.floor(rnd() * 2.4), p0 = rnd() * 7, plat = BOIS_MIN / 2 + .05, bx = (rnd() - .5) * .3 * T.r, by = (rnd() - .5) * .3 * T.r, serre = plat * .95;
+	const pans = Array.from({ length: np }, (_, i) => ({
+		th: p0 + (i + (rnd() - .5) * .5) * 2 * Math.PI / np,
+		l: T.pointe * (.72 + .5 * rnd())
+	}));
+	const taille = (th, z) => {
+		let m = Infinity;
+		if (T.pointe > 0) for (const p of pans) {
+			const c = Math.cos(th - p.th);
+			if (c < .05) continue;
+			const bout = plat + bx * Math.cos(p.th) + by * Math.sin(p.th), u = Math.min(1, Math.max(0, H - z) / p.l), d = serre + (bout - plat) * Math.min(1, u * 1.5) + (T.r * 1.02 - serre) * (Math.max(0, H - z) / p.l);
+			m = Math.min(m, d / c);
+		}
+		return m;
+	};
+	const rayon = (th, z) => Math.min(base(th, z), taille(th, z));
+	const arc = (z) => T.cx || T.cy ? Math.sin(Math.PI * .88 * Math.min(1, Math.max(0, z / H)) ** (T.ou ?? 1)) : 0;
+	const axe = (z) => {
+		const c = arc(z);
+		return [T.x + T.dx * z + (T.cx ?? 0) * c, T.y + T.dy * z + (T.cy ?? 0) * c];
+	};
+	const nc = Math.max(2, Math.round((H - T.pointe) / 3.2)), nt = T.pointe > 0 ? 4 : 0;
+	const epaule = angles.map(({ th }) => {
+		if (!nt) return H;
+		let a = Math.max(.5, H - 1.6 * T.pointe), b = H;
+		for (let i = 0; i < 18; i++) {
+			const m = (a + b) / 2;
+			if (taille(th, m) > base(th, m)) a = m;
+			else b = m;
+		}
+		return (a + b) / 2;
+	});
+	const zs = Array.from({ length: nc + nt + 1 }, (_, i) => i);
+	const zA = (i, j) => i <= nc ? epaule[j] * i / nc : epaule[j] + (H - epaule[j]) * (i - nc) / nt;
+	const bz = T.pointe > 0 ? 0 : .18, bth = rnd() * 7;
+	return {
+		mesh: fut(zs.map((iz) => angles.map(({ th, fente }, j) => {
+			const z = zA(iz, j);
+			let r = base(th, z);
+			if (fente >= 0) {
+				const f = fentes[fente], u = f.bas ? z : H - z;
+				r -= f.prof * Math.min(1, Math.max(0, (f.long - u) / 3));
+			} else r -= veines[j](z) * (iz === nc && nt ? .5 : 1);
+			if (iz > nc) r = Math.min(r, taille(th, z) - (fente >= 0 && iz < nc + nt ? fentes[fente].prof * (fentes[fente].bas ? 0 : .7) : 0));
+			const t2 = th + torse * z, haut = iz === zs.length - 1;
+			if (haut && T.pointe === 0) r -= .25;
+			const [ax, ay] = axe(z);
+			return [
+				ax + r * Math.cos(t2),
+				ay + r * Math.sin(t2),
+				T.bas + z + (haut ? bz * r * Math.cos(th - bth) : 0)
+			];
+		}))),
+		rayon,
+		axe
+	};
+}
+function clotureBois(e, hf, T = 0) {
+	if (e.ctrl.length < 2) return [];
+	const t = clotureTrackPose(e, T);
+	if (!(t.len > 1)) return [];
+	const pied = cloturePied(hf, e, t);
+	return styleOf(e) ? tressee(e, t, pied, T) : palissade(e, t, pied, hf, T);
+}
+var JOINT = .21;
+var sol = (hf, x, y) => hf.data[Math.min(hf.ny - 1, Math.max(0, Math.round(y / hf.step))) * hf.nx + Math.min(hf.nx - 1, Math.max(0, Math.round(x / hf.step)))];
+var SERRE = .93;
+var presJoint = (c, r, T) => {
+	const m = Math.round(c / T) * T;
+	return T > 0 && m > 0 && Math.abs(c - m) < 1.16 * r ? {
+		m,
+		s: c < m ? -1 : 1
+	} : null;
+};
+var range = (p, t, T) => {
+	const c0 = p.xy ?? repere$1(t, p.a), pres = [c0[0], c0[1]].map((c) => presJoint(c, p.r, T)), [x, y] = pres.map((q, i) => q ? q.m + q.s * 1.1 * p.r : c0[i]);
+	return [
+		x,
+		y,
+		!!(pres[0] || pres[1])
+	];
+};
+function combler(places, t, T) {
+	if (!(T > 0)) return places;
+	const out = [];
+	places.forEach((p, i) => {
+		out.push(p);
+		const q = places[i + 1] ?? (t.loop ? places[0] : void 0);
+		if (!q || q === p) return;
+		const A = range(p, t, T), B = range(q, t, T);
+		if (!(A[2] || B[2]) || Math.hypot(A[0] - B[0], A[1] - B[1]) - p.r - q.r < 1) return;
+		const a = (p.a + q.a + (places[i + 1] ? 0 : t.len)) / 2, [x, y] = repere$1(t, a), loin = (c) => Math.hypot(c[0] - x, c[1] - y), c1 = [A[0], B[1]], c2 = [B[0], A[1]];
+		out.push({
+			a,
+			r: Math.min(p.r, q.r),
+			xy: loin(c1) <= loin(c2) ? c1 : c2
+		});
+	});
+	return out;
+}
+function palissade(e, t, pied, hf, T) {
+	const rnd = mulberry32(subSeed(e.seed, "pieux")), D = trunkOf(e), va = 2 * boisVariation(e), hAt = clotureHautLe(e, t), out = [];
+	const stops = arrets(e, t, T), tires = () => D / 2 * (1 + .13 * va * (2 * rnd() - 1));
+	if (!stops.length) stops.push({
+		a: 0,
+		type: "joint"
+	});
+	const places = [], n = t.loop ? stops.length : stops.length - 1;
+	for (let s = 0; s < n; s++) {
+		const p = stops[s], q = stops[(s + 1) % stops.length], a0 = p.a, L = q.a + (s + 1 >= stops.length ? t.len : 0) - a0;
+		const deb = p.type === "joint", fin = q.type === "joint", bout0 = p.type === "bout" ? D / 2 : 0, bout1 = q.type === "bout" ? D / 2 : 0;
+		const l = L - bout0 - bout1, rs = [];
+		const occupe = () => {
+			let d = 0;
+			for (let i = 0; i < rs.length; i++) d += rs[i] * SERRE * 2;
+			if (!deb) d -= rs[0] * SERRE;
+			if (!fin) d -= rs[rs.length - 1] * SERRE;
+			return d;
+		};
+		rs.push(tires());
+		while (rs.length < 4e3) {
+			const avant = occupe();
+			rs.push(tires());
+			if (occupe() > l && occupe() - l > l - avant) {
+				rs.pop();
+				break;
+			}
+		}
+		if (rs.length < 2 && !(deb && fin)) rs.push(tires());
+		const k = l / Math.max(.1, occupe());
+		let a = a0 + bout0;
+		rs.forEach((r, i) => {
+			if (i || deb) a += r * SERRE * k;
+			if (!(i === rs.length - 1 && !fin && q.type === "coin") || t.loop && stops.length === 1 && i !== rs.length - 1) places.push({
+				a,
+				r: r * Math.min(1.2, Math.max(.94, k))
+			});
+			a += r * SERRE * k;
+		});
+	}
+	const poses = combler(places, t, T), rc = mulberry32(subSeed(e.seed, "courbes"));
+	const ventre = .8 + .5 * rc();
+	const tors = poses.map(({ a }) => {
+		const oui = rc() < .42, s = () => (rc() < .5 ? -1 : 1) * (.6 + .4 * rc()), l = s(), n = .7 * s(), fl = oui ? Math.min(1.7, .036 * hAt(a)) * Math.min(1.3, va) : 0;
+		return {
+			l: l * fl,
+			n: n * fl,
+			libre: true
+		};
+	});
+	poses.forEach((p, i) => {
+		const [x, y, pres] = range(p, t, T);
+		if (pres || [x, y].some((c) => {
+			const m = Math.round(c / T) * T;
+			return T > 0 && m > 0 && Math.abs(c - m) <= p.r + 2.4;
+		})) tors[i] = {
+			l: 0,
+			n: 0,
+			libre: false
+		};
+	});
+	for (let tour = 0; tour < 60; tour++) for (let i = 0; i < (t.loop ? tors.length : tors.length - 1); i++) {
+		const A = tors[i], B = tors[(i + 1) % tors.length], trop = B.l - A.l - .4;
+		if (trop <= 0 || A === B) continue;
+		if (!A.libre) B.l -= trop;
+		else if (!B.libre) A.l += trop;
+		else {
+			A.l += trop / 2;
+			B.l -= trop / 2;
+		}
+	}
+	const troncs = poses.map((p0, i) => {
+		const { a, r } = p0, [xt, yt, tx, ty] = repere$1(t, a), [x0, y0] = p0.xy ?? [xt, yt], H = hAt(a), hi = pied.haut(a, r);
+		const pres = [presJoint(x0, r, T), presJoint(y0, r, T)], [x, y] = range(p0, t, T);
+		const lo = !pres[0] && !pres[1] ? pied.bas(a, r) : Math.min(pied.bas(a, r), ...Array.from({ length: 8 }, (_, k) => sol(hf, x + r * Math.cos(k * .7854), y + r * Math.sin(k * .7854))));
+		const { l: cl, n: cn, libre: aise } = tors[i], pen = aise ? .018 * va : 0, u = (2 * rnd() - 1) * pen, v = (2 * rnd() - 1) * pen, bas = lo - ENTERRE;
+		const haut = Math.max(hi + H * (1 + .055 * va * (2 * rnd() - 1)), lo + 2 * r + 2);
+		const pointe = Math.min(.45 * (haut - lo), 2 * r * (.85 + .5 * rnd()));
+		const z = haut - bas, dx = u * tx - v * ty, dy = u * ty + v * tx;
+		const b = tronc({
+			x: x - dx * z / 3,
+			y: y - dy * z / 3,
+			bas,
+			haut,
+			r,
+			dx,
+			dy,
+			cx: cl * tx - cn * ty,
+			cy: cl * ty + cn * tx,
+			ou: ventre,
+			pointe,
+			cotes: 32,
+			veine: .14 + .3 * Math.min(1.4, va),
+			fentes: (rnd() < .75 ? 1 : 0) + (rnd() < .35 ? 1 : 0)
+		}, rnd), P = b.mesh.positions, d = [0, 0];
+		pres.forEach((p, i) => {
+			if (!p) return;
+			let bord = -Infinity;
+			for (let k = i; k < P.length; k += 3) bord = Math.max(bord, -p.s * (P[k] - p.m));
+			d[i] = p.s * (bord + JOINT);
+			for (let k = i; k < P.length; k += 3) P[k] += d[i];
+		});
+		out.push({
+			nature: "pieu",
+			mesh: b.mesh,
+			a
+		});
+		return {
+			a,
+			r,
+			bas,
+			lo,
+			H: haut - lo,
+			tx,
+			ty,
+			...b,
+			axe: (z) => {
+				const q = b.axe(z);
+				return [q[0] + d[0], q[1] + d[1]];
+			}
+		};
+	});
+	if (e.tie !== false && troncs.length > 1) lien(troncs, !!t.loop, mulberry32(subSeed(e.seed, "lien")), out);
+	return out;
+}
+var LIEN$1 = .78;
+function lien(P, boucle, rnd, out) {
+	const z0 = P.map((p) => p.lo + p.H * .34), pend = onde(rnd, 17);
+	const z1 = z0.map((_, i) => {
+		let s = 0, w = 0;
+		for (let d = -2; d <= 2; d++) {
+			const j = boucle ? (i + d + P.length) % P.length : i + d;
+			if (z0[j] !== void 0) {
+				s += z0[j];
+				w++;
+			}
+		}
+		return s / w + .7 * pend(P[i].a);
+	});
+	const surface = (i, th) => {
+		const p = P[i], z = z1[i], [x, y] = p.axe(z - p.bas), dir = Math.atan2(p.ty, p.tx) + th, r = p.rayon(dir, z - p.bas) - .12;
+		return [
+			x + r * Math.cos(dir),
+			y + r * Math.sin(dir),
+			z
+		];
+	};
+	for (const s of [1, -1]) {
+		const n = P.length;
+		for (let i = 0; i < (boucle ? n : n - 1); i++) {
+			const j = (i + 1) % n, o = Math.PI / 2;
+			const A = [
+				o + .12,
+				o,
+				o - .5,
+				o - .85
+			].map((th) => surface(i, s * th)), B = [
+				o + .85,
+				o + .5,
+				o,
+				o - .12
+			].map((th) => surface(j, s * th));
+			const l = Math.hypot(B[0][0] - A[3][0], B[0][1] - A[3][1]), ex = P[i].tx + P[j].tx, ey = P[i].ty + P[j].ty;
+			const croise = (B[0][0] - A[3][0]) * ex + (B[0][1] - A[3][1]) * ey <= .05 || l < .1;
+			out.push({
+				nature: "lien",
+				a: P[i].a,
+				mesh: cordon(croise ? [
+					A[0],
+					A[1],
+					B[2],
+					B[3]
+				] : [...A, ...B], LIEN$1 * (.94 + .12 * rnd()))
+			});
+		}
+	}
+	if (!boucle) for (const [i, sens] of [[0, 1], [P.length - 1, -1]]) {
+		const pts = [];
+		for (let k = 0; k <= 8; k++) pts.push(surface(i, sens * (Math.PI / 2 - .12 + (Math.PI + .24) * k / 8)));
+		out.push({
+			nature: "lien",
+			a: P[i].a,
+			mesh: cordon(pts, LIEN$1)
+		});
+	}
+}
+function cordon(P, r, n = 8) {
+	return fut(P.map((p, i) => {
+		const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / l, ny = (b[0] - a[0]) / l;
+		return Array.from({ length: n }, (_, j) => {
+			const th = 2 * Math.PI * j / n, c = r * Math.cos(th);
+			return [
+				p[0] + nx * c,
+				p[1] + ny * c,
+				p[2] + r * Math.sin(th)
+			];
+		});
+	}));
+}
+var PAS_RANG = 1.33;
+var TASSE = .71;
+var ARCHE = .4;
+var RB = [.66, 1.17];
+var RAIDE$1 = .8;
+var TIRS = 6;
+function tressee(e, t, pied, T) {
+	const rnd = mulberry32(subSeed(e.seed, "piquets")), va = 2 * boisVariation(e), hAt = clotureHautLe(e, t), out = [];
+	const stops = arrets(e, t, T), libre = !stops.some((s) => s.type !== "joint");
+	if (!stops.length) stops.push({
+		a: 0,
+		type: "joint"
+	});
+	const Q = [], n = t.loop ? stops.length : stops.length - 1, rp = POTEAU / 2;
+	const poteau = (s) => s.type === "bout" ? s.a === 0 ? rp : t.len - rp : s.a;
+	for (let s = 0; s < n; s++) {
+		const p = stops[s], q = stops[(s + 1) % stops.length], tour = s + 1 >= stops.length ? t.len : 0, c0 = p.type === "joint" ? .5 : 1, c1 = q.type === "joint" ? .5 : 1;
+		const a0 = poteau(p), a1 = poteau(q) + tour, L = a1 - a0;
+		if (p.type !== "joint") Q.push({
+			a: a0,
+			poteau: true
+		});
+		let k = Math.max(c0 + c1 > 1.5 ? 0 : 1, Math.round(L / 6 - c0 - c1) + 1);
+		if (libre && s === n - 1 && (Q.length + k) % 2) k += k > 1 && L / (c0 + c1 + k) < 5 ? -1 : 1;
+		const pas = L / (c0 + c1 + k - 1);
+		for (let i = 0; i < k; i++) Q.push({
+			a: a0 + pas * (c0 + i),
+			poteau: false
+		});
+		if (s === n - 1 && !t.loop) Q.push({
+			a: a1,
+			poteau: true
+		});
+	}
+	if (Q.length < 2) return out;
+	if (T > 0) Q.forEach((q, i) => {
+		const r = (q.poteau ? rp : PIQUET / 2) + .35, [x, y, tx, ty] = repere$1(t, q.a), avant = i ? Q[i - 1].a : t.loop ? Q[Q.length - 1].a - t.len : -Infinity, apres = i + 1 < Q.length ? Q[i + 1].a : t.loop ? Q[0].a + t.len : Infinity;
+		for (const [c, u] of [[x, tx], [y, ty]]) {
+			const m = Math.round(c / T) * T, d = c - m;
+			if (!(m > 0) || Math.abs(d) >= r || Math.abs(u) < .5) continue;
+			const g = ((d < 0 ? -r : r) - d) / u, a = q.a + g, b = q.a + ((d < 0 ? r : -r) - d) / u, bon = (v) => v - avant > 2.6 && apres - v > 2.6 && (t.loop || v >= 0 && v <= t.len);
+			if (bon(a)) q.a = a;
+			else if (bon(b)) q.a = b;
+			break;
+		}
+	});
+	const L = t.len, m = Q.length, N = t.loop ? m : m - 1, aQ = (i) => Q[(i % m + m) % m].a + L * Math.floor(i / m);
+	const pasS = 1, nS = Math.ceil(L / pasS) + 1, sous = new Float64Array(nS), sur = new Float64Array(nS);
+	for (let i = 0; i < nS; i++) {
+		const a = Math.min(L, i * pasS);
+		sous[i] = pied.bas(a, 1);
+		sur[i] = pied.haut(a, 1) + hAt(a);
+	}
+	for (let tour = 0; tour < (t.loop ? 2 : 1); tour++) {
+		if (tour) {
+			sous[0] = Math.min(sous[0], sous[nS - 1]);
+			sous[nS - 1] = sous[0];
+			sur[0] = Math.max(sur[0], sur[nS - 1]);
+			sur[nS - 1] = sur[0];
+		}
+		for (let i = 1; i < nS; i++) {
+			sous[i] = Math.min(sous[i], sous[i - 1] + RAIDE$1 * pasS);
+			sur[i] = Math.max(sur[i], sur[i - 1] - RAIDE$1 * pasS);
+		}
+		for (let i = nS - 2; i >= 0; i--) {
+			sous[i] = Math.min(sous[i], sous[i + 1] + RAIDE$1 * pasS);
+			sur[i] = Math.max(sur[i], sur[i + 1] - RAIDE$1 * pasS);
+		}
+	}
+	const lire = (v, a0) => {
+		const a = (t.loop ? (a0 % L + L) % L : Math.min(L, Math.max(0, a0))) / pasS, i = Math.min(nS - 2, Math.floor(a)), f = Math.min(1, a - i);
+		return v[i] + (v[i + 1] - v[i]) * f;
+	};
+	const maxi = Q.map(() => 0);
+	const rr = mulberry32(subSeed(e.seed, "branches")), houle = onde(rr, 23), vb = Math.min(1.3, va), W = (a) => t.loop ? Math.min(1, Math.min(a, L - a) / 8) : 1;
+	const gros = (i) => Q[(i % m + m) % m].poteau, iS = Array.from({ length: nS }, (_, i) => Math.min(L, i * pasS));
+	const memeDalle = (a, b) => {
+		const p = repere$1(t, a), q = repere$1(t, b);
+		return !(T > 0) || Math.floor(p[0] / T) === Math.floor(q[0] / T) && Math.floor(p[1] / T) === Math.floor(q[1] / T);
+	};
+	const arche = (a) => {
+		let i = -1;
+		while (i + 1 <= N && aQ(i + 1) <= a) i++;
+		if (t.loop ? false : i < 0 || i >= N) return 0;
+		const p = aQ(i), q = aQ(i + 1);
+		return ARCHE * Math.sin(Math.PI * (a - p) / (q - p)) ** 2;
+	};
+	let zP = null, rP = null;
+	for (let k = 0; k < 400; k++) {
+		const fins = [], calibre = [], oz = onde(rr, 5.3), or = onde(rr, 6.7);
+		for (let i = 0; i < N;) {
+			const but = i + 3 + Math.floor(rr() * 9);
+			let j = i + 1;
+			while (j < N && j < but && !gros(j)) j++;
+			if (N - j < 2 && !gros(j)) while (j < N && !gros(j)) j++;
+			const u = rr();
+			for (; i < j; i++) {
+				fins.push(j);
+				calibre.push(.935 + .235 * vb * (2 * u - 1));
+			}
+		}
+		const ici = (a) => {
+			let i = 0;
+			while (i + 1 < N && aQ(i + 1) <= a) i++;
+			return i;
+		};
+		const brut = (i, a) => Math.min(RB[1], Math.max(RB[0], calibre[i] * (1 + .06 * va * or(a))));
+		const vif = iS.map((a) => brut(ici(a), a)), doux = Float64Array.from(iS, (_, i) => {
+			let v = 0, c = 0;
+			for (let d = -3; d <= 3; d++) {
+				const x = t.loop ? (i + d + nS - 1) % (nS - 1) : i + d;
+				if (vif[x] !== void 0) {
+					v += vif[x];
+					c++;
+				}
+			}
+			return v / c;
+		});
+		const z0 = zP, r0 = rP, axe = Float64Array.from(iS, (a, i) => {
+			const o = W(a) * vb;
+			if (!z0 || !r0) return sous[i] + .55 + .1 * o * oz(a);
+			return z0[i] + (r0[i] + doux[i]) * Math.min(.86, Math.max(.6, TASSE + .11 * o * oz(a))) + o * houle(a) * (k <= 4 ? .14 : 0);
+		});
+		zP = axe;
+		rP = doux;
+		if (axe.every((z, i) => z > sur[i] + 1.5)) break;
+		const zAt = (a) => lire(axe, a) + arche(a);
+		const passe = (i) => {
+			const a = aQ(i), b = aQ(i + 1), c = (a + b) / 2, z = zAt(c), r = calibre[i];
+			return z + r <= lire(sur, c) + .55 * PAS_RANG + .25 * va * houle(c + 400) && z + 2 * r > Math.min(pied.bas(a, 0), pied.bas(c, 0), pied.bas(b, 0));
+		};
+		for (let i = 0; i < N;) {
+			if (!passe(i)) {
+				i++;
+				continue;
+			}
+			let j = i + 1;
+			while (j < fins[i] && passe(j)) j++;
+			const bout = (q, s) => {
+				const long = 2.6 + 1.6 * rr(), oui = rr() < .4 * vb, a = aQ(q);
+				return oui && k > 1 && !gros(q) && (t.loop || a > 9 && a < L - 9) && memeDalle(a, a + s * (long + 1)) && passe(((s > 0 ? q : q - 1) + N) % N) ? long : 0;
+			};
+			const i0 = i;
+			branche$1(t, i, j, k, zAt, (a) => brut(i0, a), aQ, gros, va, bout(i, -1), bout(j, 1), rr, out);
+			for (let q = i; q <= j; q++) {
+				const x = q % m;
+				maxi[x] = Math.max(maxi[x], zAt(aQ(q)) + calibre[i]);
+			}
+			i = j;
+		}
+	}
+	const poses = Q.map((q, i) => ({
+		...q,
+		i
+	}));
+	if (T > 0) for (let mx = Math.max(1, Math.floor(t.box[0] / T)); mx * T < t.box[1] + 3; mx++) for (let my = Math.max(1, Math.floor(t.box[2] / T)); my * T < t.box[3] + 3; my++) for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+		const xy = [mx * T + sx * (PIQUET / 2 + .35), my * T + sy * (PIQUET / 2 + .35)];
+		let a = 0, d = Infinity;
+		for (let v = 0; v <= L; v += .5) {
+			const p = repere$1(t, v), g = Math.hypot(p[0] - xy[0], p[1] - xy[1]);
+			if (g < d) {
+				d = g;
+				a = v;
+			}
+		}
+		if (d > 2.4 || Q.some((q) => {
+			const p = repere$1(t, q.a);
+			return Math.abs(q.a - a) < 14 && (p[0] - mx * T) * sx > .5 && (p[1] - my * T) * sy > .5;
+		})) continue;
+		let i = 0;
+		Q.forEach((q, j) => {
+			if (Math.abs(q.a - a) < Math.abs(Q[i].a - a)) i = j;
+		});
+		poses.push({
+			a,
+			poteau: false,
+			xy,
+			i
+		});
+	}
+	poses.forEach(({ a, poteau: gros, xy, i }) => {
+		const [xt, yt, tx, ty] = repere$1(t, a), [x, y] = xy ?? [xt, yt], r = gros ? rp * (.96 + .08 * rnd()) : PIQUET / 2 * (.96 + .1 * va * rnd());
+		const bas = pied.bas(a, 1.5) - ENTERRE, haut = Math.max(maxi[i], pied.haut(a, 1) + 2) + (gros ? 3.6 + 1.2 * rnd() : 2 + 2 * rnd());
+		const pen = xy ? 0 : gros ? .01 : .02 * va, u = (2 * rnd() - 1) * pen, v = (2 * rnd() - 1) * pen * .6, dx = u * tx - v * ty, dy = u * ty + v * tx, z = (haut - bas) / 2;
+		const b = tronc({
+			x: x - dx * z,
+			y: y - dy * z,
+			bas,
+			haut,
+			r,
+			dx,
+			dy,
+			pointe: 0,
+			cotes: gros ? 16 : 10,
+			veine: gros ? .2 : .04,
+			fentes: gros ? 1 : 0
+		}, rnd);
+		out.push({
+			nature: gros ? "poteau" : "piquet",
+			mesh: b.mesh,
+			a
+		});
+	});
+	return out;
+}
+var PRISE = .62;
+function branche$1(t, i, j, k, zAt, rayon, aQ, poteau, va, bout0, bout1, rnd, out) {
+	const sg = (q) => (q + k) % 2 ? 1 : -1, R = [], NB = 12, bal = onde(rnd, 6), deborde = 1.3;
+	const ecart = (a) => PIQUET / 2 + rayon(a) - PRISE;
+	const section = (a, v, leve = 0) => {
+		const [x, y, tx, ty] = repere$1(t, a), r = rayon(a), z = zAt(a) + leve, A = ecart(a);
+		R.push(Array.from({ length: NB }, (_, q) => {
+			const th = 2 * Math.PI * (q + .5) / NB, c = Math.cos(th), s = Math.sin(th);
+			const f = Math.min(1, Math.abs(v) / (A - .15)), dehors = c * v > 0;
+			const gc = s < -.9 ? (dehors ? .32 : -.5) * (v < 0 ? -1 : 1) : c, gs = s < -.9 ? dehors ? -1.08 : -1.62 : s < -.6 && !dehors ? -1.3 : s;
+			const w = v + r * (c + (gc - c) * f);
+			return [
+				x - ty * w,
+				y + tx * w,
+				z + r * (s + (gs - s) * f)
+			];
+		}));
+	};
+	const amp = (q) => poteau(q) ? 0 : (ecart(aQ(q)) + .13 * Math.min(1.3, va) * bal(aQ(q))) * sg(q);
+	const depasse = (q, s, l) => {
+		const loin = Math.max(.2, Math.min(.65, 3.15 - Math.abs(amp(q)) - rayon(aQ(q))));
+		return [
+			.35,
+			.7,
+			1
+		].map((u) => [
+			aQ(q) + s * l * u,
+			amp(q) + sg(q) * loin * u,
+			Math.max(0, zAt(aQ(q)) - zAt(aQ(q) + s * l * u)) + .32 * l * u
+		]);
+	};
+	if (bout0) for (const p of depasse(i, -1, bout0).reverse()) section(...p);
+	else if (!poteau(i)) section(aQ(i) - deborde, amp(i) * .93);
+	for (let q = i; q < j; q++) for (let s = q === i ? 0 : 1; s <= TIRS; s++) {
+		const u = s / TIRS, p = poteau(q + 1) ? Math.min(1, u * 1.8) : poteau(q) ? Math.max(0, 1 - (1 - u) * 1.8) : u, c = (1 - Math.cos(Math.PI * p)) / 2;
+		section(aQ(q) + u * (aQ(q + 1) - aQ(q)), amp(q) + (amp(q + 1) - amp(q)) * c);
+	}
+	if (bout1) for (const p of depasse(j, 1, bout1)) section(...p);
+	else if (!poteau(j)) section(aQ(j) + deborde * (.7 + .6 * rnd()), amp(j) * .93);
+	out.push({
+		nature: "branche",
+		a: (aQ(i) + aQ(j)) / 2,
+		mesh: fut(R)
+	});
+}
+// src/core/clotureSoude.ts
+var CACHE$1 = /* @__PURE__ */ new WeakMap();
+function boisDe(e, hf, cfg) {
+	const T = !cfg || cfg.piece ? 0 : cfg.tileSize, c = CACHE$1.get(e);
+	if (c && c.hf === hf && c.T === T) return c.bois;
+	const bois = clotureBois(e, hf, T);
+	CACHE$1.set(e, {
+		hf,
+		T,
+		bois
+	});
+	return bois;
+}
 // src/core/notice.ts
 function jointName(site, T) {
 	const k = Math.round((site.axis === "x" ? site.x : site.y) / T);
@@ -103496,7 +105921,7 @@ function surfaceRoche(hf, surface, els) {
 			v[j * nx + i] = 255;
 		}
 	};
-	for (const e0 of wallsOf(els)) {
+	for (const e0 of emprisesOf(els)) {
 		if (e0.ctrl.length < 2) continue;
 		const e = clampWall(e0), w = wallTrack(e), p = pillarsOn(e, w.len), R = Math.max(e.thickness, p.start || p.end ? pillarWidth(e) : 0) / 2 + MARGE;
 		const [x0, x1, y0, y1] = w.box;
@@ -103854,19 +106279,26 @@ function wallEdge(piece, e) {
 		under
 	};
 }
+var deboutEdge = (piece, e) => {
+	if (!estCloture(e)) return e.kind === "wall" ? wallEdge(piece, e) : null;
+	const w = wallEdge(piece, commeMuret(e));
+	return w && {
+		...w,
+		bois: true
+	};
+};
 var fr1$1 = (v, d = 1) => decimal(v.toFixed(d));
 var en1 = (v, d = 1) => v.toFixed(d);
 function wallEdgeText(w) {
 	const v = Math.abs(w.min) < .05 ? 0 : w.min, out = v < 0;
 	const [x, y] = w.at;
 	return {
-		fr: (out ? `parement sorti de la pièce de ${fr1$1(-v)} mm` : `parement à ${fr1$1(v)} mm du contour de la pièce`) + ` en ${fr1$1(x, 0)} ; ${fr1$1(y, 0)} mm (à ${fr1$1(w.a, 0)} mm du début du tracé), et à moins de ${fr1$1(1, 0)} mm sur ${fr1$1(Math.max(1, w.under), 0)} mm : le bord n’a plus la place d’y descendre en pente, et les pierres qui dépassent du contour sont coupées. Écarter le muret du bord, ou agrandir la pièce.`,
-		en: (out ? `face sticks out of the piece by ${en1(-v)} mm` : `face ${en1(v)} mm from the piece outline`) + ` at ${en1(x, 0)}, ${en1(y, 0)} mm (${en1(w.a, 0)} mm from the start of its line), and under ${en1(1, 0)} mm over ${en1(Math.max(1, w.under), 0)} mm: the edge has no room left to slope down there, and the stones that stick out of the outline are cut off. Move the wall away from the edge, or enlarge the piece.`
+		fr: (out ? `parement sorti de la pièce de ${fr1$1(-v)} mm` : `parement à ${fr1$1(v)} mm du contour de la pièce`) + ` en ${fr1$1(x, 0)} ; ${fr1$1(y, 0)} mm (à ${fr1$1(w.a, 0)} mm du début du tracé), et à moins de ${fr1$1(1, 0)} mm sur ${fr1$1(Math.max(1, w.under), 0)} mm : le bord n’a plus la place d’y descendre en pente, et les ` + (w.bois ? "bois qui dépassent du contour sont coupés. Écarter la clôture" : "pierres qui dépassent du contour sont coupées. Écarter le muret") + " du bord, ou agrandir la pièce.",
+		en: (out ? `face sticks out of the piece by ${en1(-v)} mm` : `face ${en1(v)} mm from the piece outline`) + ` at ${en1(x, 0)}, ${en1(y, 0)} mm (${en1(w.a, 0)} mm from the start of its line), and under ${en1(1, 0)} mm over ${en1(Math.max(1, w.under), 0)} mm: the edge has no room left to slope down there, and the ` + (w.bois ? "wood pieces that stick out of the outline are cut off. Move the fence" : "stones that stick out of the outline are cut off. Move the wall") + " away from the edge, or enlarge the piece."
 	};
 }
 function wallEdgeNote(piece, e) {
-	if (!piece || e.kind !== "wall") return null;
-	const w = wallEdge(piece, e);
+	const w = piece && deboutEdge(piece, e);
 	if (!w || w.min >= 1) return null;
 	const fr = wallEdgeText(w).fr;
 	return fr[0].toUpperCase() + fr.slice(1);
@@ -104128,8 +106560,8 @@ function accessEdgeNote(cfg, e) {
 }
 // src/core/version.ts
 var APP_VERSION = "0.1.0";
-var APP_COMMIT = "023dbe24";
-var APP_DATE = "2026-12-29";
+var APP_COMMIT = "4070b897";
+var APP_DATE = "2026-12-30";
 var APP_STAGE = "bêta";
 var APP_STAGE_EN = "beta";
 var versionLabel = (lang = "fr") => [APP_VERSION, lang === "en" ? APP_STAGE_EN : APP_STAGE].filter(Boolean).join(" ");
@@ -104274,7 +106706,8 @@ function fabKey(m) {
 		const ops = Object.entries(operatorVersions()).filter(([o]) => ![
 			"rocheReelle",
 			"traces",
-			"solLibre"
+			"solLibre",
+			"fence"
 		].includes(o) || m.recipe.elements.some((e) => e.kind === o)).sort(([a], [b]) => a < b ? -1 : 1).map(([o, v]) => `${o}${v}`).join(",");
 		k = `${moduleEmpreinte(m)}-${hashText(`${m.code}|${m.revision}|g2|${ops}`)}`;
 		keys.set(m, k);
@@ -160253,7 +162686,7 @@ function matiere$1(motif, profondeur, crayon, bord, place) {
 		polygonOffsetUnits: -1
 	});
 }
-var noHit$6 = () => null;
+var noHit$7 = () => null;
 var SolTexture = (0, import_react.memo)(function SolTexture({ sol, cote, dalle, calque }) {
 	const geometry = (0, import_react.useMemo)(() => {
 		const g = new BufferGeometry();
@@ -160292,7 +162725,7 @@ var SolTexture = (0, import_react.memo)(function SolTexture({ sol, cote, dalle, 
 		geometry,
 		material: mat,
 		layers: calque ?? 0,
-		raycast: noHit$6,
+		raycast: noHit$7,
 		frustumCulled: false,
 		renderOrder: -1
 	});
@@ -176392,7 +178825,7 @@ function Line({ points, color = "#ffffff", lineWidth = 1, dashed = false, dashSi
 }
 // src/ui/DecorGhosts.tsx
 var COLOR = "#c78bff";
-var noHit$5 = () => null;
+var noHit$6 = () => null;
 function Mat({ selected }) {
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("meshStandardMaterial", {
 		color: COLOR,
@@ -176410,7 +178843,7 @@ function Ghost({ e, z, zEnds, selected }) {
 		case "arbre": {
 			const h = Math.max(30, s * 2.2);
 			body = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("mesh", {
-				raycast: noHit$5,
+				raycast: noHit$6,
 				position: [
 					0,
 					0,
@@ -176428,7 +178861,7 @@ function Ghost({ e, z, zEnds, selected }) {
 					10
 				] }), m]
 			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("mesh", {
-				raycast: noHit$5,
+				raycast: noHit$6,
 				position: [
 					0,
 					0,
@@ -176449,7 +178882,7 @@ function Ghost({ e, z, zEnds, selected }) {
 		}
 		case "rocher":
 			body = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("mesh", {
-				raycast: noHit$5,
+				raycast: noHit$6,
 				position: [
 					0,
 					0,
@@ -176466,7 +178899,7 @@ function Ghost({ e, z, zEnds, selected }) {
 		case "maison": {
 			const hw = Math.min(w, d) * .75, roof = d * .45;
 			body = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("mesh", {
-				raycast: noHit$5,
+				raycast: noHit$6,
 				position: [
 					0,
 					0,
@@ -176478,7 +178911,7 @@ function Ghost({ e, z, zEnds, selected }) {
 					hw
 				] }), m]
 			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("mesh", {
-				raycast: noHit$5,
+				raycast: noHit$6,
 				position: [
 					0,
 					0,
@@ -176506,7 +178939,7 @@ function Ghost({ e, z, zEnds, selected }) {
 		}
 		case "cloture":
 			body = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("mesh", {
-				raycast: noHit$5,
+				raycast: noHit$6,
 				position: [
 					0,
 					0,
@@ -176521,7 +178954,7 @@ function Ghost({ e, z, zEnds, selected }) {
 			break;
 		case "muret":
 			body = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("mesh", {
-				raycast: noHit$5,
+				raycast: noHit$6,
 				position: [
 					0,
 					0,
@@ -176537,7 +178970,7 @@ function Ghost({ e, z, zEnds, selected }) {
 		case "ruine":
 			body = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("mesh", {
-					raycast: noHit$5,
+					raycast: noHit$6,
 					position: [
 						-w * .2,
 						d / 2 - 2,
@@ -176550,7 +178983,7 @@ function Ghost({ e, z, zEnds, selected }) {
 					] }), m]
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("mesh", {
-					raycast: noHit$5,
+					raycast: noHit$6,
 					position: [
 						-w / 2 + 2,
 						0,
@@ -176563,7 +178996,7 @@ function Ghost({ e, z, zEnds, selected }) {
 					] }), m]
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("mesh", {
-					raycast: noHit$5,
+					raycast: noHit$6,
 					position: [
 						w * .25,
 						-d / 2 + 2,
@@ -176579,7 +179012,7 @@ function Ghost({ e, z, zEnds, selected }) {
 			break;
 		case "figurine":
 			body = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("mesh", {
-				raycast: noHit$5,
+				raycast: noHit$6,
 				position: [
 					0,
 					0,
@@ -176602,7 +179035,7 @@ function Ghost({ e, z, zEnds, selected }) {
 					24
 				] }), m]
 			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("mesh", {
-				raycast: noHit$5,
+				raycast: noHit$6,
 				position: [
 					0,
 					0,
@@ -176624,7 +179057,7 @@ function Ghost({ e, z, zEnds, selected }) {
 		case "pont": {
 			const lift = Math.max(0, zEnds - z);
 			body = /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("mesh", {
-				raycast: noHit$5,
+				raycast: noHit$6,
 				position: [
 					0,
 					0,
@@ -180335,10 +182768,11 @@ function conversionLosses(elements) {
 		bridges: decor.filter((d) => d.type === "pont").length,
 		decor: decor.filter((d) => d.type !== "modele" && d.type !== "pont").length,
 		walls: els.filter((e) => e.kind === "wall").length,
+		fences: els.filter((e) => e.kind === "fence").length,
 		rails: els.filter((e) => e.kind === "rail").length
 	};
 }
-var hasLosses = (l) => l.models + l.bridges + l.decor + l.walls + l.rails > 0;
+var hasLosses = (l) => l.models + l.bridges + l.decor + l.walls + l.fences + l.rails > 0;
 // src/ui/kitSame.ts
 function eq(a, b) {
 	if (a === b) return true;
@@ -180578,6 +183012,13 @@ var HINTS = {
 	"border.block": "Longueur moyenne d’un bloc le long du tracé (15 à 35 mm) ; chacun fait de 0,75 à 1,25 fois cette longueur.",
 	"border.joint": "Largeur du fond des joints entre deux blocs (1 à 5 mm) ; leurs flancs montent à 76°.",
 	"border.straight": "Segments droits entre les points de passage, angles vifs ; décoché : courbe lissée qui passe par les points.",
+	"fence.style": "Palissade de pieux : troncs serrés, taillés en pointe. Clôture tressée : branches passées devant puis derrière des piquets. Changer de style remet une hauteur de ce style.",
+	"fence.straight": "Segments droits entre les points de passage, angles vifs ; décoché : courbe lissée qui passe par les points. Une clôture tressée pose un poteau à chaque angle.",
+	"fence.closed": "La clôture revient au premier point et forme un enclos. Trois points au moins.",
+	"fence.height": "Hauteur au-dessus du sol, comptée du côté haut sur une pente : de 15 à 80 mm pour une palissade (jusqu’aux pointes), de 10 à 40 mm pour une clôture tressée (haut des branches ; les piquets dépassent de 2 à 4 mm).",
+	"fence.trunk": "Diamètre moyen des pieux ; chacun a le sien, un peu plus ou un peu moins. Plus fins, ils sont plus nombreux.",
+	"fence.tie": "Un lien passe de pieu en pieu, sur les deux faces, au tiers de la hauteur.",
+	"fence.variation": "Irrégularité du bois : 0 % range des bois presque pareils, 100 % les fait très inégaux, en épaisseur, en hauteur et en inclinaison.",
 	"wall.closed": "Le muret revient au premier point et forme un enclos ; l’angle de fermeture est monté comme les autres. Pas de pilier. Trois points au moins.",
 	"wall.straight": "Segments droits entre les points de passage, angles vifs ; décoché : courbe lissée qui passe par les points.",
 	"wall.height": "Hauteur du muret au-dessus du terrain à son pied, couronnement compris : côté bas, ou côté haut s’il suit le sol.",
@@ -180697,6 +183138,7 @@ var POINT_HINTS = {
 	ravine: "Profondeur de la ravine à ce point de passage ; elle se fond avec celle des points voisins, et reste bornée par la largeur et la pente maxi.",
 	valley: "Profondeur de la vallée à ce point de passage ; elle se fond avec celle des points voisins (les versants s’élargissent d’autant).",
 	lava: "Épaisseur de la coulée à ce point de passage ; elle se fond avec celle des points voisins.",
+	fence: "Hauteur de la clôture à ce point de passage ; elle se fond avec celle des points voisins. De 15 à 80 mm pour une palissade, de 10 à 40 mm pour une clôture tressée.",
 	wall: "Hauteur du muret à ce point de passage (4 à 60 mm) ; elle se fond avec celle des points voisins, et le haut du muret monte ou descend par marches de pierre.",
 	"stream.width": "Largeur du lit à ce point de passage, d’une rive à l’autre, sans les berges ; elle se fond avec celle des points voisins. Réglée, c’est la largeur obtenue, même au pied d’une cascade. Libre, celle affichée ne compte pas l’élargissement au pied d’une cascade.",
 	"stream.gorge": "Hauteur des parois de la gorge à ce point de passage, au-dessus du lit ; elle se fond avec celle des points voisins. 0 : la gorge s’efface à ce point.",
@@ -184297,7 +186739,7 @@ function matricePose(e, positions, zAt) {
 	return new Matrix4().makeTranslation(e.x, e.y, p.dz).multiply(rot).multiply(new Matrix4().makeTranslation(0, 0, -p.zmin)).multiply(new Matrix4().makeRotationZ(e.angle)).multiply(new Matrix4().makeScale(kx, ky, kz));
 }
 // src/ui/ModelesPoses.tsx
-var noHit$4 = () => null;
+var noHit$5 = () => null;
 var geometries = /* @__PURE__ */ new WeakMap();
 function geometrieDe(m) {
 	let g = geometries.get(m);
@@ -184398,7 +186840,7 @@ function Modele({ e, z, selected, preview }) {
 				e.angle
 			],
 			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("mesh", {
-				raycast: noHit$4,
+				raycast: noHit$5,
 				position: [
 					0,
 					0,
@@ -184442,7 +186884,7 @@ function Modele({ e, z, selected, preview }) {
 		matrixAutoUpdate: false,
 		children: [
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("mesh", {
-				raycast: noHit$4,
+				raycast: noHit$5,
 				geometry: geometrieDe(m),
 				material: mat,
 				castShadow: true,
@@ -184456,7 +186898,7 @@ function Modele({ e, z, selected, preview }) {
 					boite.a
 				],
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("lineSegments", {
-					raycast: noHit$4,
+					raycast: noHit$5,
 					geometry: fil,
 					name: `boite-${e.id}`,
 					position: [
@@ -184492,7 +186934,7 @@ function Modele({ e, z, selected, preview }) {
 		],
 		scale: k,
 		children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("mesh", {
-			raycast: noHit$4,
+			raycast: noHit$5,
 			geometry: geometrieDe(m),
 			material: raye,
 			castShadow: true,
@@ -184898,7 +187340,7 @@ function CrayonPass() {
 }
 // src/ui/RochesPosees.tsx
 var AVANCE = 3.5;
-var noHit$3 = () => null;
+var noHit$4 = () => null;
 function lecteur(p, pos) {
 	return (v, dit) => {
 		const x = Math.min(p.nx - 1.001, Math.max(0, pos[3 * v] / p.step)), y = Math.min(p.ny - 1.001, Math.max(0, pos[3 * v + 1] / p.step));
@@ -185050,7 +187492,7 @@ var RochesPosees = (0, import_react.memo)(function RochesPosees({ items, explode
 		geometry: g,
 		material: mat,
 		layers: enCrayon ? 2 : 0,
-		raycast: noHit$3
+		raycast: noHit$4
 	}, `${enCrayon ? "c" : "m"}${k}`)) });
 });
 // node_modules/three/examples/jsm/math/ConvexHull.js
@@ -186394,7 +188836,7 @@ diffuseColor.rgb *= mix(1.0, 0.90 + 0.25 * rasant, ${part});
 totalEmissiveRadiance += (${part}) * diffuseColor.rgb * (0.15 + 0.20 * rasant);`);
 };
 // src/ui/MuretsPoses.tsx
-var noHit$2 = () => null;
+var noHit$3 = () => null;
 var PAS_VUE = .75;
 var GRAND_MUR = 3e3;
 function relief(g, f, amp, pas, map) {
@@ -186496,7 +188938,7 @@ var Muret = (0, import_react.memo)(function Muret({ e, preview, mat, coupes }) {
 	(0, import_react.useEffect)(() => () => lisse?.dispose(), [lisse]);
 	const g = fin && fin.de === lisse && morceaux ? fin.g : lisse;
 	if (g && coupes) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_jsx_runtime.Fragment, { children: coupes.filter((c) => touche(e, c)).map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("mesh", {
-		raycast: noHit$2,
+		raycast: noHit$3,
 		geometry: g,
 		material: c.mat,
 		position: [
@@ -186507,7 +188949,7 @@ var Muret = (0, import_react.memo)(function Muret({ e, preview, mat, coupes }) {
 		name: `muret-${e.id}`
 	}, c.k)) });
 	return g ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("mesh", {
-		raycast: noHit$2,
+		raycast: noHit$3,
 		geometry: g,
 		material: mat,
 		castShadow: true,
@@ -186516,20 +188958,29 @@ var Muret = (0, import_react.memo)(function Muret({ e, preview, mat, coupes }) {
 		userData: { relief: g !== lisse }
 	}) : null;
 });
-var APPOINT$1 = appoint();
+var APPOINT$2 = appoint();
 var MuretsPoses = (0, import_react.memo)(function MuretsPoses({ items, preview, cfg, explode, sauf }) {
 	const mat = (0, import_react.useMemo)(() => Object.assign(new MeshStandardMaterial({
 		vertexColors: true,
 		roughness: .92,
 		flatShading: true
-	}), { onBeforeCompile: APPOINT$1 }), []);
+	}), { onBeforeCompile: APPOINT$2 }), []);
 	(0, import_react.useEffect)(() => () => mat.dispose(), [mat]);
+	const coupes = useCoupes(cfg, explode, sauf, mat, APPOINT$2);
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_jsx_runtime.Fragment, { children: items.map((e) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Muret, {
+		e,
+		preview,
+		mat,
+		coupes
+	}, e.id)) });
+});
+function useCoupes(cfg, explode, sauf, mat, retouche) {
 	const coupes = (0, import_react.useMemo)(() => {
 		if (explode === 0) return null;
 		const T = cfg.tileSize, out = [];
 		for (let ty = 0; ty < cfg.tilesY; ty++) for (let tx = 0; tx < cfg.tilesX; tx++) {
 			if (sauf.has(`${tx},${ty}`)) continue;
-			const x = tx * explode, y = ty * explode, P = (nx, ny, d) => new Plane(new Vector3(nx, ny, 0), d), m = Object.assign(mat.clone(), { onBeforeCompile: APPOINT$1 });
+			const x = tx * explode, y = ty * explode, P = (nx, ny, d) => new Plane(new Vector3(nx, ny, 0), d), m = Object.assign(mat.clone(), retouche ? { onBeforeCompile: retouche } : {});
 			m.side = 2;
 			m.clippingPlanes = [
 				P(1, 0, -(tx * T + x)),
@@ -186554,16 +189005,158 @@ var MuretsPoses = (0, import_react.memo)(function MuretsPoses({ items, preview, 
 		cfg.tilesY,
 		explode,
 		sauf,
-		mat
+		mat,
+		retouche
 	]);
 	(0, import_react.useEffect)(() => () => coupes?.forEach((c) => c.mat.dispose()), [coupes]);
-	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_jsx_runtime.Fragment, { children: items.map((e) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Muret, {
+	return coupes;
+}
+// src/view/teinteBois.ts
+var BOIS = {
+	pieu: [
+		.43,
+		.33,
+		.225
+	],
+	lien: [
+		.6,
+		.5,
+		.33
+	],
+	piquet: [
+		.35,
+		.26,
+		.175
+	],
+	poteau: [
+		.38,
+		.29,
+		.195
+	],
+	branche: [
+		.5,
+		.38,
+		.245
+	]
+};
+var teinteBois = (n, rang) => {
+	const k = 1 + 1.3 * (teinteDe(rang * 7 + 3) - 1), c = BOIS[n];
+	return [
+		c[0] * k,
+		c[1] * k,
+		c[2] * k
+	];
+};
+// src/ui/CloturesPosees.tsx
+var noHit$2 = () => null;
+var APPOINT$1 = appoint();
+var champ = (p) => new Heightfield(p.nx, p.ny, p.step, p.heights);
+function clotureGeometrie(e, preview, cfg) {
+	const bois = boisDe(e, champ(preview), cfg);
+	if (!bois.length) return null;
+	let nv = 0, ni = 0;
+	for (const b of bois) {
+		nv += b.mesh.positions.length;
+		ni += b.mesh.indices.length;
+	}
+	const pos = new Float32Array(nv), idx = new Uint32Array(ni), col = new Uint8Array(nv / 3 * 4).fill(255);
+	let v = 0, i = 0;
+	bois.forEach((b, rang) => {
+		const P = b.mesh.positions, I = b.mesh.indices, c = teinteBois(b.nature, rang).map((x) => Math.min(255, Math.round(255 * x)));
+		pos.set(P, v);
+		for (let k = 0; k < I.length; k++) idx[i + k] = I[k] + v / 3;
+		for (let k = v / 3; k < (v + P.length) / 3; k++) col.set(c, 4 * k);
+		v += P.length;
+		i += I.length;
+	});
+	const g = new BufferGeometry();
+	g.setAttribute("position", new BufferAttribute(pos, 3));
+	g.setAttribute("color", new BufferAttribute(col, 4, true));
+	g.setIndex(new BufferAttribute(idx, 1));
+	g.computeBoundingSphere();
+	return g;
+}
+var Cloture = (0, import_react.memo)(function Cloture({ e, preview, cfg, mat, coupes }) {
+	const sol = (0, import_react.useMemo)(() => solMuret(commeMuret(e), preview), [e, preview]);
+	const g = (0, import_react.useMemo)(() => clotureGeometrie(e, preview, cfg), [
+		e,
+		sol,
+		cfg.tileSize,
+		cfg.piece
+	]);
+	(0, import_react.useEffect)(() => () => g?.dispose(), [g]);
+	if (!g) return null;
+	if (coupes) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_jsx_runtime.Fragment, { children: coupes.map((c) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("mesh", {
+		raycast: noHit$2,
+		geometry: g,
+		material: c.mat,
+		position: [
+			c.x,
+			c.y,
+			0
+		],
+		name: `cloture-${e.id}`
+	}, c.k)) });
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("mesh", {
+		raycast: noHit$2,
+		geometry: g,
+		material: mat,
+		castShadow: true,
+		receiveShadow: true,
+		name: `cloture-${e.id}`
+	});
+});
+var CloturesPosees = (0, import_react.memo)(function CloturesPosees({ items, preview, cfg, explode, sauf }) {
+	const mat = (0, import_react.useMemo)(() => Object.assign(new MeshStandardMaterial({
+		vertexColors: true,
+		roughness: .95,
+		flatShading: true
+	}), { onBeforeCompile: APPOINT$1 }), []);
+	(0, import_react.useEffect)(() => () => mat.dispose(), [mat]);
+	const coupes = useCoupes(cfg, explode, sauf, mat, APPOINT$1);
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_jsx_runtime.Fragment, { children: items.map((e) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Cloture, {
 		e,
 		preview,
+		cfg,
 		mat,
 		coupes
 	}, e.id)) });
 });
+function SaisieClotures({ items, preview, noRay }) {
+	const geometry = (0, import_react.useMemo)(() => {
+		const P = [], I = [], hf = champ(preview);
+		for (const e of items) {
+			const t = clotureTrack(e), pied = cloturePied(hf, e, t), h = clotureHautLe(e, t), R = clotureLarge(e) / 2, n = Math.max(1, Math.ceil(t.len / 2)), v0 = P.length / 3;
+			for (let k = 0; k <= n; k++) {
+				const a = t.len * k / n, [x, y, tx, ty] = repere$1(t, Math.min(a, t.len - 1e-6)), z0 = pied.bas(a, 1), z1 = pied.haut(a, 1) + h(a);
+				for (const s of [-1, 1]) for (const z of [z0, z1]) P.push(x - ty * s * R, y + tx * s * R, z);
+				if (k) {
+					const q = v0 + 4 * k;
+					for (const [a0, b0] of [
+						[0, 1],
+						[1, 3],
+						[3, 2]
+					]) I.push(q - 4 + a0, q - 4 + b0, q + b0, q - 4 + a0, q + b0, q + a0);
+				}
+			}
+		}
+		if (!I.length) return null;
+		const g = new BufferGeometry();
+		g.setAttribute("position", new BufferAttribute(Float32Array.from(P), 3));
+		g.setIndex(I);
+		g.computeBoundingSphere();
+		return g;
+	}, [items, preview]);
+	const mat = (0, import_react.useMemo)(() => new MeshBasicMaterial({ side: 2 }), []);
+	(0, import_react.useEffect)(() => () => geometry?.dispose(), [geometry]);
+	return geometry ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("mesh", {
+		geometry,
+		material: mat,
+		visible: false,
+		name: "saisie-clotures",
+		raycast: noRay ? noHit$2 : Mesh.prototype.raycast
+	}) : null;
+}
 // src/ui/redessin.ts
 var RENDU_CONTINU = (() => {
 	try {
@@ -188918,7 +191511,7 @@ function TableView({ cfg, preview, sites, selected, onSelect, explode, edit, pla
 	kind: "auto",
 	n: 0,
 	ortho: false
-}, etape = "", reperes = REPERES_DEFAUT, figurine, modeles, murets, roches, sols, solBords = null, mesure, lang = "fr", calque = null, sonde = null, passage = null, onGroundClick, volumes = null, volumeSel = null, los = null, layout = null, tileLabels = true, contour = null, contourTool = null, cutTool = null, stamp = null, voile = null, live = null, strata = false, ports = null, grain = false, fichier = null, stls = null, cellMove = null }) {
+}, etape = "", reperes = REPERES_DEFAUT, figurine, modeles, murets, clotures, roches, sols, solBords = null, mesure, lang = "fr", calque = null, sonde = null, passage = null, onGroundClick, volumes = null, volumeSel = null, los = null, layout = null, tileLabels = true, contour = null, contourTool = null, cutTool = null, stamp = null, voile = null, live = null, strata = false, ports = null, grain = false, fichier = null, stls = null, cellMove = null }) {
 	const mesurant = !!mesure?.active && explode === 0;
 	const own = (0, import_react.useMemo)(() => new SculptLive(), []);
 	const lv = live ?? own;
@@ -189089,11 +191682,19 @@ function TableView({ cfg, preview, sites, selected, onSelect, explode, edit, pla
 					edit.onSelect(id);
 				},
 				onEmptyClick: pickTile,
-				children: [tiles, /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SaisieMurets, {
-					carte: preview,
-					vu: solVu,
-					noRay: painting
-				})]
+				children: [
+					tiles,
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SaisieMurets, {
+						carte: preview,
+						vu: solVu,
+						noRay: painting
+					}),
+					clotures && clotures.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SaisieClotures, {
+						items: clotures,
+						preview,
+						noRay: painting
+					})
+				]
 			}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("group", {
 				onClick: (e) => {
 					if (e.delta > 4 || geste.multi) return;
@@ -189183,6 +191784,13 @@ function TableView({ cfg, preview, sites, selected, onSelect, explode, edit, pla
 			}),
 			murets && murets.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MuretsPoses, {
 				items: murets,
+				preview,
+				cfg,
+				explode,
+				sauf: enFichier
+			}),
+			clotures && clotures.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CloturesPosees, {
+				items: clotures,
 				preview,
 				cfg,
 				explode,
@@ -193022,6 +195630,7 @@ var TOOL_SHORT = {
 	rail: "plateforme pour voie du commerce",
 	traces: "charrette, pneus ou chenilles",
 	wall: "pierres imprimées avec la dalle",
+	fence: "pieux ou tressage, imprimés",
 	border: "gros blocs en bord de table",
 	zone: "aplat pour un bâtiment",
 	square: "place pavée",
@@ -196029,6 +198638,11 @@ var TOOLS = [
 		hint: "Cliquer les points du muret ; double-clic ou Entrée pour finir, Maj pour un angle droit (pierres soudées aux dalles à l’export)"
 	},
 	{
+		id: "fence",
+		name: "Clôture en bois",
+		hint: "Cliquer les points de la clôture ; double-clic ou Entrée pour finir, Maj pour un angle droit (palissade de pieux ou clôture tressée, soudée aux dalles à l’export)"
+	},
+	{
 		id: "border",
 		name: "Bordure en blocs",
 		hint: "Cliquer les points de la bordure ; double-clic ou Entrée pour finir, Maj pour un angle droit (gros blocs de roche, ouverte aux rivières et aux chemins)"
@@ -196068,6 +198682,7 @@ var PALETTES = [
 			"traces",
 			"rail",
 			"wall",
+			"fence",
 			"border"
 		]
 	},
@@ -196081,6 +198696,7 @@ var PALETTES = [
 			"terrace",
 			"walledTerrace",
 			"wall",
+			"fence",
 			"stones"
 		]
 	},
@@ -196096,8 +198712,11 @@ var PALETTES = [
 	}
 ];
 var POINT_CONFONDU = .5;
-var FAMILLE_DE = { wall: "zone" };
-var DECOR_AUSSI = ["wall"];
+var FAMILLE_DE = {
+	wall: "zone",
+	fence: "zone"
+};
+var DECOR_AUSSI = ["wall", "fence"];
 var paletteOf = (t) => {
 	if (t.startsWith("gabarit:")) return "gabarit";
 	if (DECOR_TOOLS.includes(t)) return "decor";
@@ -198053,7 +200672,7 @@ function App({ boot }) {
 				...newElement(tool, nid, trace[0][0], trace[0][1], cfg),
 				ctrl: trace
 			};
-			if (drawn.kind === "wall") drawn = {
+			if (drawn.kind === "wall" || drawn.kind === "fence") drawn = {
 				...drawn,
 				straight: true
 			};
@@ -198821,6 +201440,7 @@ function App({ boot }) {
 			l.bridges && `${l.bridges} pont${l.bridges > 1 ? "s" : ""}`,
 			l.decor && `${l.decor} décor${l.decor > 1 ? "s" : ""} rapporté${l.decor > 1 ? "s" : ""}`,
 			l.walls && `${l.walls} muret${l.walls > 1 ? "s" : ""} de pierres`,
+			l.fences && `${l.fences} clôture${l.fences > 1 ? "s" : ""} en bois`,
 			l.rails && `${l.rails} voie${l.rails > 1 ? "s" : ""} ferrée${l.rails > 1 ? "s" : ""}`
 		].filter(Boolean).join(", ");
 		const choix = (await demander$1({
@@ -199056,6 +201676,7 @@ function App({ boot }) {
 	const tableHorsVue = !isPiece && modular.mode === "modules" && !mods.editing;
 	const modelesPoses = (0, import_react.useMemo)(() => tableHorsVue ? [] : previewEls.filter((e) => e.kind === "decor" && e.type === "modele"), [previewEls, tableHorsVue]);
 	const muretsPoses = (0, import_react.useMemo)(() => tableHorsVue ? [] : wallsOf(previewEls).filter((e) => e.ctrl.length >= 2), [previewEls, tableHorsVue]);
+	const cloturesPosees = (0, import_react.useMemo)(() => tableHorsVue ? [] : cloturesOf(previewEls), [previewEls, tableHorsVue]);
 	(0, import_react.useEffect)(() => {
 		const e = elements.find((x) => x.id === selectedId);
 		if (e && (isLocked(compo, e) || isHidden(compo, e))) setSelectedId(null);
@@ -200059,7 +202680,7 @@ function App({ boot }) {
 	}) : null;
 	const gripText = grip !== null && sel ? gripReadout(sel, grip, selPoint) : null;
 	const status = !built ? "Génération du terrain…" : gripText ? gripText : draw ? draw.trace.closed ? "Tracé du contour : glisser les poignées, cliquer un côté pour ajouter un point." : "Tracé du contour : cliquer pour poser les points, le premier point ou Entrée pour fermer." : trace ? `${trace.length} point(s) — double-clic ou Entrée pour finir, Échap pour annuler` : shown === "play" ? play.surface === "finished" ? "Mode Jeu : analyses de jouabilité de la surface finie, eaux en résine remplies (le terrain ne se modifie pas ici)." : "Mode Jeu : analyses de jouabilité de la surface imprimée (le terrain ne se modifie pas ici)." : shown === "make" && isPiece ? split ? `Fabrication de la pièce : ${split.cuts.length + 1} morceaux, un fichier par morceau, numéro gravé dessous.` : "Fabrication de la pièce : un seul solide, découpé au contour." : shown === "make" ? selected ? `Dalle ${tileName(...selected)} choisie — exportable seule (clic droit ou panneau)` : "Cliquer une dalle (hors élément) pour l'exporter seule." : paysage && explode === 0 && tool !== "select" ? toolHint : busy ? "Génération…" : simple ? "" : `Aperçu ${built.preview.nx} × ${built.preview.ny} points · ${built.ms.toFixed(0)} ms` + lieu(isPiece, exactNow ? ` · table exacte ${decimal((exactNow.ms / 1e3).toFixed(1))} s` : " · table exacte en cours…");
-	const majAngle = tool === "street" || sel?.kind === "street" || sel?.kind === "wall" || sel?.kind === "border";
+	const majAngle = tool === "street" || sel?.kind === "street" || sel?.kind === "wall" || sel?.kind === "fence" || sel?.kind === "border";
 	const keyHints = !built ? [] : draw ? draw.trace.closed ? [
 		["glisser", "déplacer un point"],
 		["clic sur un côté", "ajouter un point"],
@@ -200518,6 +203139,7 @@ function App({ boot }) {
 							lang: uiLang,
 							modeles: modelesPoses,
 							murets: muretsPoses,
+							clotures: cloturesPosees,
 							roches: tableHorsVue ? null : built.roches ?? null,
 							stls: vraisPossible ? vrais.dalles : null,
 							sols: built.sols ?? null,
