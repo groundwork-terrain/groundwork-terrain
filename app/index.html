@@ -25511,6 +25511,9 @@
 		"Génération…": "Generating…",
 		"· table exacte en cours…": "· exact table in progress…",
 		"Attendre la fin du calcul de la table exacte": "Wait until the exact table has been computed",
+		"Calcul de la table exacte en cours : l’export s’ouvre à la fin.": "Computing the exact table: export opens when it is done.",
+		"Le calcul de la table exacte a échoué : l’export reste fermé. Votre projet n’est pas touché.": "The exact table could not be computed, so export stays closed. Your project is untouched.",
+		"Relancer le calcul": "Run it again",
 		"Écarter les dalles": "Spread the tiles",
 		"Rendu": "Rendering",
 		"Standard": "Standard",
@@ -27727,6 +27730,10 @@
 			return `${m[1]}: ${pl(m[2], m[3].startsWith("dalle") ? "tile" : "distinct module")}, ${pl(m[4], "magnet")}${m[5] ? `, ${pl(m[5], "separate piece")}` : ""}, ${n(m[6])} MB — ` + (m[7] ? `OPEN SOLIDS: ${m[7]}` : "all closed") + (m[8] ? ` — ${pl(m[8], "blocking error")} accepted` : "") + (m[9] ? ` — ${pl(m[9], "warning")} (VALIDATION.txt)` : "") + ` — ${n(m[10])} s`;
 		}],
 		[/^Un zip de ([\d,]+) Mo$/, (m) => `A ${n(m[1])} MB zip`],
+		[/^Depuis (\d+) s$/, (m) => `For ${m[1]} s`],
+		[/^Depuis (\d+) min (\d+) s$/, (m) => `For ${m[1]} min ${m[2]} s`],
+		[/^Revenir à ([\d.,]+) mm$/, (m) => `Back to ${m[1].replace(",", ".")} mm`],
+		[/^Pas d’export très fin pour cette table : (\d+) millions de points, (\d+) fois plus qu’à ([\d.,]+) mm\. Le calcul peut durer plusieurs minutes\.$/, (m) => `Very fine export step for this table: ${m[1]} million points, ${m[2]} times more than at ${m[3].replace(",", ".")} mm. Computing can take several minutes.`],
 		[/^Exporter toute la table \((\d+) dalles?\)$/, (m) => `Export the whole table (${m[1]} tile${m[1] === "1" ? "" : "s"})`],
 		[/^Module de la case ([A-Z]+\d+) seul en STL$/, (m) => `Module of cell ${m[1]} alone as STL`],
 		[/^Dalle ([A-Z]+\d+) seule en STL$/, (m) => `Tile ${m[1]} alone as STL`],
@@ -33298,6 +33305,8 @@
 		const g = (a, b) => cuts.reduce((z, c) => c(a * L, b * L, z), hf.get(a * f, b * f));
 		return (1 - v) * ((1 - u) * g(i, j) + u * g(i + 1, j)) + v * ((1 - u) * g(i, j + 1) + u * g(i + 1, j + 1));
 	}
+	var NEAR_SLACK = 1 + 1e-5;
+	var BLOC = 16;
 	function carveStream(hf, surf, st, cfg) {
 		const { nx, ny, step, data } = hf;
 		const faceU = /* @__PURE__ */ new Map();
@@ -33383,21 +33392,48 @@
 		const gReach = G ? Math.max(zHead[0], zHead[1], ...P.map((_, k) => st.bed[k] + G[k])) - cfg.base : 0;
 		const fanSlope = Math.tan(45 * Math.PI / 180);
 		const gorgeReach = G ? gReach / fanSlope + st.gorgeTop + gReach / fanSlope + 4 + 2 : 0;
-		const forSegment = (k, f, wide = false) => {
+		const blocsX = Math.ceil(nx / BLOC), loin = new Float32Array(blocsX * Math.ceil(ny / BLOC)).fill(Infinity), blocR = BLOC * step * Math.SQRT1_2;
+		const porteeDe = (k, wide) => Math.max(H[k] + INNER * st.bank[k], H[k + 1] + INNER * st.bank[k + 1]) + ramp + (wide ? gorgeReach : 0);
+		if (!behind) for (let k = 0; k + 1 < P.length; k++) {
+			if (cutAt.has(k)) continue;
+			const [ax, ay] = P[k], [bx, by] = P[k + 1], ex = bx - ax, ey = by - ay, el = ex * ex + ey * ey || 1, B = BLOC * step, R = porteeDe(k, true) - blocR;
+			if (R <= 0) continue;
+			const lig = Math.ceil(ny / BLOC) - 1, b0 = Math.max(0, Math.floor((Math.min(ax, bx) - R) / B)), b1 = Math.min(blocsX - 1, Math.ceil((Math.max(ax, bx) + R) / B));
+			for (let bj = Math.max(0, Math.floor((Math.min(ay, by) - R) / B)), be = Math.min(lig, Math.ceil((Math.max(ay, by) + R) / B)); bj <= be; bj++) for (let bi = b0; bi <= b1; bi++) {
+				const cx = (bi + .5) * B - ax, cy = (bj + .5) * B - ay, ct = Math.max(0, Math.min(1, (cx * ex + cy * ey) / el));
+				const c = Math.sqrt((cx - ct * ex) ** 2 + (cy - ct * ey) ** 2) * NEAR_SLACK, b = bj * blocsX + bi;
+				if (c < R && c + blocR < loin[b]) loin[b] = c + blocR;
+			}
+		}
+		const forSegment = (k, f, wide = false, near = null, utile = Infinity) => {
 			const [ax, ay] = P[k], [bx, by] = P[k + 1];
-			const reach = Math.max(H[k] + INNER * st.bank[k], H[k + 1] + INNER * st.bank[k + 1]) + ramp + (wide ? gorgeReach : 0);
+			const reach = porteeDe(k, wide);
 			const ex = bx - ax, ey = by - ay, el = ex * ex + ey * ey || 1;
 			const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - reach) / step));
 			const i1 = Math.min(nx - 1, Math.ceil((Math.max(ax, bx) + reach) / step));
 			const j0 = Math.max(0, Math.floor((Math.min(ay, by) - reach) / step));
 			const j1 = Math.min(ny - 1, Math.ceil((Math.max(ay, by) + reach) / step));
-			const cut = cutAt.get(k);
-			for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-				const px = i * step - ax, py = j * step - ay;
-				const raw = (px * ex + py * ey) / el, t = Math.max(0, Math.min(1, raw));
-				const dd = Math.hypot(px - t * ex, py - t * ey);
-				if (cut && cut(i * step, j * step)) continue;
-				if (dd <= reach && !(behind && behind(i, j))) f(j * nx + i, raw, t, dd, ex * py - ey * px >= 0 ? 1 : -1);
+			const cut = cutAt.get(k), loinMax = Math.min(reach, utile);
+			const far = loinMax * loinMax * NEAR_SLACK;
+			for (let bj = Math.floor(j0 / BLOC); bj * BLOC <= j1; bj++) for (let bi = Math.floor(i0 / BLOC); bi * BLOC <= i1; bi++) {
+				const cx = (bi + .5) * BLOC * step - ax, cy = (bj + .5) * BLOC * step - ay;
+				const ct = Math.max(0, Math.min(1, (cx * ex + cy * ey) / el)), ux = cx - ct * ex, uy = cy - ct * ey;
+				const c2 = ux * ux + uy * uy, b = bj * blocsX + bi, lim = (near !== null && loin[b] < loinMax ? loin[b] : loinMax) + blocR;
+				if (c2 > lim * lim * NEAR_SLACK) continue;
+				const ja = Math.max(j0, bj * BLOC), jb = Math.min(j1, bj * BLOC + BLOC - 1), ia = Math.max(i0, bi * BLOC), ib = Math.min(i1, bi * BLOC + BLOC - 1);
+				for (let j = ja; j <= jb; j++) for (let i = ia; i <= ib; i++) {
+					const px = i * step - ax, py = j * step - ay;
+					const raw = (px * ex + py * ey) / el, t = raw > 0 ? raw < 1 ? raw : 1 : 0;
+					const vx = px - t * ex, vy = py - t * ey, d2 = vx * vx + vy * vy;
+					if (d2 > far) continue;
+					if (near !== null) {
+						const m = near[j * nx + i];
+						if (d2 > m * m * NEAR_SLACK) continue;
+					}
+					const dd = Math.hypot(vx, vy);
+					if (cut && cut(i * step, j * step)) continue;
+					if (dd <= reach && !(behind && behind(i, j))) f(j * nx + i, raw, t, dd, ex * py - ey * px >= 0 ? 1 : -1);
+				}
 			}
 		};
 		for (let k = 0; k + 1 < P.length; k++) forSegment(k, (q, raw, t, dd, side) => {
@@ -33426,25 +33462,29 @@
 			}
 			const outer = sideAt[q] * bendAt[q] < 0, b = Math.abs(bendAt[q]);
 			reachAt[q] = halfAt[q] + (st.bank[k] + t * (st.bank[k + 1] - st.bank[k])) * (outer ? 1 - .55 * b : 1 + .7 * b);
-		}, true);
+		}, true, dist);
 		const orig = data.slice();
 		const best = new Float32Array(data.length).fill(Infinity);
 		const sumW = new Float32Array(data.length), sumWZ = new Float32Array(data.length);
-		for (let k = 0; k + 1 < P.length; k++) forSegment(k, (q, _raw, t, dd, side) => {
-			const s = tt(k, t);
-			const h = H[k] + s * (H[k + 1] - H[k]);
-			if (dd < h || dist[q] < halfAt[q]) return;
-			const bend = st.bend[k] + t * (st.bend[k + 1] - st.bend[k]), b = Math.abs(bend), inner = side * bend > 0;
-			const hb = cutAt.size ? halfAt[q] : h;
-			const rch = hb + (st.bank[k] + t * (st.bank[k + 1] - st.bank[k])) * (inner ? 1 + .7 * b : 1 - .55 * b);
-			if (dd >= rch) return;
-			const edge = Math.max(bedAt[q], st.bed[k] + s * (st.bed[k + 1] - st.bed[k])) + (inner ? st.bar[k] + s * (st.bar[k + 1] - st.bar[k]) : 0);
-			const z = edge + (orig[q] - edge) * smoothstep(hb, rch, dd);
-			const w = smoothstep(0, SOFT_FADE, rch - dd) * Math.exp((dist[q] - dd) / SOFT_BANK);
-			if (z < best[q]) best[q] = z;
-			sumW[q] += w;
-			sumWZ[q] += w * z;
-		});
+		const largeMax = cutAt.size ? H.reduce((m, h) => Math.max(m, h), 0) : 0;
+		for (let k = 0; k + 1 < P.length; k++) {
+			const utile = Math.max(H[k], H[k + 1], largeMax) + Math.max(st.bank[k], st.bank[k + 1]) * (1 + .7 * Math.max(1, Math.abs(st.bend[k]), Math.abs(st.bend[k + 1])));
+			forSegment(k, (q, _raw, t, dd, side) => {
+				const s = tt(k, t);
+				const h = H[k] + s * (H[k + 1] - H[k]);
+				if (dd < h || dist[q] < halfAt[q]) return;
+				const bend = st.bend[k] + t * (st.bend[k + 1] - st.bend[k]), b = Math.abs(bend), inner = side * bend > 0;
+				const hb = cutAt.size ? halfAt[q] : h;
+				const rch = hb + (st.bank[k] + t * (st.bank[k + 1] - st.bank[k])) * (inner ? 1 + .7 * b : 1 - .55 * b);
+				if (dd >= rch) return;
+				const edge = Math.max(bedAt[q], st.bed[k] + s * (st.bed[k + 1] - st.bed[k])) + (inner ? st.bar[k] + s * (st.bar[k + 1] - st.bar[k]) : 0);
+				const z = edge + (orig[q] - edge) * smoothstep(hb, rch, dd);
+				const w = smoothstep(0, SOFT_FADE, rch - dd) * Math.exp((dist[q] - dd) / SOFT_BANK);
+				if (z < best[q]) best[q] = z;
+				sumW[q] += w;
+				sumWZ[q] += w * z;
+			}, false, null, utile);
+		}
 		for (let q = 0; q < data.length; q++) if (sumW[q] > 0) best[q] = sumWZ[q] / sumW[q];
 		const halfRef = gorgeAt ? halfAt.slice() : null;
 		if (gorgeAt) {
@@ -71632,6 +71672,9 @@ var EN$1 = {
 	"Génération…": "Generating…",
 	"· table exacte en cours…": "· exact table in progress…",
 	"Attendre la fin du calcul de la table exacte": "Wait until the exact table has been computed",
+	"Calcul de la table exacte en cours : l’export s’ouvre à la fin.": "Computing the exact table: export opens when it is done.",
+	"Le calcul de la table exacte a échoué : l’export reste fermé. Votre projet n’est pas touché.": "The exact table could not be computed, so export stays closed. Your project is untouched.",
+	"Relancer le calcul": "Run it again",
 	"Écarter les dalles": "Spread the tiles",
 	"Rendu": "Rendering",
 	"Standard": "Standard",
@@ -73848,6 +73891,10 @@ var EN_PATTERNS = [
 		return `${m[1]}: ${pl(m[2], m[3].startsWith("dalle") ? "tile" : "distinct module")}, ${pl(m[4], "magnet")}${m[5] ? `, ${pl(m[5], "separate piece")}` : ""}, ${n(m[6])} MB — ` + (m[7] ? `OPEN SOLIDS: ${m[7]}` : "all closed") + (m[8] ? ` — ${pl(m[8], "blocking error")} accepted` : "") + (m[9] ? ` — ${pl(m[9], "warning")} (VALIDATION.txt)` : "") + ` — ${n(m[10])} s`;
 	}],
 	[/^Un zip de ([\d,]+) Mo$/, (m) => `A ${n(m[1])} MB zip`],
+	[/^Depuis (\d+) s$/, (m) => `For ${m[1]} s`],
+	[/^Depuis (\d+) min (\d+) s$/, (m) => `For ${m[1]} min ${m[2]} s`],
+	[/^Revenir à ([\d.,]+) mm$/, (m) => `Back to ${m[1].replace(",", ".")} mm`],
+	[/^Pas d’export très fin pour cette table : (\d+) millions de points, (\d+) fois plus qu’à ([\d.,]+) mm\. Le calcul peut durer plusieurs minutes\.$/, (m) => `Very fine export step for this table: ${m[1]} million points, ${m[2]} times more than at ${m[3].replace(",", ".")} mm. Computing can take several minutes.`],
 	[/^Exporter toute la table \((\d+) dalles?\)$/, (m) => `Export the whole table (${m[1]} tile${m[1] === "1" ? "" : "s"})`],
 	[/^Module de la case ([A-Z]+\d+) seul en STL$/, (m) => `Module of cell ${m[1]} alone as STL`],
 	[/^Dalle ([A-Z]+\d+) seule en STL$/, (m) => `Tile ${m[1]} alone as STL`],
@@ -91599,6 +91646,8 @@ function sampleAt(hf, f, cuts, x, y) {
 	const g = (a, b) => cuts.reduce((z, c) => c(a * L, b * L, z), hf.get(a * f, b * f));
 	return (1 - v) * ((1 - u) * g(i, j) + u * g(i + 1, j)) + v * ((1 - u) * g(i, j + 1) + u * g(i + 1, j + 1));
 }
+var NEAR_SLACK = 1 + 1e-5;
+var BLOC = 16;
 function carveStream(hf, surf, st, cfg) {
 	const { nx, ny, step, data } = hf;
 	const faceU = /* @__PURE__ */ new Map();
@@ -91684,21 +91733,48 @@ function carveStream(hf, surf, st, cfg) {
 	const gReach = G ? Math.max(zHead[0], zHead[1], ...P.map((_, k) => st.bed[k] + G[k])) - cfg.base : 0;
 	const fanSlope = Math.tan(45 * Math.PI / 180);
 	const gorgeReach = G ? gReach / fanSlope + st.gorgeTop + gReach / fanSlope + 4 + 2 : 0;
-	const forSegment = (k, f, wide = false) => {
+	const blocsX = Math.ceil(nx / BLOC), loin = new Float32Array(blocsX * Math.ceil(ny / BLOC)).fill(Infinity), blocR = BLOC * step * Math.SQRT1_2;
+	const porteeDe = (k, wide) => Math.max(H[k] + INNER * st.bank[k], H[k + 1] + INNER * st.bank[k + 1]) + ramp + (wide ? gorgeReach : 0);
+	if (!behind) for (let k = 0; k + 1 < P.length; k++) {
+		if (cutAt.has(k)) continue;
+		const [ax, ay] = P[k], [bx, by] = P[k + 1], ex = bx - ax, ey = by - ay, el = ex * ex + ey * ey || 1, B = BLOC * step, R = porteeDe(k, true) - blocR;
+		if (R <= 0) continue;
+		const lig = Math.ceil(ny / BLOC) - 1, b0 = Math.max(0, Math.floor((Math.min(ax, bx) - R) / B)), b1 = Math.min(blocsX - 1, Math.ceil((Math.max(ax, bx) + R) / B));
+		for (let bj = Math.max(0, Math.floor((Math.min(ay, by) - R) / B)), be = Math.min(lig, Math.ceil((Math.max(ay, by) + R) / B)); bj <= be; bj++) for (let bi = b0; bi <= b1; bi++) {
+			const cx = (bi + .5) * B - ax, cy = (bj + .5) * B - ay, ct = Math.max(0, Math.min(1, (cx * ex + cy * ey) / el));
+			const c = Math.sqrt((cx - ct * ex) ** 2 + (cy - ct * ey) ** 2) * NEAR_SLACK, b = bj * blocsX + bi;
+			if (c < R && c + blocR < loin[b]) loin[b] = c + blocR;
+		}
+	}
+	const forSegment = (k, f, wide = false, near = null, utile = Infinity) => {
 		const [ax, ay] = P[k], [bx, by] = P[k + 1];
-		const reach = Math.max(H[k] + INNER * st.bank[k], H[k + 1] + INNER * st.bank[k + 1]) + ramp + (wide ? gorgeReach : 0);
+		const reach = porteeDe(k, wide);
 		const ex = bx - ax, ey = by - ay, el = ex * ex + ey * ey || 1;
 		const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - reach) / step));
 		const i1 = Math.min(nx - 1, Math.ceil((Math.max(ax, bx) + reach) / step));
 		const j0 = Math.max(0, Math.floor((Math.min(ay, by) - reach) / step));
 		const j1 = Math.min(ny - 1, Math.ceil((Math.max(ay, by) + reach) / step));
-		const cut = cutAt.get(k);
-		for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-			const px = i * step - ax, py = j * step - ay;
-			const raw = (px * ex + py * ey) / el, t = Math.max(0, Math.min(1, raw));
-			const dd = Math.hypot(px - t * ex, py - t * ey);
-			if (cut && cut(i * step, j * step)) continue;
-			if (dd <= reach && !(behind && behind(i, j))) f(j * nx + i, raw, t, dd, ex * py - ey * px >= 0 ? 1 : -1);
+		const cut = cutAt.get(k), loinMax = Math.min(reach, utile);
+		const far = loinMax * loinMax * NEAR_SLACK;
+		for (let bj = Math.floor(j0 / BLOC); bj * BLOC <= j1; bj++) for (let bi = Math.floor(i0 / BLOC); bi * BLOC <= i1; bi++) {
+			const cx = (bi + .5) * BLOC * step - ax, cy = (bj + .5) * BLOC * step - ay;
+			const ct = Math.max(0, Math.min(1, (cx * ex + cy * ey) / el)), ux = cx - ct * ex, uy = cy - ct * ey;
+			const c2 = ux * ux + uy * uy, b = bj * blocsX + bi, lim = (near !== null && loin[b] < loinMax ? loin[b] : loinMax) + blocR;
+			if (c2 > lim * lim * NEAR_SLACK) continue;
+			const ja = Math.max(j0, bj * BLOC), jb = Math.min(j1, bj * BLOC + BLOC - 1), ia = Math.max(i0, bi * BLOC), ib = Math.min(i1, bi * BLOC + BLOC - 1);
+			for (let j = ja; j <= jb; j++) for (let i = ia; i <= ib; i++) {
+				const px = i * step - ax, py = j * step - ay;
+				const raw = (px * ex + py * ey) / el, t = raw > 0 ? raw < 1 ? raw : 1 : 0;
+				const vx = px - t * ex, vy = py - t * ey, d2 = vx * vx + vy * vy;
+				if (d2 > far) continue;
+				if (near !== null) {
+					const m = near[j * nx + i];
+					if (d2 > m * m * NEAR_SLACK) continue;
+				}
+				const dd = Math.hypot(vx, vy);
+				if (cut && cut(i * step, j * step)) continue;
+				if (dd <= reach && !(behind && behind(i, j))) f(j * nx + i, raw, t, dd, ex * py - ey * px >= 0 ? 1 : -1);
+			}
 		}
 	};
 	for (let k = 0; k + 1 < P.length; k++) forSegment(k, (q, raw, t, dd, side) => {
@@ -91727,25 +91803,29 @@ function carveStream(hf, surf, st, cfg) {
 		}
 		const outer = sideAt[q] * bendAt[q] < 0, b = Math.abs(bendAt[q]);
 		reachAt[q] = halfAt[q] + (st.bank[k] + t * (st.bank[k + 1] - st.bank[k])) * (outer ? 1 - .55 * b : 1 + .7 * b);
-	}, true);
+	}, true, dist);
 	const orig = data.slice();
 	const best = new Float32Array(data.length).fill(Infinity);
 	const sumW = new Float32Array(data.length), sumWZ = new Float32Array(data.length);
-	for (let k = 0; k + 1 < P.length; k++) forSegment(k, (q, _raw, t, dd, side) => {
-		const s = tt(k, t);
-		const h = H[k] + s * (H[k + 1] - H[k]);
-		if (dd < h || dist[q] < halfAt[q]) return;
-		const bend = st.bend[k] + t * (st.bend[k + 1] - st.bend[k]), b = Math.abs(bend), inner = side * bend > 0;
-		const hb = cutAt.size ? halfAt[q] : h;
-		const rch = hb + (st.bank[k] + t * (st.bank[k + 1] - st.bank[k])) * (inner ? 1 + .7 * b : 1 - .55 * b);
-		if (dd >= rch) return;
-		const edge = Math.max(bedAt[q], st.bed[k] + s * (st.bed[k + 1] - st.bed[k])) + (inner ? st.bar[k] + s * (st.bar[k + 1] - st.bar[k]) : 0);
-		const z = edge + (orig[q] - edge) * smoothstep$1(hb, rch, dd);
-		const w = smoothstep$1(0, SOFT_FADE, rch - dd) * Math.exp((dist[q] - dd) / SOFT_BANK);
-		if (z < best[q]) best[q] = z;
-		sumW[q] += w;
-		sumWZ[q] += w * z;
-	});
+	const largeMax = cutAt.size ? H.reduce((m, h) => Math.max(m, h), 0) : 0;
+	for (let k = 0; k + 1 < P.length; k++) {
+		const utile = Math.max(H[k], H[k + 1], largeMax) + Math.max(st.bank[k], st.bank[k + 1]) * (1 + .7 * Math.max(1, Math.abs(st.bend[k]), Math.abs(st.bend[k + 1])));
+		forSegment(k, (q, _raw, t, dd, side) => {
+			const s = tt(k, t);
+			const h = H[k] + s * (H[k + 1] - H[k]);
+			if (dd < h || dist[q] < halfAt[q]) return;
+			const bend = st.bend[k] + t * (st.bend[k + 1] - st.bend[k]), b = Math.abs(bend), inner = side * bend > 0;
+			const hb = cutAt.size ? halfAt[q] : h;
+			const rch = hb + (st.bank[k] + t * (st.bank[k + 1] - st.bank[k])) * (inner ? 1 + .7 * b : 1 - .55 * b);
+			if (dd >= rch) return;
+			const edge = Math.max(bedAt[q], st.bed[k] + s * (st.bed[k + 1] - st.bed[k])) + (inner ? st.bar[k] + s * (st.bar[k + 1] - st.bar[k]) : 0);
+			const z = edge + (orig[q] - edge) * smoothstep$1(hb, rch, dd);
+			const w = smoothstep$1(0, SOFT_FADE, rch - dd) * Math.exp((dist[q] - dd) / SOFT_BANK);
+			if (z < best[q]) best[q] = z;
+			sumW[q] += w;
+			sumWZ[q] += w * z;
+		}, false, null, utile);
+	}
 	for (let q = 0; q < data.length; q++) if (sumW[q] > 0) best[q] = sumWZ[q] / sumW[q];
 	const halfRef = gorgeAt ? halfAt.slice() : null;
 	if (gorgeAt) {
@@ -107135,7 +107215,7 @@ function accessEdgeNote(cfg, e) {
 }
 // src/core/version.ts
 var APP_VERSION = "0.1.0";
-var APP_COMMIT = "f385db3e";
+var APP_COMMIT = "cbd04354";
 var APP_DATE = "2026-12-30";
 var APP_STAGE = "bêta";
 var APP_STAGE_EN = "beta";
@@ -177949,11 +178029,18 @@ var laneOf = (req) => req.type === "play" && req.grid ? `play:${req.job.kind}` :
 var LANE_POSTED = 2;
 var makeWorker = () => new Worker(URL.createObjectURL(new Blob([document.getElementById("tbg-worker").textContent], { type: "text/javascript" })));
 var Engine = class {
-	worker = makeWorker();
+	worker;
 	pending = /* @__PURE__ */ new Map();
 	nextId = 1;
 	pools = /* @__PURE__ */ new Map();
+	panne;
 	constructor(panne) {
+		this.panne = panne;
+		this.brancher();
+	}
+	brancher() {
+		const panne = this.panne;
+		this.worker = makeWorker();
 		if (panne) this.worker.onerror = (e) => {
 			e.preventDefault?.();
 			panne(e.message || "le worker ne démarre pas");
@@ -178058,6 +178145,16 @@ var Engine = class {
 		this.pending.clear();
 		this.lanes.clear();
 		this.laneOfId.clear();
+	}
+	relancer() {
+		const attente = [...this.pending.entries()];
+		this.terminate();
+		this.brancher();
+		for (const [id, p] of attente) p.done({
+			type: "error",
+			id,
+			message: REMPLACEE
+		});
 	}
 	spawnPool(pool, n) {
 		const workers = [], ports = [];
@@ -182691,6 +182788,65 @@ function ReperesNote({ elements }) {
 		className: "muted reperes-note",
 		role: "status",
 		children: `${noms.length} objet(s) 3D en « Repère, non imprimé » : ils ne sortiront pas à l’export (${noms.join(", ")}). Leur rôle se change sur leur carte, en Création.`
+	});
+}
+// src/ui/CalculExact.tsx
+var pointsDe = (cfg) => (cfg.piece ? 1 : cfg.tilesX * cfg.tilesY) * cellsPerTile(cfg) ** 2;
+var pasLourd = (cfg) => pointsDe(cfg) > 12e6 && effectiveStep(cfg) < DEFAULT_CONFIG.step - 1e-9;
+var MONTRER_APRES = 1500;
+function CalculExact({ etat, onRelancer }) {
+	const [, tic] = (0, import_react.useState)(0);
+	const { debut, erreur } = etat;
+	(0, import_react.useEffect)(() => {
+		if (debut === null) return;
+		const t = setInterval(() => tic((n) => n + 1), 500);
+		return () => clearInterval(t);
+	}, [debut]);
+	if (erreur !== null) return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "calcul-exact echec",
+		role: "alert",
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: "Le calcul de la table exacte a échoué : l’export reste fermé. Votre projet n’est pas touché." }),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+				className: "muted",
+				translate: "no",
+				children: erreur
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+				type: "button",
+				className: "action",
+				onClick: onRelancer,
+				children: "Relancer le calcul"
+			})
+		]
+	});
+	const ms = debut === null ? 0 : performance.now() - debut;
+	if (ms < MONTRER_APRES) return null;
+	const s = Math.floor(ms / 1e3);
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "calcul-exact",
+		role: "status",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: "Calcul de la table exacte en cours : l’export s’ouvre à la fin." }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+			className: "muted",
+			"aria-hidden": "true",
+			children: s < 60 ? `Depuis ${s} s` : `Depuis ${Math.floor(s / 60)} min ${s % 60} s`
+		})]
+	});
+}
+function PasLourd({ cfg, onPas }) {
+	if (!pasLourd(cfg)) return null;
+	const n = Math.round(pointsDe(cfg) / 1e6), pas = decimal(String(DEFAULT_CONFIG.step)), fois = Math.round(pointsDe(cfg) / pointsDe({
+		...cfg,
+		step: DEFAULT_CONFIG.step
+	}));
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "calcul-exact lourd",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: `Pas d’export très fin pour cette table : ${n} millions de points, ${fois} fois plus qu’à ${pas} mm. Le calcul peut durer plusieurs minutes.` }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+			type: "button",
+			className: "action",
+			onClick: () => onPas(DEFAULT_CONFIG.step),
+			children: `Revenir à ${pas} mm`
+		})]
 	});
 }
 // src/view/modeles.ts
@@ -199518,7 +199674,12 @@ var SIMPLE_BRUSHES = [
 ];
 function App({ boot }) {
 	const engine = (0, import_react.useMemo)(() => new Engine(), []);
-	const exactEngine = (0, import_react.useMemo)(() => new Engine(), []);
+	const [etatExact, setEtatExact] = (0, import_react.useState)({
+		debut: null,
+		erreur: null
+	});
+	const exactPanne = (0, import_react.useRef)(() => {});
+	const exactEngine = (0, import_react.useMemo)(() => new Engine((m) => exactPanne.current(m)), []);
 	const playEngine = (0, import_react.useMemo)(() => {
 		const e = new Engine();
 		setIllustrationEngine(e);
@@ -200932,12 +201093,19 @@ function App({ boot }) {
 	}, [live, built]);
 	const exactInflight = (0, import_react.useRef)(false);
 	const exactPending = (0, import_react.useRef)(null);
+	const exactJob = (0, import_react.useRef)(null);
 	const launchExact = (0, import_react.useCallback)((job) => {
 		if (exactInflight.current) {
 			exactPending.current = job;
+			if (exactJob.current && effectiveStep(exactJob.current.cfg) !== effectiveStep(job.cfg)) exactEngine.relancer();
 			return;
 		}
 		exactInflight.current = true;
+		exactJob.current = job;
+		setEtatExact({
+			debut: performance.now(),
+			erreur: null
+		});
 		const solides = [...new Set((job.elements ?? []).filter(estAccessoire).map((e) => e.modele ?? ""))].map((id) => ({
 			id,
 			solide: modeleDe(id)?.solide
@@ -200973,8 +201141,24 @@ function App({ boot }) {
 			const next = exactPending.current;
 			exactPending.current = null;
 			if (next) launchExact(next);
+			else setEtatExact({
+				debut: null,
+				erreur: res.type === "error" ? res.message : null
+			});
 		});
 	}, [exactEngine]);
+	exactPanne.current = (message) => {
+		if (!exactInflight.current) return;
+		exactPending.current = null;
+		exactEngine.relancer();
+		queueMicrotask(() => setEtatExact({
+			debut: null,
+			erreur: message
+		}));
+	};
+	const relancerExact = (0, import_react.useCallback)(() => {
+		if (exactJob.current) launchExact(exactJob.current);
+	}, [launchExact]);
 	const solidesAcc = (0, import_react.useMemo)(() => elements.filter(estAccessoire).map((e) => `${e.modele}:${modeleDe(e.modele)?.solide ? 1 : 0}`).join(","), [elements, modelesV]);
 	(0, import_react.useEffect)(() => {
 		const t = setTimeout(() => launchExact({
@@ -205349,6 +205533,14 @@ function App({ boot }) {
 											onRepair: repairLeak
 										})] }, `${r.id}:${r.name}`))] })] }),
 										extra: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CalculExact, {
+												etat: etatExact,
+												onRelancer: relancerExact
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)(PasLourd, {
+												cfg,
+												onPas: set("step")
+											}),
 											/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ReperesNote, { elements }),
 											/* @__PURE__ */ (0, import_jsx_runtime.jsx)(EstimateSection, {
 												piece: true,
@@ -205388,6 +205580,14 @@ function App({ boot }) {
 													onClick: exportAll,
 													title: stale ? "Attendre la fin du calcul de la table exacte" : "Toutes les dalles (STL ou 3MF), la notice d'assemblage et le projet, dans un zip",
 													children: composition && fabPartial ? fabTodo.length ? ((k, x) => `Exporter ce qui reste à imprimer (${k} module${k > 1 ? "s" : ""}, ${x} exemplaire${x > 1 ? "s" : ""})`)(fabTodo.length, fabTodo.reduce((s, r) => s + r.reste, 0)) : "Rien à imprimer" : composition ? ((k) => `Exporter l’agencement (${k} module${k > 1 ? "s" : ""} distinct${k > 1 ? "s" : ""})`)(new Set(composition.conf.cells.filter((c) => c).map((c) => c.module)).size) : ((k) => `Exporter toute la table (${k} dalle${k > 1 ? "s" : ""})`)(cfg.tilesX * cfg.tilesY)
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CalculExact, {
+													etat: etatExact,
+													onRelancer: relancerExact
+												}),
+												!composition && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(PasLourd, {
+													cfg,
+													onPas: set("step")
 												}),
 												!composition && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ReperesNote, { elements }),
 												composition && seamsNow && ((r) => ((l) => l.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
@@ -205564,6 +205764,10 @@ function App({ boot }) {
 														onChange: set("step"),
 														min: .05,
 														hint: "Ajusté pour diviser exactement le côté de la dalle."
+													}),
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)(PasLourd, {
+														cfg,
+														onPas: set("step")
 													}),
 													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 														className: "muted",
@@ -206578,6 +206782,9 @@ html.visite-indice [data-visite-actif]:not([data-visite="vue"]) { animation: vis
 .role-objet .presets .tool { min-height: 40px; }
 .role-objet .role-aide { margin: 2px 0 0; font-size: 12px; }
 .reperes-note { margin: 6px 0 2px; }
+.calcul-exact { padding: 6px 8px; border-radius: 6px; margin: 6px 0; background: var(--panel-2); border-left: 3px solid var(--ok); }
+.calcul-exact.lourd, .calcul-exact.echec { border-color: var(--warn); }
+.calcul-exact p { margin: 2px 0; overflow-wrap: anywhere; }
 .inspector-actions .action { flex: 1; text-align: center; }
 .action.danger:hover:not(:disabled) { border-color: var(--bad); color: var(--bad); }
 
