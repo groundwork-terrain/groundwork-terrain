@@ -8224,6 +8224,13 @@
 		printProfile: "standard",
 		light: DEFAULT_LIGHT
 	};
+	var MAGNET_OPTIONS = [
+		"outerLeft",
+		"outerRight",
+		"outerFront",
+		"outerBack",
+		"high"
+	];
 	var ASSEMBLY_SYSTEMS = [
 		"aimants-cote",
 		"aimants-dessous",
@@ -16959,6 +16966,14 @@
 			minHeight: apexZ + m.materialAbove
 		};
 	}
+	function pocketAt(g, z) {
+		return z === void 0 ? g : {
+			...g,
+			centerZ: z,
+			apexZ: z + g.apexZ - g.centerZ,
+			minHeight: z + g.minHeight - g.centerZ
+		};
+	}
 	function magnetSites(cfg, raw, keep, dropped, path) {
 		if (!lateralOn(cfg)) return [];
 		const T = cfg.tileSize;
@@ -18279,7 +18294,9 @@
 			return Math.sqrt(m);
 		};
 		const pg = pockets.length ? pocketGeometry(t.cfg) : null, MARGE = 2;
-		const reserve = (x, y, z) => !!pg && z < pg.apexZ + MARGE && pockets.some((p) => {
+		const reserve = (x, y, z) => !!pg && pockets.some((p) => {
+			const h = pocketAt(pg, p.z);
+			if (z >= h.apexZ + MARGE || p.z !== void 0 && z <= h.centerZ - pg.radius - MARGE) return false;
 			const [w, a] = p.axis === "x" ? [x, y] : [y, x];
 			return (w - p.face) * p.dir < pg.depth + MARGE && Math.abs(a - p.along) < pg.radius + MARGE;
 		});
@@ -21619,6 +21636,7 @@
 		const x0 = tx * T, y0 = ty * T;
 		const out = [];
 		for (const s of sites) {
+			const n = out.length;
 			if (s.axis === "x" && s.y > y0 && s.y < y0 + T) {
 				if (s.x === x0) out.push({
 					axis: "x",
@@ -21647,11 +21665,12 @@
 					along: s.x - x0
 				});
 			}
+			if (s.z !== void 0) for (let k = n; k < out.length; k++) out[k].z = s.z;
 		}
 		return out;
 	}
 	function pocketPrism(cfg, pk, segments = 32) {
-		const g = pocketGeometry(cfg);
+		const g = pocketAt(pocketGeometry(cfg), pk.z);
 		const prof = [];
 		for (let k = 0; k <= segments; k++) {
 			const th = 3 * Math.PI / 4 + k / segments * (3 * Math.PI) / 2;
@@ -23797,6 +23816,195 @@
 		}
 		return ok / n;
 	}
+	// src/core/aimantsBord.ts
+	var HIGH_ROWS = [16, 30];
+	var OUTER_SIDES = [
+		{
+			side: "left",
+			key: "outerLeft",
+			fr: "gauche",
+			en: "left"
+		},
+		{
+			side: "right",
+			key: "outerRight",
+			fr: "droit",
+			en: "right"
+		},
+		{
+			side: "front",
+			key: "outerFront",
+			fr: "avant",
+			en: "front"
+		},
+		{
+			side: "back",
+			key: "outerBack",
+			fr: "arrière",
+			en: "back"
+		}
+	];
+	var GAP$1 = 1;
+	var extrasAllowed = (cfg) => lateralOn(cfg) && cfg.assembly.system === "aimants-cote" && !cfg.piece;
+	var outerSides = (cfg) => extrasAllowed(cfg) ? OUTER_SIDES.filter((s) => cfg.magnets[s.key] === true) : [];
+	var highOn = (cfg) => extrasAllowed(cfg) && cfg.magnets.high === true;
+	function highRows(cfg) {
+		const g = pocketGeometry(cfg), out = [];
+		let apex = g.apexZ;
+		for (const z of HIGH_ROWS) if (z - g.radius >= apex + GAP$1) {
+			out.push(z);
+			apex = z + g.apexZ - g.centerZ;
+		}
+		return out;
+	}
+	function outerSideOf(s, cfg) {
+		const v = s.axis === "x" ? s.x : s.y, max = (s.axis === "x" ? cfg.tilesX : cfg.tilesY) * cfg.tileSize;
+		return v === 0 ? s.axis === "x" ? "left" : "front" : v === max ? s.axis === "x" ? "right" : "back" : null;
+	}
+	function outerPlace(s, cfg) {
+		const T = cfg.tileSize, cl = (v, n) => Math.min(n - 1, Math.max(0, Math.floor(v / T)));
+		const tx = cl(s.x, cfg.tilesX), ty = cl(s.y, cfg.tilesY), side = outerSideOf(s, cfg);
+		return {
+			tile: tileName(tx, ty),
+			side: OUTER_SIDES.find((o) => o.side === side),
+			at: s.axis === "x" ? s.y - ty * T : s.x - tx * T
+		};
+	}
+	function extraMagnets(cfg, hf, sites, holes = []) {
+		const out = {
+			sites: [],
+			dropped: []
+		}, sides = outerSides(cfg), high = highOn(cfg);
+		if (!sides.length && !high) return out;
+		const g = pocketGeometry(cfg), T = cfg.tileSize, n = cfg.magnets.perEdge, rows = highRows(cfg), reach = g.depth + cfg.clearance;
+		const box = (s, m) => s.axis === "x" ? [
+			s.x - reach - m,
+			s.x + reach + m,
+			s.y - g.radius - m,
+			s.y + g.radius + m
+		] : [
+			s.x - g.radius - m,
+			s.x + g.radius + m,
+			s.y - reach - m,
+			s.y + reach + m
+		];
+		const zc = (s) => s.z ?? g.centerZ, up = g.apexZ - g.centerZ;
+		const libre = (s) => {
+			const a = box(s, GAP$1), z = zc(s);
+			const touche = (o) => {
+				const b = box(o, 0);
+				return Math.abs(zc(o) - z) < g.radius + up + GAP$1 && a[0] < b[1] && a[1] > b[0] && a[2] < b[3] && a[3] > b[2];
+			};
+			return !sites.some(touche) && !out.sites.some(touche) && !holes.some((h) => h.top - h.depth < z + up + GAP$1 && h.x + h.r > a[0] && h.x - h.r < a[1] && h.y + h.r > a[2] && h.y - h.r < a[3]);
+		};
+		const terrain = (s) => footprintMin(hf, cfg, s.axis, s.axis === "x" ? s.x : s.y, s.axis === "x" ? s.y : s.x);
+		const enHaut = (s) => {
+			const h = terrain(s);
+			for (const z of rows) {
+				const r = {
+					x: s.x,
+					y: s.y,
+					axis: s.axis,
+					z
+				};
+				if (h >= z - g.centerZ + g.minHeight && libre(r)) out.sites.push(r);
+			}
+		};
+		for (const { side } of sides) {
+			const axis = side === "left" || side === "right" ? "x" : "y";
+			const seam = side === "left" || side === "front" ? 0 : (axis === "x" ? cfg.tilesX : cfg.tilesY) * T;
+			for (let t = 0; t < (axis === "x" ? cfg.tilesY : cfg.tilesX); t++) for (let k = 0; k < n; k++) {
+				const along = t * T + (k + .5) * T / n;
+				const s = axis === "x" ? {
+					x: seam,
+					y: along,
+					axis,
+					z: g.centerZ
+				} : {
+					x: along,
+					y: seam,
+					axis,
+					z: g.centerZ
+				};
+				const have = terrain(s), cause = have < g.minHeight ? "matiere" : libre(s) ? null : "place";
+				if (cause) out.dropped.push({
+					x: s.x,
+					y: s.y,
+					axis,
+					cause,
+					have,
+					need: g.minHeight
+				});
+				else {
+					out.sites.push(s);
+					enHaut(s);
+				}
+			}
+		}
+		if (high) for (const s of sites) enHaut(s);
+		return out;
+	}
+	var tableSites = (t) => t.extra?.sites.length ? [...t.sites, ...t.extra.sites] : t.sites;
+	function extraCount(cfg, sites) {
+		const c = pocketGeometry(cfg).centerZ, n = {
+			tour: 0,
+			tourHaut: 0,
+			entre: 0
+		};
+		for (const s of sites) if (s.z !== void 0) {
+			if (!outerSideOf(s, cfg)) n.entre += 2;
+			else if (s.z > c + 1e-9) n.tourHaut++;
+			else n.tour++;
+		}
+		return n;
+	}
+	var mm$1 = (v, en) => decimal(Math.round(v * 10) / 10, en ? "en" : "fr");
+	function outerDropText(d, cfg, en = false) {
+		const p = outerPlace(d, cfg), at = mm$1(p.at, en);
+		if (en) return `Tile ${p.tile}, ${p.side.en} edge, ${at} mm from the ${d.axis === "x" ? "front" : "left"}: ${d.cause === "matiere" ? `magnet removed, ${mm$1(d.have, en)} mm of terrain, ${mm$1(d.need, en)} needed` : "magnet removed, another pocket is too close"}.`;
+		return `Dalle ${p.tile}, bord ${p.side.fr}, à ${at} mm de ${d.axis === "x" ? "l’avant" : "la gauche"} : ${d.cause === "matiere" ? `aimant retiré, ${mm$1(d.have, en)} mm de terrain, il en faut ${mm$1(d.need, en)}` : "aimant retiré, un autre logement est trop près"}.`;
+	}
+	function extraNotice(cfg, x, en) {
+		const sides = outerSides(cfg), high = highOn(cfg), L = [], say = (fr, e) => L.push(en ? e : fr);
+		if (!sides.length && !high) return L;
+		const c = pocketGeometry(cfg).centerZ, k = extraCount(cfg, x.sites), n = cfg.magnets.perEdge, and = en ? " and " : " et ";
+		const list = (v) => v.length > 1 ? v.slice(0, -1).join(", ") + and + v[v.length - 1] : v.join("");
+		const rows = highRows(cfg).map((z) => mm$1(z, en));
+		if (sides.length) {
+			const at = Array.from({ length: n }, (_, i) => mm$1((i + .5) * cfg.tileSize / n, en));
+			say(`- Bords EXTÉRIEURS (${list(sides.map((s) => s.fr))}) : ${k.tour + k.tourHaut} des aimants ci-dessus, pour une future extension.`, `- OUTER edges (${list(sides.map((s) => s.en))}): ${k.tour + k.tourHaut} of the magnets above, for a future extension.`);
+			say("  Même sens des pôles que ci-dessus : droit et arrière nord dehors, gauche et avant sud dehors.", "  Same pole direction as above: right and back north out, left and front south out.");
+			say(`  Places fixes : à ${list(at)} mm le long du bord de chaque dalle, depuis l'avant ou la gauche.`, `  Fixed places: at ${list(at)} mm along the edge of each tile, from the front or the left.`);
+		}
+		const hauts = x.sites.filter((s) => s.z > c + 1e-9);
+		if (rows.length) {
+			say(`- Aimants EN HAUTEUR : ${k.tourHaut + k.entre}${hauts.length ? "" : " (le terrain ne monte pas assez aux bords)"}, axe à ${list(rows)} mm du dessous de la dalle, à l'aplomb de`, `- HIGH magnets: ${k.tourHaut + k.entre}${hauts.length ? "" : " (the terrain is not high enough at the edges)"}, axis at ${list(rows)} mm above the tile underside, straight above`);
+			say("  l'aimant du bas, là où le terrain est assez haut. Même sens des pôles que celui du bas.", "  the bottom magnet, where the terrain is high enough. Same pole direction as the bottom one.");
+		}
+		const cols = /* @__PURE__ */ new Map(), T = cfg.tileSize;
+		for (const s of hauts) {
+			const side = outerSideOf(s, cfg);
+			let nom;
+			if (side) {
+				const p = outerPlace(s, cfg);
+				nom = en ? `${p.tile}, ${p.side.en} edge, at ${mm$1(p.at, en)} mm` : `${p.tile}, bord ${p.side.fr}, à ${mm$1(p.at, en)} mm`;
+			} else {
+				const v = Math.round((s.axis === "x" ? s.x : s.y) / T), a = s.axis === "x" ? s.y : s.x, o = Math.floor(a / T);
+				nom = `${s.axis === "x" ? `${tileName(v - 1, o)} | ${tileName(v, o)}` : `${tileName(o, v - 1)} | ${tileName(o, v)}`}, ${en ? "at" : "à"} ${mm$1(a - o * T, en)} mm`;
+			}
+			cols.set(nom, [...cols.get(nom) ?? [], s.z]);
+		}
+		for (const [nom, z] of cols) say(`    ${nom} : axe à ${list(z.map((v) => mm$1(v, en)))} mm`, `    ${nom}: axis at ${list(z.map((v) => mm$1(v, en)))} mm`);
+		if (x.dropped.length) {
+			say("- Aimants du tour RETIRÉS (le terrain n'est jamais relevé au bord de la table) :", "- Outer magnets REMOVED (the terrain is never raised at the table edge):");
+			for (const d of x.dropped) L.push(`    ${outerDropText(d, cfg, en).replace(/’/g, "'")}`);
+		}
+		return L;
+	}
+	function extraPlan(cfg, en) {
+		const s = outerSides(cfg);
+		return s.length ? [en ? `Magnets on the outer edges: ${s.map((x) => x.en).join(", ")}.` : `Aimants sur les bords extérieurs : ${s.map((x) => x.fr).join(", ")}.`] : [];
+	}
 	// src/core/modules/magnets.ts
 	function magnetAbscissas(T, n) {
 		if (n === 1) return [T / 2];
@@ -25817,6 +26025,20 @@
 		"Diamètre des aimants (le logement ajoute le jeu).": "Magnet diameter (the pocket adds clearance).",
 		"Épaisseur des aimants (le logement ajoute le jeu).": "Magnet thickness (the pocket adds clearance).",
 		"Glisser vers le terrain haut": "Slide towards high terrain",
+		"Aimants sur les bords extérieurs, pour une future extension :": "Magnets on the outer edges, for a future extension:",
+		"Aimants, bord gauche": "Magnets, left edge",
+		"Aimants, bord droit": "Magnets, right edge",
+		"Aimants, bord avant": "Magnets, front edge",
+		"Aimants, bord arrière": "Magnets, back edge",
+		"Bord gauche": "Left edge",
+		"Bord droit": "Right edge",
+		"Bord avant": "Front edge",
+		"Bord arrière": "Back edge",
+		"Loge des aimants sur ce bord de la table, toujours aux mêmes places, et en hauteur là où le terrain est haut. Le terrain n’est jamais relevé : un aimant sans assez de matière est retiré, et dit ici.": "Puts magnets in this edge of the table, always at the same places, and higher up where the terrain is high. The terrain is never raised: a magnet without enough material is removed, and listed here.",
+		"Aimants en hauteur entre les dalles": "High magnets between the tiles",
+		"Ajoute des aimants à 16 et 30 mm du dessous de la dalle, au-dessus de ceux du bas, là où le terrain est assez haut.": "Adds magnets at 16 and 30 mm above the tile underside, above the bottom ones, where the terrain is high enough.",
+		"En hauteur entre les dalles : aucun, le terrain est trop bas aux jointures.": "High between the tiles: none, the terrain is too low at the joints.",
+		"En hauteur : aucun, ces aimants sont trop grands.": "High: none, these magnets are too large.",
 		"Déplace un aimant le long de la jointure vers un terrain assez épais pour le loger.": "Moves a magnet along the joint towards terrain thick enough to hold it.",
 		"— aucun aimant sur cette jointure": "— no magnet on this joint",
 		"Campagne": "Countryside",
@@ -27484,6 +27706,16 @@
 		[/^(\d+) dalles?, dans un seul 3MF$/, (m) => `${m[1]} tile${m[1] === "1" ? "" : "s"}, in a single 3MF`],
 		[/^(\d+) dalles?, une STL par dalle$/, (m) => `${m[1]} tile${m[1] === "1" ? "" : "s"}, one STL per tile`],
 		[/^(\d+) aimants? à poser dans leurs logements$/, (m) => `${m[1]} magnet${m[1] === "1" ? "" : "s"} to set in their pockets`],
+		[/^dont (\d+) sur les bords extérieurs$/, (m) => `including ${m[1]} on the outer edges`],
+		[/^dont (\d+) en hauteur entre les dalles$/, (m) => `including ${m[1]} high between the tiles`],
+		[/^Bords extérieurs : (\d+) aimants? en bas, (\d+) en hauteur\.$/, (m) => `Outer edges: ${m[1]} magnet${m[1] === "1" ? "" : "s"} at the bottom, ${m[2]} high.`],
+		[/^En hauteur entre les dalles : (\d+) aimants\.$/, (m) => `High between the tiles: ${m[1]} magnets.`],
+		[/^Dalle (\S+), bord (gauche|droit|avant|arrière), à ([\d,]+) mm de (l’avant|la gauche) : aimant retiré, (?:([\d,]+) mm de terrain, il en faut ([\d,]+)|un autre logement est trop près)\.$/, (m) => `Tile ${m[1]}, ${{
+			gauche: "left",
+			droit: "right",
+			avant: "front",
+			"arrière": "back"
+		}[m[2]]} edge, ${n(m[3])} mm from the ${m[4] === "l’avant" ? "front" : "left"}: magnet removed, ${m[5] ? `${n(m[5])} mm of terrain, ${n(m[6])} needed` : "another pocket is too close"}.`],
 		[/^• (\d+) tabliers? de pont \((dossier accessoires|dans le 3MF)\)$/, (m) => `• ${m[1]} bridge deck${m[1] === "1" ? "" : "s"} (${m[2] === "dans le 3MF" ? "in the 3MF" : "accessories folder"})`],
 		[/^• (\d+) pièces? d’eau \((dossier eau|dans le 3MF)\)$/, (m) => `• ${m[1]} water piece${m[1] === "1" ? "" : "s"} (${m[2] === "dans le 3MF" ? "in the 3MF" : "water folder"})`],
 		[/^• 1 pion de centrage, à imprimer (\d+) fois$/, (m) => `• 1 centring pin, to print ${m[1]} times`],
@@ -27532,7 +27764,7 @@
 			fond: "Back",
 			gauche: "Left"
 		}[m[1]]} edge (free): ${n(m[2])} mm of terrain at the magnet placed at ${n(m[3])} mm, ${n(m[4])} needed (${n(m[5])} mm short). Raise this edge by sculpting, or remove the module magnets.${m[6] ? " No pocket will be drilled." : ""}`],
-		[/^Rendre les dalles déplaçables \? Les (\d+) dalles deviennent des modules de ce projet, posés à leur place dans l’agencement « (.+?) » ; la table continue reste dans le projet\. Le relief est repris au centième de millimètre, avec les logements d’aimants de la table : les dalles s’assemblent à leur place, sans rotation\.( À choisir avant d’imprimer : « Tournables » normalise aussitôt leurs bords, avec les aimants des modules ; la fenêtre de normalisation dit d’abord, dalle par dalle, ce qui change\.)?(?: Non repris dans le kit : (.+) \(ils restent sur la table continue\)\.)?$/, (m) => `Make the tiles movable? The ${m[1]} tiles become modules of this project, laid at their place in the layout “${m[2]}”; the continuous table stays in the project. The relief is kept to a hundredth of a millimetre, with the table's magnet pockets: the tiles fit at their place, unrotated.${m[3] ? " To choose before printing: “Turnable” normalises their edges at once, with the module magnets; the normalisation window first says, tile by tile, what changes." : ""}${m[4] ? ` Not carried into the kit: ${convertLossesEn(m[4])} (they stay on the continuous table).` : ""}`],
+		[/^Rendre les dalles déplaçables \? Les (\d+) dalles deviennent des modules de ce projet, posés à leur place dans l’agencement « (.+?) » ; la table continue reste dans le projet\. Le relief est repris au centième de millimètre, avec les logements d’aimants de la table : les dalles s’assemblent à leur place, sans rotation\.( À choisir avant d’imprimer : « Tournables » normalise aussitôt leurs bords, avec les aimants des modules ; la fenêtre de normalisation dit d’abord, dalle par dalle, ce qui change\.)?( Les aimants des bords extérieurs et ceux en hauteur ne sont pas repris dans le kit\.)?(?: Non repris dans le kit : (.+) \(ils restent sur la table continue\)\.)?$/, (m) => `Make the tiles movable? The ${m[1]} tiles become modules of this project, laid at their place in the layout “${m[2]}”; the continuous table stays in the project. The relief is kept to a hundredth of a millimetre, with the table's magnet pockets: the tiles fit at their place, unrotated.${m[3] ? " To choose before printing: “Turnable” normalises their edges at once, with the module magnets; the normalisation window first says, tile by tile, what changes." : ""}${m[4] ? " The magnets of the outer edges and the high ones are not carried into the kit." : ""}${m[5] ? ` Not carried into the kit: ${convertLossesEn(m[5])} (they stay on the continuous table).` : ""}`],
 		[/^Kit « (.+) » : (\d+) dalles déplaçables \(codes (\S+) à (\S+)\), (\d+) logements d’aimants\. Ctrl\+Z annule la conversion\.$/, (m) => `Kit “${m[1]}”: ${m[2]} movable tiles (codes ${m[3]} to ${m[4]}), ${m[5]} magnet pockets. Ctrl+Z undoes the conversion.`],
 		[/^Conversion impossible : (.+)$/, (m) => `Conversion failed: ${m[1]}`],
 		[/^Module « (.+) » : logements d'aimants illisibles, la règle des modules s'applique\.$/, (m) => `Module “${m[1]}”: unreadable magnet pockets, the module rule applies.`],
@@ -34540,6 +34772,7 @@
 		L.push("  " + line);
 		L.push(say("            (avant de la table)", "            (front of the table)"));
 		L.push("");
+		L.push(...extraPlan(cfg, en));
 		L.push(say("Les lettres vont de gauche à droite, les chiffres de l'avant vers le fond.", "Letters run from left to right, numbers from the front to the back."));
 		L.push(say("Chaque dalle a une place fixe : son relief continue celui de ses voisines.", "Each tile has a fixed place: its relief continues that of its neighbours."));
 		const mark = labelLayout(cfg, tileMark(cfg.tilesX - 1, cfg.tilesY - 1));
@@ -34633,6 +34866,10 @@
 			L.push(say("  chaque aimant contre lui avant de le coller.", "  every magnet against it before gluing it."));
 			L.push(say("- Une goutte de colle cyanoacrylate au fond du logement, aimant affleurant ou", "- A drop of cyanoacrylate glue at the bottom of the pocket, magnet flush or"));
 			L.push(say("  légèrement en retrait (jamais en saillie : les dalles ne se joindraient plus).", "  slightly recessed (never proud: the tiles would no longer meet)."));
+			if (!p.modulePoles) L.push(...extraNotice(cfg, p.extra ?? {
+				sites: [],
+				dropped: []
+			}, en));
 			const joints = droppedByJoint(p.dropped ?? [], T);
 			const total = (j) => joints.reduce((s, [k, n]) => s + (k === j ? n : 0), 0);
 			const list = (cause) => {
@@ -36516,7 +36753,7 @@
 			let z = cfg.base;
 			if (pg) for (const p of g.pockets) {
 				const [w, a] = p.axis === "x" ? [x, y] : [y, x];
-				if ((w - p.face) * p.dir <= pg.depth + 1 && Math.abs(a - p.along) <= pg.radius + 1) z = Math.max(z, pg.minHeight);
+				if ((w - p.face) * p.dir <= pg.depth + 1 && Math.abs(a - p.along) <= pg.radius + 1) z = Math.max(z, pocketAt(pg, p.z).minHeight);
 			}
 			if (ug) {
 				for (const [hx, hy] of under) if (Math.hypot(x - hx, y - hy) <= ug.radius + 1) z = Math.max(z, ug.minHeight);
@@ -37546,7 +37783,7 @@
 			ny: h.ny,
 			step: h.step,
 			data: h.data,
-			sites: t.sites,
+			sites: tableSites(t),
 			holes: t.holes,
 			under: t.under.holes,
 			pockets: o.pockets,
@@ -37606,10 +37843,27 @@
 			height: hf,
 			landscape: src.surface ? { surface: src.surface } : null
 		}, T = src.cfg.tileSize, roches = src.roches ?? [];
+		const hauts = o.pockets.filter((p) => p.z !== void 0), g = hauts.length ? pocketGeometry(src.cfg) : null;
+		const pres = (x0, x1, y0, y1, z0 = -Infinity, z1 = Infinity) => !!g && hauts.some((p) => {
+			const [w0, w1, a0, a1] = p.axis === "x" ? [
+				x0,
+				x1,
+				y0,
+				y1
+			] : [
+				y0,
+				y1,
+				x0,
+				x1
+			], h = pocketAt(g, p.z), M = 2.5, fin = p.face + p.dir * (g.depth + M);
+			return w1 > Math.min(p.face, fin) && w0 < Math.max(p.face, fin) && a1 > p.along - g.radius - M && a0 < p.along + g.radius + M && z1 > h.centerZ - g.radius - M && z0 < h.apexZ + M;
+		});
 		let rock = null, strata = null, roche, sauf;
 		if (o.strata) {
 			o.say?.("strates");
-			const st = strataTile(mesh, t, tx, ty, o.strata, roches.length ? couvertRoche(roches, tx * T, ty * T) : void 0);
+			const couvert = roches.length ? couvertRoche(roches, tx * T, ty * T) : void 0;
+			const sansBancs = g ? (x, y, z) => pres(x - 1, x + 1, y - 1, y + 1) || !!couvert?.(x, y, z) : couvert;
+			const st = strataTile(mesh, t, tx, ty, o.strata, sansBancs);
 			strata = st ? {
 				triangles: st.strataTriangles,
 				benches: st.benches,
@@ -37640,6 +37894,22 @@
 		}
 		if (o.rock) {
 			o.say?.("texture de roche");
+			if (g) {
+				const I = mesh.indices, P = mesh.positions, nu = new Uint8Array(I.length / 3);
+				for (let k = 0; k < nu.length; k++) {
+					const c = (d) => {
+						const v = [
+							P[I[3 * k] * 3 + d],
+							P[I[3 * k + 1] * 3 + d],
+							P[I[3 * k + 2] * 3 + d]
+						];
+						return [Math.min(...v), Math.max(...v)];
+					};
+					const X = c(0), Y = c(1), Z = c(2);
+					if (sauf?.[k] || pres(X[0], X[1], Y[0], Y[1], Z[0], Z[1])) nu[k] = 1;
+				}
+				sauf = nu;
+			}
 			const tex = textureTile(mesh, t, tx, ty, o.rock, sauf);
 			if (tex) {
 				mesh = tex.mesh;
@@ -37673,7 +37943,7 @@
 		const { mesh, rock, strata, roche } = taillerRoche(solid.mesh, src, hf, job.tx, job.ty, {
 			rock: job.rock,
 			strata: job.strata,
-			pockets: src.roches ? job.morceau?.pockets ?? src.pockets ?? tilePockets(src.cfg, src.sites, job.tx, job.ty) : [],
+			pockets: src.roches || src.sites.some((s) => s.z !== void 0) ? job.morceau?.pockets ?? src.pockets ?? tilePockets(src.cfg, src.sites, job.tx, job.ty) : [],
 			say: (q) => say?.(`${job.title} : ${q}…`)
 		});
 		solid.mesh = mesh;
@@ -41509,6 +41779,7 @@
 			};
 		}
 		const dh = decorHoles(cfg, height, decor);
+		const extra = mod ? null : extraMagnets(cfg, height, sites, dh.holes);
 		const under = underSites(cfg, raw, {
 			wet: surf ? (i, j) => surf[raw.idx(i, j)] === SURFACE.eau : void 0,
 			holes: dh.holes,
@@ -41532,7 +41803,8 @@
 			under,
 			...sinks.length ? { sinks } : {},
 			...sockets.length ? { sockets } : {},
-			...module ? { module } : {}
+			...module ? { module } : {},
+			...extra && (extra.sites.length || extra.dropped.length) ? { extra } : {}
 		};
 	}
 	function decorHoles(cfg, height, decor) {
@@ -42461,7 +42733,7 @@
 			for (const site of p.sites) {
 				const kk = Math.round((site.axis === "x" ? site.x : site.y) / T), o = Math.floor((site.axis === "x" ? site.y : site.x) / T);
 				if (!(site.axis === "x" ? o === t.ty && (kk === t.tx || kk - 1 === t.tx) : o === t.tx && (kk === t.ty || kk - 1 === t.ty))) continue;
-				const mrg = footprintMin(hf, cfg, site.axis, site.axis === "x" ? site.x : site.y, site.axis === "x" ? site.y : site.x) - pg.minHeight;
+				const mrg = footprintMin(hf, cfg, site.axis, site.axis === "x" ? site.x : site.y, site.axis === "x" ? site.y : site.x) - pocketAt(pg, site.z).minHeight;
 				pocketMargin = pocketMargin === null ? mrg : Math.min(pocketMargin, mrg);
 			}
 			if (pocketMargin !== null && pocketMargin < -.01) add("erreur", name, `logement latéral avec ${f(-pocketMargin, 2)} mm de matière en MOINS que les ${f(pg.minHeight, 1)} mm requis : il percera le dessus.`, `side pocket with ${f(-pocketMargin, 2, true)} mm LESS material than the required ${f(pg.minHeight, 1, true)} mm: it will break through the top.`, {
@@ -43105,6 +43377,13 @@
 				image: await finishImage(t.height, t.cfg, surface, finish, presentCodes(areas), lang, names)
 			};
 		})();
+		const extraDalle = (tx, ty) => {
+			const tour = t.extra.sites.filter((s) => outerSideOf(s, t.cfg)), a = tilePockets(t.cfg, tour, tx, ty).length, b = tilePockets(t.cfg, t.extra.sites, tx, ty).length - a;
+			return {
+				...a ? { tour: a } : {},
+				...b ? { hauts: b } : {}
+			};
+		};
 		const made = await makeTiles(work, (done, text) => progress(done, total, text), "Dalles", finishWork);
 		for (const [k, { job }] of work.entries()) {
 			const { tx, ty } = job, o = made[k];
@@ -43165,6 +43444,7 @@
 				maxZ,
 				...o.flottants ? { flottants: o.flottants } : {},
 				...o.accessoiresRefuses ? { accessoiresRefuses: o.accessoiresRefuses } : {},
+				...t.extra?.sites.length ? extraDalle(tx, ty) : {},
 				...split ? {
 					morceau: mn,
 					size: o.size,
@@ -43406,6 +43686,7 @@
 			fingerprint: t.height.fingerprint(),
 			when,
 			dropped: t.dropped,
+			extra: t.extra,
 			water: reports,
 			waterPieces,
 			seams,
@@ -43459,7 +43740,7 @@
 				...x,
 				name: x.morceau ? lang === "en" ? `part ${x.morceau}` : `morceau ${x.morceau}` : lang === "en" ? "piece" : "pièce"
 			})) : tiles,
-			sites: t.sites,
+			sites: tableSites(t),
 			holes: t.holes,
 			under: t.under.holes,
 			elements: t.landscape?.elements ?? [],
@@ -47480,7 +47761,12 @@
 		"finish",
 		"base"
 	]);
-	var CFG_OPTIONAL = /* @__PURE__ */ new Set(["sculptStep", "labelLogo"]);
+	var CFG_OPTIONAL = /* @__PURE__ */ new Set([
+		"cfg.sculptStep",
+		"cfg.labelLogo",
+		...MAGNET_OPTIONS.map((k) => `cfg.magnets.${k}`)
+	]);
+	var MAGNET_OPTIONAL = new Set(MAGNET_OPTIONS.map((k) => `cfg.magnets.${k}`));
 	var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 	var isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 	function diff(a, b, path, out) {
@@ -47488,12 +47774,13 @@
 			for (const [k, v] of Object.entries(a)) {
 				if (RASTER.has(k)) continue;
 				const p = path ? `${path}.${k}` : k;
-				if (!(k in b)) out.push({
-					chemin: p,
-					nature: "inconnue",
-					lu: v
-				});
-				else diff(v, b[k], p, out);
+				if (!(k in b)) {
+					if (v !== false || !MAGNET_OPTIONAL.has(p)) out.push({
+						chemin: p,
+						nature: "inconnue",
+						lu: v
+					});
+				} else diff(v, b[k], p, out);
 			}
 			return;
 		}
@@ -47513,7 +47800,7 @@
 		for (const [k, v] of Object.entries(a)) {
 			const p = `${path}.${k}`;
 			if (!(k in ref)) {
-				if (!(path === "cfg" && CFG_OPTIONAL.has(k))) out.push({
+				if (!CFG_OPTIONAL.has(p)) out.push({
 					chemin: p,
 					nature: "inconnue",
 					lu: v
@@ -48010,6 +48297,7 @@
 			delete cfg.sculptStep;
 		}
 		if (cfg.labelLogo !== void 0 && cfg.labelLogo !== true) delete cfg.labelLogo;
+		for (const k of MAGNET_OPTIONS) if (cfg.magnets[k] !== void 0 && cfg.magnets[k] !== true) delete cfg.magnets[k];
 		return cfg;
 	}
 	function readEstimate(raw, warnings) {
@@ -50279,7 +50567,10 @@
 		return {
 			cfg,
 			hf,
-			sites
+			sites: tableSites({
+				sites,
+				extra: extraMagnets(cfg, hf, sites)
+			})
 		};
 	}
 	var table2 = (T, o = {}) => makeConfig({
@@ -50304,6 +50595,7 @@
 	function coupeJointure(j, fen) {
 		const { cfg, hf, sites } = j, T = cfg.tileSize, g = pocketGeometry(cfg), pions = cfg.assembly.system === "pions";
 		const site = sites.find((s) => s.axis === "x" && s.x === T), y = site ? site.y : T / 2;
+		const ici = sites.filter((s) => s.axis === "x" && s.x === T && s.y === y).map((s) => pocketAt(g, s.z));
 		return {
 			fen,
 			shade: (k) => (x, z) => {
@@ -50312,9 +50604,9 @@
 				if (!dansDalle$1(cfg, x, z, top)) return null;
 				if (site) {
 					const w = x < T ? T - cfg.clearance - x : x - T - cfg.clearance;
-					if (w >= -1 && w <= g.depth && z >= g.centerZ - g.radius && z <= g.apexZ) {
+					for (const h of ici) if (w >= -1 && w <= g.depth && z >= h.centerZ - g.radius && z <= h.apexZ) {
 						const t = cfg.magnets.thickness;
-						if (!pions && w >= g.depth - t && Math.abs(z - g.centerZ) <= cfg.magnets.diameter / 2) return AIMANT;
+						if (!pions && w >= g.depth - t && Math.abs(z - h.centerZ) <= cfg.magnets.diameter / 2) return AIMANT;
 						return null;
 					}
 				}
@@ -50327,16 +50619,16 @@
 		for (let a = 0; a < 4; a++) if (Math.abs(du * Math.cos(a * Math.PI / 4) + dz * Math.sin(a * Math.PI / 4)) > plats / 2) return false;
 		return true;
 	}
-	function flancJointure(j, fen) {
-		const { cfg, hf, sites } = j, T = cfg.tileSize, g = pocketGeometry(cfg), pions = cfg.assembly.system === "pions";
+	function flancJointure(j, fen, bord = 1) {
+		const { cfg, hf, sites } = j, L = cfg.tileSize, T = bord * L, g0 = pocketGeometry(cfg), pions = cfg.assembly.system === "pions";
 		const ici = sites.filter((s) => s.axis === "x" && s.x === T);
 		return {
 			fen,
 			shade: (k) => (u, z) => {
 				const top = haut$1(hf, T - .25, u), ch = Math.max(0, cfg.chamfer - z);
-				if (z < 0 || z > top || u < cfg.clearance + ch || u > T - cfg.clearance - ch) return null;
+				if (z < 0 || z > top || u < cfg.clearance + ch || u > L - cfg.clearance - ch) return null;
 				for (const s of ici) {
-					const du = u - s.y;
+					const du = u - s.y, g = pocketAt(g0, s.z);
 					if (!dansGoutte(du, z, g.centerZ, g.radius, g.apexZ)) continue;
 					if (pions) return dansOctogone(du, z - g.centerZ, cfg.assembly.pinDiameter) ? PION$1 : CREUX;
 					return Math.hypot(du, z - g.centerZ) <= cfg.magnets.diameter / 2 ? AIMANT : CREUX;
@@ -50505,6 +50797,13 @@
 		y1: 2 * r
 	});
 	var BAS = { ground: 2 };
+	var HAUT40 = {
+		x0: 0,
+		x1: 40,
+		y0: 0,
+		y1: 39
+	};
+	var versant = (_x, y) => Math.min(38, Math.max(21.5, 21.5 + (y - 14) * 1.7));
 	var butte = (x, y) => 2 + 12 * Math.max(0, 1 - Math.hypot(x - 40, y - 28) / 9);
 	var COUPE_SCENES = {
 		lateral: {
@@ -50549,6 +50848,22 @@
 				},
 				landscape: BAS
 			}), butte), FLANC40)
+		},
+		outer: {
+			values: BOOL6$4,
+			dessin: (v) => flancJointure(jointure(table2(40, { magnets: { outerRight: v } }), versant), HAUT40, 2)
+		},
+		high: {
+			values: BOOL6$4,
+			dessin: (v) => coupeJointure(jointure(table2(60, { magnets: {
+				perEdge: 1,
+				high: v
+			} }), () => 38), {
+				x0: 48,
+				x1: 72,
+				y0: 0,
+				y1: 39
+			})
 		},
 		materialAbove: {
 			values: lin$6(.4, 4),
@@ -57393,7 +57708,7 @@ ${tete}${m.feuilles.map((f) => `<div class="p">${f.svg}</div>`).join("\n")}
 			cfg,
 			hf,
 			tiles,
-			sites: t.sites,
+			sites: tableSites(t),
 			holes: t.holes,
 			under: t.under.holes,
 			elements,
@@ -57561,7 +57876,7 @@ ${tete}${m.feuilles.map((f) => `<div class="p">${f.svg}</div>`).join("\n")}
 	setManifoldWasmUrl(manifold_default);
 	var scope = self;
 	function tailler(t, mesh, tx, ty, rock, strata) {
-		const pockets = t.module?.pockets ?? tilePockets(t.cfg, t.sites, tx, ty);
+		const pockets = t.module?.pockets ?? tilePockets(t.cfg, tableSites(t), tx, ty);
 		return taillerRoche(mesh, tileSource(t, {
 			rock: !!rock,
 			strata: !!strata
@@ -57733,7 +58048,7 @@ ${tete}${m.feuilles.map((f) => `<div class="p">${f.svg}</div>`).join("\n")}
 					...sols ? { sols } : {},
 					...solBords ? { solBords } : {},
 					...motifs.length ? { motifs } : {},
-					sites: t.sites,
+					sites: tableSites(t),
 					dropped: t.dropped,
 					base,
 					direct,
@@ -57868,8 +58183,9 @@ ${tete}${m.feuilles.map((f) => `<div class="p">${f.svg}</div>`).join("\n")}
 				const res = {
 					type: "exactBuilt",
 					id: req.id,
-					sites: full.sites,
+					sites: tableSites(full),
 					dropped: full.dropped,
+					...full.extra?.dropped.length ? { outerDropped: full.extra.dropped } : {},
 					underDropped: full.under.dropped,
 					maxHeight: req.comp ? full.height.max() : weldedTop(full.height, full.landscape?.elements, full.accessoires, full.cfg),
 					playable: pente ? pente.playable : playableShare(full.height),
@@ -58126,7 +58442,7 @@ ${tete}${m.feuilles.map((f) => `<div class="p">${f.svg}</div>`).join("\n")}
 				const T = full.cfg.tileSize, parts = [];
 				let closed = true;
 				for (const [tx, ty] of [pair.a, pair.b]) {
-					const solid = await buildTileSolid(socketField(full), full.cfg, full.sites, tx, ty, full.holes, {
+					const solid = await buildTileSolid(socketField(full), full.cfg, tableSites(full), tx, ty, full.holes, {
 						...sol(full, tx, ty),
 						pockets: full.module?.pockets,
 						walls: tableWalls(full.landscape?.elements),
@@ -58188,7 +58504,7 @@ ${tete}${m.feuilles.map((f) => `<div class="p">${f.svg}</div>`).join("\n")}
 					solid.mesh = tailler(t, solid.mesh, 0, 0);
 					name = m.code;
 				} else {
-					solid = await buildTileSolid(socketField(full), full.cfg, full.sites, req.tx, req.ty, full.holes, {
+					solid = await buildTileSolid(socketField(full), full.cfg, tableSites(full), req.tx, req.ty, full.holes, {
 						...sol(full, req.tx, req.ty),
 						pockets: full.module?.pockets,
 						walls: tableWalls(full.landscape?.elements),
@@ -71830,6 +72146,20 @@ var EN$1 = {
 	"Diamètre des aimants (le logement ajoute le jeu).": "Magnet diameter (the pocket adds clearance).",
 	"Épaisseur des aimants (le logement ajoute le jeu).": "Magnet thickness (the pocket adds clearance).",
 	"Glisser vers le terrain haut": "Slide towards high terrain",
+	"Aimants sur les bords extérieurs, pour une future extension :": "Magnets on the outer edges, for a future extension:",
+	"Aimants, bord gauche": "Magnets, left edge",
+	"Aimants, bord droit": "Magnets, right edge",
+	"Aimants, bord avant": "Magnets, front edge",
+	"Aimants, bord arrière": "Magnets, back edge",
+	"Bord gauche": "Left edge",
+	"Bord droit": "Right edge",
+	"Bord avant": "Front edge",
+	"Bord arrière": "Back edge",
+	"Loge des aimants sur ce bord de la table, toujours aux mêmes places, et en hauteur là où le terrain est haut. Le terrain n’est jamais relevé : un aimant sans assez de matière est retiré, et dit ici.": "Puts magnets in this edge of the table, always at the same places, and higher up where the terrain is high. The terrain is never raised: a magnet without enough material is removed, and listed here.",
+	"Aimants en hauteur entre les dalles": "High magnets between the tiles",
+	"Ajoute des aimants à 16 et 30 mm du dessous de la dalle, au-dessus de ceux du bas, là où le terrain est assez haut.": "Adds magnets at 16 and 30 mm above the tile underside, above the bottom ones, where the terrain is high enough.",
+	"En hauteur entre les dalles : aucun, le terrain est trop bas aux jointures.": "High between the tiles: none, the terrain is too low at the joints.",
+	"En hauteur : aucun, ces aimants sont trop grands.": "High: none, these magnets are too large.",
 	"Déplace un aimant le long de la jointure vers un terrain assez épais pour le loger.": "Moves a magnet along the joint towards terrain thick enough to hold it.",
 	"— aucun aimant sur cette jointure": "— no magnet on this joint",
 	"Campagne": "Countryside",
@@ -73497,6 +73827,16 @@ var EN_PATTERNS = [
 	[/^(\d+) dalles?, dans un seul 3MF$/, (m) => `${m[1]} tile${m[1] === "1" ? "" : "s"}, in a single 3MF`],
 	[/^(\d+) dalles?, une STL par dalle$/, (m) => `${m[1]} tile${m[1] === "1" ? "" : "s"}, one STL per tile`],
 	[/^(\d+) aimants? à poser dans leurs logements$/, (m) => `${m[1]} magnet${m[1] === "1" ? "" : "s"} to set in their pockets`],
+	[/^dont (\d+) sur les bords extérieurs$/, (m) => `including ${m[1]} on the outer edges`],
+	[/^dont (\d+) en hauteur entre les dalles$/, (m) => `including ${m[1]} high between the tiles`],
+	[/^Bords extérieurs : (\d+) aimants? en bas, (\d+) en hauteur\.$/, (m) => `Outer edges: ${m[1]} magnet${m[1] === "1" ? "" : "s"} at the bottom, ${m[2]} high.`],
+	[/^En hauteur entre les dalles : (\d+) aimants\.$/, (m) => `High between the tiles: ${m[1]} magnets.`],
+	[/^Dalle (\S+), bord (gauche|droit|avant|arrière), à ([\d,]+) mm de (l’avant|la gauche) : aimant retiré, (?:([\d,]+) mm de terrain, il en faut ([\d,]+)|un autre logement est trop près)\.$/, (m) => `Tile ${m[1]}, ${{
+		gauche: "left",
+		droit: "right",
+		avant: "front",
+		"arrière": "back"
+	}[m[2]]} edge, ${n(m[3])} mm from the ${m[4] === "l’avant" ? "front" : "left"}: magnet removed, ${m[5] ? `${n(m[5])} mm of terrain, ${n(m[6])} needed` : "another pocket is too close"}.`],
 	[/^• (\d+) tabliers? de pont \((dossier accessoires|dans le 3MF)\)$/, (m) => `• ${m[1]} bridge deck${m[1] === "1" ? "" : "s"} (${m[2] === "dans le 3MF" ? "in the 3MF" : "accessories folder"})`],
 	[/^• (\d+) pièces? d’eau \((dossier eau|dans le 3MF)\)$/, (m) => `• ${m[1]} water piece${m[1] === "1" ? "" : "s"} (${m[2] === "dans le 3MF" ? "in the 3MF" : "water folder"})`],
 	[/^• 1 pion de centrage, à imprimer (\d+) fois$/, (m) => `• 1 centring pin, to print ${m[1]} times`],
@@ -73545,7 +73885,7 @@ var EN_PATTERNS = [
 		fond: "Back",
 		gauche: "Left"
 	}[m[1]]} edge (free): ${n(m[2])} mm of terrain at the magnet placed at ${n(m[3])} mm, ${n(m[4])} needed (${n(m[5])} mm short). Raise this edge by sculpting, or remove the module magnets.${m[6] ? " No pocket will be drilled." : ""}`],
-	[/^Rendre les dalles déplaçables \? Les (\d+) dalles deviennent des modules de ce projet, posés à leur place dans l’agencement « (.+?) » ; la table continue reste dans le projet\. Le relief est repris au centième de millimètre, avec les logements d’aimants de la table : les dalles s’assemblent à leur place, sans rotation\.( À choisir avant d’imprimer : « Tournables » normalise aussitôt leurs bords, avec les aimants des modules ; la fenêtre de normalisation dit d’abord, dalle par dalle, ce qui change\.)?(?: Non repris dans le kit : (.+) \(ils restent sur la table continue\)\.)?$/, (m) => `Make the tiles movable? The ${m[1]} tiles become modules of this project, laid at their place in the layout “${m[2]}”; the continuous table stays in the project. The relief is kept to a hundredth of a millimetre, with the table's magnet pockets: the tiles fit at their place, unrotated.${m[3] ? " To choose before printing: “Turnable” normalises their edges at once, with the module magnets; the normalisation window first says, tile by tile, what changes." : ""}${m[4] ? ` Not carried into the kit: ${convertLossesEn(m[4])} (they stay on the continuous table).` : ""}`],
+	[/^Rendre les dalles déplaçables \? Les (\d+) dalles deviennent des modules de ce projet, posés à leur place dans l’agencement « (.+?) » ; la table continue reste dans le projet\. Le relief est repris au centième de millimètre, avec les logements d’aimants de la table : les dalles s’assemblent à leur place, sans rotation\.( À choisir avant d’imprimer : « Tournables » normalise aussitôt leurs bords, avec les aimants des modules ; la fenêtre de normalisation dit d’abord, dalle par dalle, ce qui change\.)?( Les aimants des bords extérieurs et ceux en hauteur ne sont pas repris dans le kit\.)?(?: Non repris dans le kit : (.+) \(ils restent sur la table continue\)\.)?$/, (m) => `Make the tiles movable? The ${m[1]} tiles become modules of this project, laid at their place in the layout “${m[2]}”; the continuous table stays in the project. The relief is kept to a hundredth of a millimetre, with the table's magnet pockets: the tiles fit at their place, unrotated.${m[3] ? " To choose before printing: “Turnable” normalises their edges at once, with the module magnets; the normalisation window first says, tile by tile, what changes." : ""}${m[4] ? " The magnets of the outer edges and the high ones are not carried into the kit." : ""}${m[5] ? ` Not carried into the kit: ${convertLossesEn(m[5])} (they stay on the continuous table).` : ""}`],
 	[/^Kit « (.+) » : (\d+) dalles déplaçables \(codes (\S+) à (\S+)\), (\d+) logements d’aimants\. Ctrl\+Z annule la conversion\.$/, (m) => `Kit “${m[1]}”: ${m[2]} movable tiles (codes ${m[3]} to ${m[4]}), ${m[5]} magnet pockets. Ctrl+Z undoes the conversion.`],
 	[/^Conversion impossible : (.+)$/, (m) => `Conversion failed: ${m[1]}`],
 	[/^Module « (.+) » : logements d'aimants illisibles, la règle des modules s'applique\.$/, (m) => `Module “${m[1]}”: unreadable magnet pockets, the module rule applies.`],
@@ -83330,6 +83670,13 @@ var DEFAULT_ESTIMATE = {
 	printProfile: "standard",
 	light: DEFAULT_LIGHT
 };
+var MAGNET_OPTIONS = [
+	"outerLeft",
+	"outerRight",
+	"outerFront",
+	"outerBack",
+	"high"
+];
 var ASSEMBLY_SYSTEMS = [
 	"aimants-cote",
 	"aimants-dessous",
@@ -97239,7 +97586,12 @@ var RASTER = /* @__PURE__ */ new Set([
 	"finish",
 	"base"
 ]);
-var CFG_OPTIONAL = /* @__PURE__ */ new Set(["sculptStep", "labelLogo"]);
+var CFG_OPTIONAL = /* @__PURE__ */ new Set([
+	"cfg.sculptStep",
+	"cfg.labelLogo",
+	...MAGNET_OPTIONS.map((k) => `cfg.magnets.${k}`)
+]);
+var MAGNET_OPTIONAL = new Set(MAGNET_OPTIONS.map((k) => `cfg.magnets.${k}`));
 var same$1 = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 var isObj$1 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 function diff(a, b, path, out) {
@@ -97247,12 +97599,13 @@ function diff(a, b, path, out) {
 		for (const [k, v] of Object.entries(a)) {
 			if (RASTER.has(k)) continue;
 			const p = path ? `${path}.${k}` : k;
-			if (!(k in b)) out.push({
-				chemin: p,
-				nature: "inconnue",
-				lu: v
-			});
-			else diff(v, b[k], p, out);
+			if (!(k in b)) {
+				if (v !== false || !MAGNET_OPTIONAL.has(p)) out.push({
+					chemin: p,
+					nature: "inconnue",
+					lu: v
+				});
+			} else diff(v, b[k], p, out);
 		}
 		return;
 	}
@@ -97272,7 +97625,7 @@ function unknownCfg(a, ref, path, out) {
 	for (const [k, v] of Object.entries(a)) {
 		const p = `${path}.${k}`;
 		if (!(k in ref)) {
-			if (!(path === "cfg" && CFG_OPTIONAL.has(k))) out.push({
+			if (!CFG_OPTIONAL.has(p)) out.push({
 				chemin: p,
 				nature: "inconnue",
 				lu: v
@@ -99711,6 +100064,7 @@ function readCfg(raw, warnings) {
 		delete cfg.sculptStep;
 	}
 	if (cfg.labelLogo !== void 0 && cfg.labelLogo !== true) delete cfg.labelLogo;
+	for (const k of MAGNET_OPTIONS) if (cfg.magnets[k] !== void 0 && cfg.magnets[k] !== true) delete cfg.magnets[k];
 	return cfg;
 }
 function readEstimate(raw, warnings) {
@@ -99902,6 +100256,14 @@ function pocketGeometry(cfg) {
 		centerZ,
 		apexZ,
 		minHeight: apexZ + m.materialAbove
+	};
+}
+function pocketAt(g, z) {
+	return z === void 0 ? g : {
+		...g,
+		centerZ: z,
+		apexZ: z + g.apexZ - g.centerZ,
+		minHeight: z + g.minHeight - g.centerZ
 	};
 }
 function magnetSites(cfg, raw, keep, dropped, path) {
@@ -101624,6 +101986,160 @@ function wallCoresAfterBorder(pre, post, walls) {
 		});
 	}
 }
+// src/core/aimantsBord.ts
+var HIGH_ROWS = [16, 30];
+var OUTER_SIDES = [
+	{
+		side: "left",
+		key: "outerLeft",
+		fr: "gauche",
+		en: "left"
+	},
+	{
+		side: "right",
+		key: "outerRight",
+		fr: "droit",
+		en: "right"
+	},
+	{
+		side: "front",
+		key: "outerFront",
+		fr: "avant",
+		en: "front"
+	},
+	{
+		side: "back",
+		key: "outerBack",
+		fr: "arrière",
+		en: "back"
+	}
+];
+var GAP = 1;
+var extrasAllowed = (cfg) => lateralOn(cfg) && cfg.assembly.system === "aimants-cote" && !cfg.piece;
+var outerSides = (cfg) => extrasAllowed(cfg) ? OUTER_SIDES.filter((s) => cfg.magnets[s.key] === true) : [];
+var highOn = (cfg) => extrasAllowed(cfg) && cfg.magnets.high === true;
+function highRows(cfg) {
+	const g = pocketGeometry(cfg), out = [];
+	let apex = g.apexZ;
+	for (const z of HIGH_ROWS) if (z - g.radius >= apex + GAP) {
+		out.push(z);
+		apex = z + g.apexZ - g.centerZ;
+	}
+	return out;
+}
+function outerSideOf(s, cfg) {
+	const v = s.axis === "x" ? s.x : s.y, max = (s.axis === "x" ? cfg.tilesX : cfg.tilesY) * cfg.tileSize;
+	return v === 0 ? s.axis === "x" ? "left" : "front" : v === max ? s.axis === "x" ? "right" : "back" : null;
+}
+function outerPlace(s, cfg) {
+	const T = cfg.tileSize, cl = (v, n) => Math.min(n - 1, Math.max(0, Math.floor(v / T)));
+	const tx = cl(s.x, cfg.tilesX), ty = cl(s.y, cfg.tilesY), side = outerSideOf(s, cfg);
+	return {
+		tile: tileName(tx, ty),
+		side: OUTER_SIDES.find((o) => o.side === side),
+		at: s.axis === "x" ? s.y - ty * T : s.x - tx * T
+	};
+}
+function extraMagnets(cfg, hf, sites, holes = []) {
+	const out = {
+		sites: [],
+		dropped: []
+	}, sides = outerSides(cfg), high = highOn(cfg);
+	if (!sides.length && !high) return out;
+	const g = pocketGeometry(cfg), T = cfg.tileSize, n = cfg.magnets.perEdge, rows = highRows(cfg), reach = g.depth + cfg.clearance;
+	const box = (s, m) => s.axis === "x" ? [
+		s.x - reach - m,
+		s.x + reach + m,
+		s.y - g.radius - m,
+		s.y + g.radius + m
+	] : [
+		s.x - g.radius - m,
+		s.x + g.radius + m,
+		s.y - reach - m,
+		s.y + reach + m
+	];
+	const zc = (s) => s.z ?? g.centerZ, up = g.apexZ - g.centerZ;
+	const libre = (s) => {
+		const a = box(s, GAP), z = zc(s);
+		const touche = (o) => {
+			const b = box(o, 0);
+			return Math.abs(zc(o) - z) < g.radius + up + GAP && a[0] < b[1] && a[1] > b[0] && a[2] < b[3] && a[3] > b[2];
+		};
+		return !sites.some(touche) && !out.sites.some(touche) && !holes.some((h) => h.top - h.depth < z + up + GAP && h.x + h.r > a[0] && h.x - h.r < a[1] && h.y + h.r > a[2] && h.y - h.r < a[3]);
+	};
+	const terrain = (s) => footprintMin(hf, cfg, s.axis, s.axis === "x" ? s.x : s.y, s.axis === "x" ? s.y : s.x);
+	const enHaut = (s) => {
+		const h = terrain(s);
+		for (const z of rows) {
+			const r = {
+				x: s.x,
+				y: s.y,
+				axis: s.axis,
+				z
+			};
+			if (h >= z - g.centerZ + g.minHeight && libre(r)) out.sites.push(r);
+		}
+	};
+	for (const { side } of sides) {
+		const axis = side === "left" || side === "right" ? "x" : "y";
+		const seam = side === "left" || side === "front" ? 0 : (axis === "x" ? cfg.tilesX : cfg.tilesY) * T;
+		for (let t = 0; t < (axis === "x" ? cfg.tilesY : cfg.tilesX); t++) for (let k = 0; k < n; k++) {
+			const along = t * T + (k + .5) * T / n;
+			const s = axis === "x" ? {
+				x: seam,
+				y: along,
+				axis,
+				z: g.centerZ
+			} : {
+				x: along,
+				y: seam,
+				axis,
+				z: g.centerZ
+			};
+			const have = terrain(s), cause = have < g.minHeight ? "matiere" : libre(s) ? null : "place";
+			if (cause) out.dropped.push({
+				x: s.x,
+				y: s.y,
+				axis,
+				cause,
+				have,
+				need: g.minHeight
+			});
+			else {
+				out.sites.push(s);
+				enHaut(s);
+			}
+		}
+	}
+	if (high) for (const s of sites) enHaut(s);
+	return out;
+}
+function extraCount(cfg, sites) {
+	const c = pocketGeometry(cfg).centerZ, n = {
+		tour: 0,
+		tourHaut: 0,
+		entre: 0
+	};
+	for (const s of sites) if (s.z !== void 0) {
+		if (!outerSideOf(s, cfg)) n.entre += 2;
+		else if (s.z > c + 1e-9) n.tourHaut++;
+		else n.tour++;
+	}
+	return n;
+}
+var mm$4 = (v, en) => decimal(Math.round(v * 10) / 10, en ? "en" : "fr");
+function outerDropText(d, cfg, en = false) {
+	const p = outerPlace(d, cfg), at = mm$4(p.at, en);
+	if (en) return `Tile ${p.tile}, ${p.side.en} edge, ${at} mm from the ${d.axis === "x" ? "front" : "left"}: ${d.cause === "matiere" ? `magnet removed, ${mm$4(d.have, en)} mm of terrain, ${mm$4(d.need, en)} needed` : "magnet removed, another pocket is too close"}.`;
+	return `Dalle ${p.tile}, bord ${p.side.fr}, à ${at} mm de ${d.axis === "x" ? "l’avant" : "la gauche"} : ${d.cause === "matiere" ? `aimant retiré, ${mm$4(d.have, en)} mm de terrain, il en faut ${mm$4(d.need, en)}` : "aimant retiré, un autre logement est trop près"}.`;
+}
+function setExtra(m, key, on) {
+	const { [key]: _k, ...r } = m;
+	return on ? {
+		...r,
+		[key]: true
+	} : r;
+}
 // src/core/table.ts
 function generateTerrain(cfg, elements, grainKeep) {
 	if (cfg.style === "topo") {
@@ -101821,6 +102337,7 @@ function sculptTable(stage, sculpt = null) {
 		};
 	}
 	const dh = decorHoles(cfg, height, decor);
+	const extra = mod ? null : extraMagnets(cfg, height, sites, dh.holes);
 	const under = underSites(cfg, raw, {
 		wet: surf ? (i, j) => surf[raw.idx(i, j)] === SURFACE.eau : void 0,
 		holes: dh.holes,
@@ -101844,7 +102361,8 @@ function sculptTable(stage, sculpt = null) {
 		under,
 		...sinks.length ? { sinks } : {},
 		...sockets.length ? { sockets } : {},
-		...module ? { module } : {}
+		...module ? { module } : {},
+		...extra && (extra.sites.length || extra.dropped.length) ? { extra } : {}
 	};
 }
 function decorHoles(cfg, height, decor) {
@@ -102911,7 +103429,7 @@ function ecrits(r) {
 	} catch {}
 }
 var fr$3 = (v, d = 1) => decimal(Number(v.toFixed(d)).toString());
-var s$1 = (n, un, plusieurs) => n > 1 ? plusieurs : un;
+var s$2 = (n, un, plusieurs) => n > 1 ? plusieurs : un;
 function GabaritsCard({ engine, source, name, dalles }) {
 	const unite = useUnite();
 	const [r, setR] = (0, import_react.useState)(lus);
@@ -102974,12 +103492,12 @@ function GabaritsCard({ engine, source, name, dalles }) {
 		w.document.write(res.html);
 		w.document.close();
 		const L = [];
-		L.push(`Page ouverte : ${res.feuilles} ${s$1(res.feuilles, "feuille", "feuilles")} ${res.papier} ${res.paysage ? "paysage" : "portrait"}, ${res.plaques} ${s$1(res.plaques, "plaque", "plaques")} de ${fr$3(ep, 2)} mm.`);
+		L.push(`Page ouverte : ${res.feuilles} ${s$2(res.feuilles, "feuille", "feuilles")} ${res.papier} ${res.paysage ? "paysage" : "portrait"}, ${res.plaques} ${s$2(res.plaques, "plaque", "plaques")} de ${fr$3(ep, 2)} mm.`);
 		if (res.cols * res.rows > 1) L.push(`Chaque plaque tient sur ${res.cols} × ${res.rows} feuilles, à coller sur les croix.`);
-		if (res.tropBas.n) L.push(`${res.tropBas.n} ${s$1(res.tropBas.n, "morceau trop bas retiré", "morceaux trop bas retirés")} (${fr$3(res.tropBas.aire / 100, unite === "in" ? 2 : 1)} cm²) : jusqu'à ${fr$3(res.tropBas.hauteur, 2)} mm à reconstituer à l'enduit.`);
-		if (res.murets) L.push(`${res.murets} ${s$1(res.murets, "muret hors des plaques, listé", "murets hors des plaques, listés")} sur le sommaire.`);
-		if (res.eaux) L.push(`${res.eaux} ${s$1(res.eaux, "plan d'eau en résine tracé", "plans d'eau en résine tracés")} en bleu : ${s$1(res.eaux, "cuvette", "cuvettes")} à creuser et étancher avant la coulée.`);
-		if (res.ilots) L.push(`${res.ilots} ${s$1(res.ilots, "îlot de moins de 1 cm² retiré", "îlots de moins de 1 cm² retirés")}.`);
+		if (res.tropBas.n) L.push(`${res.tropBas.n} ${s$2(res.tropBas.n, "morceau trop bas retiré", "morceaux trop bas retirés")} (${fr$3(res.tropBas.aire / 100, unite === "in" ? 2 : 1)} cm²) : jusqu'à ${fr$3(res.tropBas.hauteur, 2)} mm à reconstituer à l'enduit.`);
+		if (res.murets) L.push(`${res.murets} ${s$2(res.murets, "muret hors des plaques, listé", "murets hors des plaques, listés")} sur le sommaire.`);
+		if (res.eaux) L.push(`${res.eaux} ${s$2(res.eaux, "plan d'eau en résine tracé", "plans d'eau en résine tracés")} en bleu : ${s$2(res.eaux, "cuvette", "cuvettes")} à creuser et étancher avant la coulée.`);
+		if (res.ilots) L.push(`${res.ilots} ${s$2(res.ilots, "îlot de moins de 1 cm² retiré", "îlots de moins de 1 cm² retirés")}.`);
 		setMsg(L);
 	};
 	const telecharger = async () => {
@@ -103014,7 +103532,7 @@ function GabaritsCard({ engine, source, name, dalles }) {
 		a.download = fichier;
 		a.click();
 		setTimeout(() => URL.revokeObjectURL(url), 6e4);
-		setMsg([`Archive téléchargée : ${fichier}, ${res.fichiers} ${s$1(res.fichiers, "fichier SVG", "fichiers SVG")} pour ${res.plaques} ${s$1(res.plaques, "plaque", "plaques")} de ${fr$3(ep, 2)} mm, et son mode d'emploi.`, "Rouge : découpe ; bleu : bord de la plaque du dessus ; vert : bord de l'eau ; noir : numéros. Le trait de coupe n'est pas compensé : le régler dans le logiciel de la machine."]);
+		setMsg([`Archive téléchargée : ${fichier}, ${res.fichiers} ${s$2(res.fichiers, "fichier SVG", "fichiers SVG")} pour ${res.plaques} ${s$2(res.plaques, "plaque", "plaques")} de ${fr$3(ep, 2)} mm, et son mode d'emploi.`, "Rouge : découpe ; bleu : bord de la plaque du dessus ; vert : bord de l'eau ; noir : numéros. Le trait de coupe n'est pas compensé : le régler dans le logiciel de la machine."]);
 	};
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 		className: "card gabarits-card",
@@ -103134,25 +103652,27 @@ function GabaritsCard({ engine, source, name, dalles }) {
 	});
 }
 // src/core/exportRecap.ts
-var s = (n) => n > 1 ? "s" : "";
+var s$1 = (n) => n > 1 ? "s" : "";
 var mo$2 = (octets) => decimal((octets / 1e6).toFixed(1));
 function apartLines(apart) {
 	const n = (w) => apart.filter((a) => a.what === w).length;
 	const ou = (w, dossier) => apart.filter((a) => a.what === w).every((a) => a.file.includes(" › ")) ? "dans le 3MF" : `dossier ${dossier}`;
 	const out = [];
-	if (n("tablier")) out.push(`${n("tablier")} tablier${s(n("tablier"))} de pont (${ou("tablier", "accessoires")})`);
-	if (n("eau")) out.push(`${n("eau")} pièce${s(n("eau"))} d’eau (${ou("eau", "eau")})`);
+	if (n("tablier")) out.push(`${n("tablier")} tablier${s$1(n("tablier"))} de pont (${ou("tablier", "accessoires")})`);
+	if (n("eau")) out.push(`${n("eau")} pièce${s$1(n("eau"))} d’eau (${ou("eau", "eau")})`);
 	for (const a of apart.filter((x) => x.what === "autonome" || x.what === "accessoire")) out.push(`${a.label}, exporté seul`);
 	for (const a of apart.filter((x) => x.what === "pion")) out.push(`1 pion de centrage, à imprimer ${a.count} fois`);
 	return out;
 }
 function recapLines(r) {
 	const fmt = r.format === "3mf" ? "3MF" : "STL";
-	const first = r.sorte === "piece" ? `La pièce, en ${fmt}` : r.sorte === "conf" ? `${r.pieces} module${s(r.pieces)} distinct${s(r.pieces)}, en ${fmt}` : r.format === "3mf" ? `${r.pieces} dalle${s(r.pieces)}, dans un seul 3MF` : `${r.pieces} dalle${s(r.pieces)}, une STL par dalle`;
+	const first = r.sorte === "piece" ? `La pièce, en ${fmt}` : r.sorte === "conf" ? `${r.pieces} module${s$1(r.pieces)} distinct${s$1(r.pieces)}, en ${fmt}` : r.format === "3mf" ? `${r.pieces} dalle${s$1(r.pieces)}, dans un seul 3MF` : `${r.pieces} dalle${s$1(r.pieces)}, une STL par dalle`;
 	const apart = apartLines(r.apart);
 	return [
 		first,
-		...r.aimants ? [`${r.aimants} aimant${s(r.aimants)} à poser dans leurs logements`] : [],
+		...r.aimants ? [`${r.aimants} aimant${s$1(r.aimants)} à poser dans leurs logements`] : [],
+		...r.tour ? [`dont ${r.tour} sur les bords extérieurs`] : [],
+		...r.hauts ? [`dont ${r.hauts} en hauteur entre les dalles`] : [],
 		...apart.length ? ["À imprimer à part :", ...apart.map((l) => `• ${l}`)] : [],
 		"La notice, le rapport de validation et le projet (.terrain.json)",
 		...r.ouverts.length ? [`Solides ouverts : ${r.ouverts.join(", ")}`] : []
@@ -105372,6 +105892,61 @@ function droppedByJoint(dropped, T) {
 	}
 	return [...m.values()];
 }
+// src/ui/OuterMagnets.tsx
+var s = (n) => n > 1 ? "s" : "";
+function OuterMagnets({ cfg, setCfg, exact }) {
+	const set = (k) => (v) => setCfg((c) => ({
+		...c,
+		magnets: setExtra(c.magnets, k, v)
+	}));
+	const n = exact && extraCount(exact.cfg, exact.sites), rows = highRows(cfg).join(" et ");
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "outer-magnets",
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Expert, { children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+					className: "muted",
+					children: "Aimants sur les bords extérieurs, pour une future extension :"
+				}),
+				OUTER_SIDES.map(({ side, key, fr }) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Toggle, {
+					label: `Bord ${fr}`,
+					value: cfg.magnets[key] === true,
+					onChange: set(key),
+					illus: {
+						kind: "coupe",
+						field: "outer"
+					},
+					hint: "Loge des aimants sur ce bord de la table, toujours aux mêmes places, et en hauteur là où le terrain est haut. Le terrain n’est jamais relevé : un aimant sans assez de matière est retiré, et dit ici."
+				}, side)),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Toggle, {
+					label: "Aimants en hauteur entre les dalles",
+					value: cfg.magnets.high === true,
+					onChange: set("high"),
+					illus: {
+						kind: "coupe",
+						field: "high"
+					},
+					hint: "Ajoute des aimants à 16 et 30 mm du dessous de la dalle, au-dessus de ceux du bas, là où le terrain est assez haut."
+				})
+			] }),
+			n && outerSides(exact.cfg).length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+				className: "muted",
+				children: `Bords extérieurs : ${n.tour} aimant${s(n.tour)} en bas, ${n.tourHaut} en hauteur.`
+			}),
+			n && highOn(exact.cfg) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+				className: "muted",
+				children: n.entre ? `En hauteur entre les dalles : ${n.entre} aimants.` : rows ? "En hauteur entre les dalles : aucun, le terrain est trop bas aux jointures." : "En hauteur : aucun, ces aimants sont trop grands."
+			}),
+			exact?.outerDropped && exact.outerDropped.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
+				className: "checks",
+				children: exact.outerDropped.map((d) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("li", {
+					className: "alerte",
+					children: outerDropText(d, exact.cfg)
+				}, `${d.axis}${d.x},${d.y}`))
+			})
+		]
+	});
+}
 function pieceThinning(cfg, elements, sculpt, finish, ground) {
 	if (!cfg.piece) return null;
 	const e = activeEstimate(cfg.estimate);
@@ -106560,7 +107135,7 @@ function accessEdgeNote(cfg, e) {
 }
 // src/core/version.ts
 var APP_VERSION = "0.1.0";
-var APP_COMMIT = "4070b897";
+var APP_COMMIT = "f385db3e";
 var APP_DATE = "2026-12-30";
 var APP_STAGE = "bêta";
 var APP_STAGE_EN = "beta";
@@ -186738,6 +187313,29 @@ function matricePose(e, positions, zAt) {
 	const rot = new Matrix4().set(R[0], R[1], R[2], 0, R[3], R[4], R[5], 0, R[6], R[7], R[8], 0, 0, 0, 0, 1);
 	return new Matrix4().makeTranslation(e.x, e.y, p.dz).multiply(rot).multiply(new Matrix4().makeTranslation(0, 0, -p.zmin)).multiply(new Matrix4().makeRotationZ(e.angle)).multiply(new Matrix4().makeScale(kx, ky, kz));
 }
+// src/view/poseModele.ts
+function zPose(e, sol, zAt) {
+	const forme = aplatForme(e) ? formeDe(e) : null;
+	if (forme) {
+		const { nx, ny, step: st, heights } = sol, R = rayonPied(e), zs = [];
+		const i0 = Math.max(0, Math.floor((e.x - R) / st)), i1 = Math.min(nx - 1, Math.ceil((e.x + R) / st));
+		const j0 = Math.max(0, Math.floor((e.y - R) / st)), j1 = Math.min(ny - 1, Math.ceil((e.y + R) / st));
+		for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (forme(i * st, j * st) < 0) zs.push(heights[j * nx + i]);
+		if (zs.length) return zs.sort((a, b) => a - b)[zs.length >> 1];
+	}
+	const c = Math.cos(e.angle), s = Math.sin(e.angle);
+	let z = zAt(e.x, e.y);
+	for (const [u, v] of [
+		[1, 1],
+		[1, -1],
+		[-1, 1],
+		[-1, -1]
+	]) {
+		const du = u * e.w / 2, dv = v * e.d / 2;
+		z = Math.min(z, zAt(e.x + du * c - dv * s, e.y + du * s + dv * c));
+	}
+	return z;
+}
 // src/ui/ModelesPoses.tsx
 var noHit$5 = () => null;
 var geometries = /* @__PURE__ */ new WeakMap();
@@ -186752,20 +187350,6 @@ function geometrieDe(m) {
 		geometries.set(m, g);
 	}
 	return g;
-}
-function zPose(e, zAt) {
-	const c = Math.cos(e.angle), s = Math.sin(e.angle);
-	let z = zAt(e.x, e.y);
-	for (const [u, v] of [
-		[1, 1],
-		[1, -1],
-		[-1, 1],
-		[-1, -1]
-	]) {
-		const du = u * e.w / 2, dv = v * e.d / 2;
-		z = Math.min(z, zAt(e.x + du * c - dv * s, e.y + du * s + dv * c));
-	}
-	return z;
 }
 function plansBoite(b) {
 	const c = Math.cos(b.a), s = Math.sin(b.a), v = (x, y, z) => new Vector3(x, y, z);
@@ -186970,7 +187554,7 @@ var ModelesPoses = (0, import_react.memo)(function ModelesPoses({ items, preview
 	const zAt = (x, y) => sampleHeight(preview, x, y);
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(import_jsx_runtime.Fragment, { children: items.map((e) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Modele, {
 		e,
-		z: zPose(e, zAt),
+		z: zPose(e, preview, zAt),
 		selected: e.id === selectedId,
 		preview
 	}, e.id)) });
@@ -192524,31 +193108,38 @@ function TileLabel({ text, etat, selected, size, position }) {
 }
 function Pockets({ cfg, sites, explode }) {
 	const geometry = (0, import_react.useMemo)(() => {
-		const g = pocketGeometry(cfg);
-		const prof = [[0, g.apexZ]];
-		for (let k = 0; k <= 24; k++) {
-			const th = Math.PI / 4 - k / 24 * 1.5 * Math.PI;
-			prof.push([g.radius * Math.cos(th), g.centerZ + g.radius * Math.sin(th)]);
-		}
-		const T = cfg.tileSize, lift = .15;
+		const g0 = pocketGeometry(cfg), larg = cfg.tilesX * cfg.tileSize, prof0 = cfg.tilesY * cfg.tileSize;
+		const profil = (g) => {
+			const prof = [[0, g.apexZ]];
+			for (let k = 0; k <= 24; k++) {
+				const th = Math.PI / 4 - k / 24 * 1.5 * Math.PI;
+				prof.push([g.radius * Math.cos(th), g.centerZ + g.radius * Math.sin(th)]);
+			}
+			return prof;
+		};
+		const bas = profil(g0), T = cfg.tileSize, lift = .15;
 		const pos = [];
-		for (const s of sites) for (const side of [-1, 1]) {
-			const tA = s.axis === "x" ? [Math.round(s.x / T) + (side < 0 ? -1 : 0), Math.floor(s.y / T)] : [Math.floor(s.x / T), Math.round(s.y / T) + (side < 0 ? -1 : 0)];
-			const ox = tA[0] * explode, oy = tA[1] * explode;
-			const out = side < 0 ? lift : -.15;
-			const at = (u, z) => s.axis === "x" ? [
-				s.x + ox + out,
-				s.y + oy + u,
-				z
-			] : [
-				s.x + ox + u,
-				s.y + oy + out,
-				z
-			];
-			const c = at(0, g.centerZ);
-			for (let k = 0; k < prof.length; k++) {
-				const a = at(...prof[k]), b = at(...prof[(k + 1) % prof.length]);
-				pos.push(...c, ...a, ...b);
+		for (const s of sites) {
+			const g = pocketAt(g0, s.z), prof = s.z === void 0 ? bas : profil(g), v = s.axis === "x" ? s.x : s.y, fin = s.axis === "x" ? larg : prof0;
+			for (const side of [-1, 1]) {
+				if (side < 0 ? v === 0 : v === fin) continue;
+				const tA = s.axis === "x" ? [Math.round(s.x / T) + (side < 0 ? -1 : 0), Math.floor(s.y / T)] : [Math.floor(s.x / T), Math.round(s.y / T) + (side < 0 ? -1 : 0)];
+				const ox = tA[0] * explode, oy = tA[1] * explode;
+				const out = side < 0 ? lift : -.15;
+				const at = (u, z) => s.axis === "x" ? [
+					s.x + ox + out,
+					s.y + oy + u,
+					z
+				] : [
+					s.x + ox + u,
+					s.y + oy + out,
+					z
+				];
+				const c = at(0, g.centerZ);
+				for (let k = 0; k < prof.length; k++) {
+					const a = at(...prof[k]), b = at(...prof[(k + 1) % prof.length]);
+					pos.push(...c, ...a, ...b);
+				}
 			}
 		}
 		const geo = new BufferGeometry();
@@ -195422,6 +196013,17 @@ var HIDDEN_SETTINGS = [
 	field("cfg", "magnetsEnabled", "make", DALLES, "Logements d'aimants", void 0, ["magnets", "enabled"], true, { on: sys("aimants-cote") }),
 	field("cfg", "perEdge", "make", DALLES, "Par bord", void 0, ["magnets", "perEdge"], DEFAULT_CONFIG.magnets.perEdge, { on: (i) => i.cfg.assembly.system === "aimants-cote" || i.cfg.assembly.system === "pions" }),
 	field("cfg", "magnetSlide", "make", ["table"], "Glisser vers le terrain haut", void 0, ["magnets", "slide"], true, { on: sys("aimants-cote") }),
+	...[...OUTER_SIDES.map((o) => [o.key, `Aimants, bord ${o.fr}`]), ["high", "Aimants en hauteur entre les dalles"]].map(([key, label]) => field("cfg", key, "make", ["table"], label, void 0, ["magnets", key], false, {
+		on: (i) => i.cfg.assembly.system === "aimants-cote" && i.cfg.magnets.enabled,
+		get: (i) => i.cfg.magnets[key] === true,
+		poke: (i) => ({
+			...i,
+			cfg: {
+				...i.cfg,
+				magnets: setExtra(i.cfg.magnets, key, i.cfg.magnets[key] !== true)
+			}
+		})
+	})),
 	field("cfg", "pinClearance", "make", DALLES, "Jeu du pion", "mm", ["assembly", "pinClearance"], DEFAULT_ASSEMBLY.pinClearance, { on: sys("pions") }),
 	field("cfg", "underCols", "make", [
 		"table",
@@ -200355,6 +200957,7 @@ function App({ boot }) {
 				...job,
 				sites: res.sites,
 				dropped: res.dropped,
+				outerDropped: res.outerDropped,
 				underDropped: res.underDropped,
 				maxHeight: res.maxHeight,
 				playable: res.playable,
@@ -201444,7 +202047,7 @@ function App({ boot }) {
 			l.rails && `${l.rails} voie${l.rails > 1 ? "s" : ""} ferrée${l.rails > 1 ? "s" : ""}`
 		].filter(Boolean).join(", ");
 		const choix = (await demander$1({
-			message: `Rendre les dalles déplaçables ? Les ${n} dalles deviennent des modules de ce projet, posés à leur place dans l’agencement « ${kit} » ; la table continue reste dans le projet. Le relief est repris au centième de millimètre, avec les logements d’aimants de la table : les dalles s’assemblent à leur place, sans rotation. À choisir avant d’imprimer : « Tournables » normalise aussitôt leurs bords, avec les aimants des modules ; la fenêtre de normalisation dit d’abord, dalle par dalle, ce qui change.` + (hasLosses(l) ? ` Non repris dans le kit : ${lost} (ils restent sur la table continue).` : ""),
+			message: `Rendre les dalles déplaçables ? Les ${n} dalles deviennent des modules de ce projet, posés à leur place dans l’agencement « ${kit} » ; la table continue reste dans le projet. Le relief est repris au centième de millimètre, avec les logements d’aimants de la table : les dalles s’assemblent à leur place, sans rotation. À choisir avant d’imprimer : « Tournables » normalise aussitôt leurs bords, avec les aimants des modules ; la fenêtre de normalisation dit d’abord, dalle par dalle, ce qui change.` + (outerSides(cfg).length || highOn(cfg) ? " Les aimants des bords extérieurs et ceux en hauteur ne sont pas repris dans le kit." : "") + (hasLosses(l) ? ` Non repris dans le kit : ${lost} (ils restent sur la table continue).` : ""),
 			choix: [
 				{
 					id: "non",
@@ -203859,6 +204462,8 @@ function App({ boot }) {
 											sorte: compRef.current ? "conf" : isPiece ? "piece" : "table",
 											pieces: c.tiles.length,
 											aimants: magnetsOf(c.tiles),
+											tour: c.tiles.reduce((n, t) => n + (t.tour ?? 0), 0),
+											hauts: c.tiles.reduce((n, t) => n + (t.hauts ?? 0), 0),
 											apart: c.apart,
 											ouverts: c.tiles.filter((t) => !t.closed).map((t) => t.file)
 										}).map((l, k) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("li", { children: l }, k))
@@ -205120,6 +205725,11 @@ function App({ boot }) {
 															". Plus bas, l'aimant glisse, sinon le terrain est relevé localement."
 														]
 													})),
+													cfg.magnets.enabled && !mods.editing && !isPiece && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(OuterMagnets, {
+														cfg,
+														setCfg,
+														exact: exactNow
+													}),
 													cfg.magnets.enabled && exactNow && exactNow.dropped.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
 														className: "checks",
 														children: droppedByJoint(exactNow.dropped, exactNow.cfg.tileSize).map(([j, n, c], _, all) => {
